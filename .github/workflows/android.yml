@@ -23,7 +23,7 @@ jobs:
 
       - name: Generate Gradle wrapper and build debug APK
         run: |
-          gradle wrapper --gradle-version 8.11.1
+          gradle wrapper --gradle-version 8.9
           ./gradlew assembleDebug
 
       - name: Upload APK artifact
