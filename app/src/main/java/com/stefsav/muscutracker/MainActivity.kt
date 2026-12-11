@@ -35,7 +35,8 @@ data class SetEntry(
     val reps: Int,
     val weightKg: Double,
     val restSeconds: Int?,
-    val timeStr: String
+    val timeStr: String,
+    val timestampInstant: Instant
 )
 
 class MainActivity : ComponentActivity() {
@@ -95,24 +96,75 @@ private fun buildWorkoutCsv(
     return sb.toString()
 }
 
-private fun escapeXml(value: String): String =
-    value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
+private fun formatIsoUtc(instant: Instant): String =
+    DateTimeFormatter.ISO_INSTANT.format(instant.atOffset(ZoneOffset.UTC).toInstant())
 
 private fun buildWorkoutTcx(
     startInstant: Instant,
     endInstant: Instant,
-    totalVolumeKg: Double,
-    notesSummary: String
+    sets: List<SetEntry>,
+    totalVolumeKg: Double
 ): String {
-    val startIso = DateTimeFormatter.ISO_INSTANT.format(startInstant.atOffset(ZoneOffset.UTC).toInstant())
+    val startIso = formatIsoUtc(startInstant)
     val totalSec = (endInstant.epochSecond - startInstant.epochSecond).coerceAtLeast(1L).toDouble()
-    val calories = (totalVolumeKg * 0.05).toInt().coerceIn(1, 9999)
-    val safeNotes = escapeXml(notesSummary)
+    val totalCalories = (totalVolumeKg * 0.05).toInt().coerceIn(1, 9999)
+
+    val lapsXml = if (sets.isEmpty()) {
+        val endIso = formatIsoUtc(endInstant)
+        """
+              <Lap StartTime="$startIso">
+                <TotalTimeSeconds>$totalSec</TotalTimeSeconds>
+                <DistanceMeters>0.0</DistanceMeters>
+                <Calories>$totalCalories</Calories>
+                <Intensity>Active</Intensity>
+                <TriggerMethod>Manual</TriggerMethod>
+                <Track>
+                  <Trackpoint>
+                    <Time>$startIso</Time>
+                    <DistanceMeters>0.0</DistanceMeters>
+                  </Trackpoint>
+                  <Trackpoint>
+                    <Time>$endIso</Time>
+                    <DistanceMeters>0.0</DistanceMeters>
+                  </Trackpoint>
+                </Track>
+              </Lap>
+        """.trimIndent()
+    } else {
+        val perLapCalories = (totalCalories / sets.size).coerceAtLeast(1)
+        sets.mapIndexed { idx, setItem ->
+            val lapStartInst = if (idx == 0) startInstant else setItem.timestampInstant
+            val lapEndInst = if (idx + 1 < sets.size) {
+                val nextInst = sets[idx + 1].timestampInstant
+                if (nextInst.isAfter(lapStartInst)) nextInst else lapStartInst.plusSeconds(30)
+            } else {
+                if (endInstant.isAfter(lapStartInst)) endInstant else lapStartInst.plusSeconds(30)
+            }
+            val lapDurationSec = (lapEndInst.epochSecond - lapStartInst.epochSecond).coerceAtLeast(1L).toDouble()
+            val lapStartIso = formatIsoUtc(lapStartInst)
+            val lapEndIso = formatIsoUtc(lapEndInst)
+
+            """
+              <Lap StartTime="$lapStartIso">
+                <TotalTimeSeconds>$lapDurationSec</TotalTimeSeconds>
+                <DistanceMeters>0.0</DistanceMeters>
+                <Calories>$perLapCalories</Calories>
+                <Intensity>Active</Intensity>
+                <TriggerMethod>Manual</TriggerMethod>
+                <Track>
+                  <Trackpoint>
+                    <Time>$lapStartIso</Time>
+                    <DistanceMeters>0.0</DistanceMeters>
+                  </Trackpoint>
+                  <Trackpoint>
+                    <Time>$lapEndIso</Time>
+                    <DistanceMeters>0.0</DistanceMeters>
+                  </Trackpoint>
+                </Track>
+              </Lap>
+            """.trimIndent()
+        }.joinToString("\n")
+    }
 
     return """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -120,14 +172,7 @@ private fun buildWorkoutTcx(
           <Activities>
             <Activity Sport="Other">
               <Id>$startIso</Id>
-              <Lap StartTime="$startIso">
-                <TotalTimeSeconds>$totalSec</TotalTimeSeconds>
-                <DistanceMeters>0.0</DistanceMeters>
-                <Calories>$calories</Calories>
-                <Intensity>Active</Intensity>
-                <TriggerMethod>Manual</TriggerMethod>
-              </Lap>
-              <Notes>$safeNotes</Notes>
+        $lapsXml
             </Activity>
           </Activities>
         </TrainingCenterDatabase>
@@ -290,14 +335,11 @@ fun WorkoutScreen() {
                         onClick = {
                             val effectiveStart = startInstant ?: Instant.now().minusSeconds(60)
                             val effectiveEnd = endInstant ?: Instant.now()
-                            val summary = sets.joinToString(" | ") {
-                                "${it.muscle} - ${it.exercise}: ${it.reps}x${it.weightKg}kg"
-                            }.ifBlank { "Séance musculation" }
                             val tcx = buildWorkoutTcx(
                                 startInstant = effectiveStart,
                                 endInstant = effectiveEnd,
-                                totalVolumeKg = totalVolume,
-                                notesSummary = "Volume: ${String.format(Locale.FRANCE, "%.1f", totalVolume)} kg — $summary"
+                                sets = sets,
+                                totalVolumeKg = totalVolume
                             )
                             val stamp = LocalDateTime.now()
                                 .format(DateTimeFormatter.ofPattern("ddMMyyHHmmss", Locale.FRANCE))
@@ -371,9 +413,9 @@ fun WorkoutScreen() {
                         val reps = repsText.toIntOrNull()
                         val weight = weightText.replace(",", ".").toDoubleOrNull()
                         if (reps != null && reps > 0 && weight != null && weight >= 0.0) {
+                            val nowInstant = Instant.now()
                             if (startInstant == null) {
-                                val nowInst = Instant.now()
-                                startInstant = nowInst
+                                startInstant = nowInstant
                                 startTime = currentTimeString()
                                 endTime = "En cours"
                             }
@@ -388,7 +430,8 @@ fun WorkoutScreen() {
                                     reps = reps,
                                     weightKg = weight,
                                     restSeconds = measuredRest,
-                                    timeStr = currentTimeString()
+                                    timeStr = currentTimeString(),
+                                    timestampInstant = nowInstant
                                 )
                             )
 
