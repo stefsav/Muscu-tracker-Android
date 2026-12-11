@@ -328,19 +328,20 @@ fun WorkoutScreen() {
                         Text(if (checkingUpdate) "Recherche..." : "Vérifier MàJ")
                     }
 
-                    Button(
+                   Button(
                         enabled = availableDownloadUrl != null,
                         onClick = {
                             val targetUrl = availableDownloadUrl
-                            if (targetUrl != null) {
+                            if (!targetUrl.isNullOrBlank()) {
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
                                 context.startActivity(intent)
                             }
                         },
                         modifier = Modifier.weight(1f)
-                    ) {
+                        ) {
                         Text("Télécharger APK")
                     }
+
                 }
             }
         }
