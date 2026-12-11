@@ -55,6 +55,9 @@ private val muscles = listOf(
     "Pectoraux", "Dos", "Épaules", "Biceps", "Triceps", "Abdominaux"
 )
 
+private val tcxUtcFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).withZone(ZoneOffset.UTC)
+
 private fun currentTimeString(): String =
     LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
 
@@ -96,24 +99,31 @@ private fun buildWorkoutCsv(
     return sb.toString()
 }
 
-private fun formatIsoUtc(instant: Instant): String =
-    DateTimeFormatter.ISO_INSTANT.format(instant.atOffset(ZoneOffset.UTC).toInstant())
+private fun formatTcxUtc(instant: Instant): String =
+    tcxUtcFormatter.format(instant)
 
 private fun buildWorkoutTcx(
     startInstant: Instant,
     endInstant: Instant,
-    sets: List<SetEntry>,
     totalVolumeKg: Double
 ): String {
-    val startIso = formatIsoUtc(startInstant)
-    val totalSec = (endInstant.epochSecond - startInstant.epochSecond).coerceAtLeast(1L).toDouble()
+    val startIso = formatTcxUtc(startInstant)
+    val endIso = formatTcxUtc(if (endInstant.isAfter(startInstant)) endInstant else startInstant.plusSeconds(1))
+    val totalSecStr = String.format(
+        Locale.US,
+        "%.1f",
+        (endInstant.epochSecond - startInstant.epochSecond).coerceAtLeast(1L).toDouble()
+    )
     val totalCalories = (totalVolumeKg * 0.05).toInt().coerceIn(1, 9999)
 
-    val lapsXml = if (sets.isEmpty()) {
-        val endIso = formatIsoUtc(endInstant)
-        """
+    return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
+          <Activities>
+            <Activity Sport="Other">
+              <Id>$startIso</Id>
               <Lap StartTime="$startIso">
-                <TotalTimeSeconds>$totalSec</TotalTimeSeconds>
+                <TotalTimeSeconds>$totalSecStr</TotalTimeSeconds>
                 <DistanceMeters>0.0</DistanceMeters>
                 <Calories>$totalCalories</Calories>
                 <Intensity>Active</Intensity>
@@ -129,50 +139,6 @@ private fun buildWorkoutTcx(
                   </Trackpoint>
                 </Track>
               </Lap>
-        """.trimIndent()
-    } else {
-        val perLapCalories = (totalCalories / sets.size).coerceAtLeast(1)
-        sets.mapIndexed { idx, setItem ->
-            val lapStartInst = if (idx == 0) startInstant else setItem.timestampInstant
-            val lapEndInst = if (idx + 1 < sets.size) {
-                val nextInst = sets[idx + 1].timestampInstant
-                if (nextInst.isAfter(lapStartInst)) nextInst else lapStartInst.plusSeconds(30)
-            } else {
-                if (endInstant.isAfter(lapStartInst)) endInstant else lapStartInst.plusSeconds(30)
-            }
-            val lapDurationSec = (lapEndInst.epochSecond - lapStartInst.epochSecond).coerceAtLeast(1L).toDouble()
-            val lapStartIso = formatIsoUtc(lapStartInst)
-            val lapEndIso = formatIsoUtc(lapEndInst)
-
-            """
-              <Lap StartTime="$lapStartIso">
-                <TotalTimeSeconds>$lapDurationSec</TotalTimeSeconds>
-                <DistanceMeters>0.0</DistanceMeters>
-                <Calories>$perLapCalories</Calories>
-                <Intensity>Active</Intensity>
-                <TriggerMethod>Manual</TriggerMethod>
-                <Track>
-                  <Trackpoint>
-                    <Time>$lapStartIso</Time>
-                    <DistanceMeters>0.0</DistanceMeters>
-                  </Trackpoint>
-                  <Trackpoint>
-                    <Time>$lapEndIso</Time>
-                    <DistanceMeters>0.0</DistanceMeters>
-                  </Trackpoint>
-                </Track>
-              </Lap>
-            """.trimIndent()
-        }.joinToString("\n")
-    }
-
-    return """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
-          <Activities>
-            <Activity Sport="Other">
-              <Id>$startIso</Id>
-        $lapsXml
             </Activity>
           </Activities>
         </TrainingCenterDatabase>
@@ -338,7 +304,6 @@ fun WorkoutScreen() {
                             val tcx = buildWorkoutTcx(
                                 startInstant = effectiveStart,
                                 endInstant = effectiveEnd,
-                                sets = sets,
                                 totalVolumeKg = totalVolume
                             )
                             val stamp = LocalDateTime.now()
