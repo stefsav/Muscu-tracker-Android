@@ -28,7 +28,6 @@ import java.nio.ByteOrder
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -105,9 +104,9 @@ private fun writeDefinition(
     globalMsgNum: Int,
     fields: List<Triple<Int, Int, Int>> // fieldNum, sizeBytes, baseType
 ) {
-    out.write(0x40 or (localMsgType and 0x0F)) // Definition message header
-    out.write(0x00) // Reserved
-    out.write(0x00) // Architecture: little endian
+    out.write(0x40 or (localMsgType and 0x0F))
+    out.write(0x00)
+    out.write(0x00)
     writeUint16LE(out, globalMsgNum)
     out.write(fields.size)
     for ((fieldNum, size, baseType) in fields) {
@@ -132,29 +131,31 @@ private fun buildWorkoutFitBytes(
     val endFitSec = toFitTimestamp(endInstant)
     val elapsedSec = (endInstant.epochSecond - startInstant.epochSecond).coerceAtLeast(1L)
     val elapsedMs = elapsedSec * 1000L
-    val totalCalories = (totalVolumeKg * 0.05).toInt().coerceAtLeast(1)
+    val totalCalories = (totalVolumeKg * 0.05).toInt().coerceIn(1, 65534)
 
-    // 1. Message file_id (global num 0, local 0)
-    // Champs : type(0, uint8, 0x00), manufacturer(1, uint16, 0x84), product(2, uint16, 0x84), time_created(4, uint32, 0x86)
+    // 1. file_id (global msg 0, local 0)
     writeDefinition(
         data,
         localMsgType = 0,
         globalMsgNum = 0,
         fields = listOf(
-            Triple(0, 1, 0x00),
-            Triple(1, 2, 0x84),
-            Triple(2, 2, 0x84),
-            Triple(4, 4, 0x86)
+            Triple(0, 1, 0x02), // enum: type
+            Triple(1, 2, 0x84), // uint16: manufacturer
+            Triple(2, 2, 0x84), // uint16: product
+            Triple(3, 4, 0x8C), // uint32z: serial_number
+            Triple(4, 4, 0x86), // uint32: time_created
+            Triple(5, 2, 0x84)  // uint16: number
         )
     )
-    data.write(0x00) // data message local 0
-    data.write(4) // file type = 4 (activity)
+    data.write(0x00)
+    data.write(4) // file type = activity (4)
     writeUint16LE(data, 1) // manufacturer = garmin (1)
-    writeUint16LE(data, 1) // product id
-    writeUint32LE(data, createdFitSec)
+    writeUint16LE(data, 1) // product
+    writeUint32LE(data, 12345678L) // serial_number
+    writeUint32LE(data, createdFitSec) // time_created
+    writeUint16LE(data, 0) // number
 
-    // 2. Message event (global num 21, local 1) - timer start
-    // Champs : timestamp(253, uint32, 0x86), event(0, uint8, 0x00), event_type(1, uint8, 0x00)
+    // 2. event (global msg 21, local 1) - timer start & stop
     writeDefinition(
         data,
         localMsgType = 1,
@@ -162,23 +163,23 @@ private fun buildWorkoutFitBytes(
         fields = listOf(
             Triple(253, 4, 0x86),
             Triple(0, 1, 0x00),
-            Triple(1, 1, 0x00)
+            Triple(1, 1, 0x00),
+            Triple(4, 1, 0x02)
         )
     )
     data.write(0x01)
     writeUint32LE(data, startFitSec)
-    data.write(0) // event = timer (0)
-    data.write(0) // event_type = start (0)
+    data.write(0) // timer
+    data.write(0) // start
+    data.write(0) // group 0
 
-    // 3. Message event (local 1) - timer stop
     data.write(0x01)
     writeUint32LE(data, endFitSec)
-    data.write(0) // event = timer (0)
-    data.write(1) // event_type = stop (1)
+    data.write(0) // timer
+    data.write(1) // stop_all
+    data.write(0) // group 0
 
-    // 4. Message session (global num 18, local 2)
-    // Champs : timestamp(253, uint32), start_time(2, uint32), total_elapsed_time(7, uint32),
-    //          total_timer_time(8, uint32), total_calories(11, uint16), sport(5, uint8), sub_sport(6, uint8)
+    // 3. session (global msg 18, local 2)
     writeDefinition(
         data,
         localMsgType = 2,
@@ -190,21 +191,29 @@ private fun buildWorkoutFitBytes(
             Triple(8, 4, 0x86),
             Triple(11, 2, 0x84),
             Triple(5, 1, 0x00),
-            Triple(6, 1, 0x00)
+            Triple(6, 1, 0x00),
+            Triple(25, 2, 0x84),
+            Triple(26, 2, 0x84),
+            Triple(0, 1, 0x00),
+            Triple(1, 1, 0x00),
+            Triple(28, 1, 0x00)
         )
     )
     data.write(0x02)
     writeUint32LE(data, endFitSec)
     writeUint32LE(data, startFitSec)
-    writeUint32LE(data, elapsedMs) // scale 1000 => ms
+    writeUint32LE(data, elapsedMs)
     writeUint32LE(data, elapsedMs)
     writeUint16LE(data, totalCalories)
     data.write(10) // sport = training (10)
     data.write(20) // sub_sport = strength_training (20)
+    writeUint16LE(data, 0) // first_lap_index
+    writeUint16LE(data, 1) // num_laps
+    data.write(9) // event = session (9)
+    data.write(1) // event_type = stop_all (1)
+    data.write(0) // trigger = manual (0)
 
-    // 5. Message activity (global num 34, local 3)
-    // Champs : timestamp(253, uint32), total_timer_time(0, uint32), num_sessions(1, uint16),
-    //          type(2, uint8), event(3, uint8), event_type(4, uint8)
+    // 4. activity (global msg 34, local 3)
     writeDefinition(
         data,
         localMsgType = 3,
@@ -221,39 +230,41 @@ private fun buildWorkoutFitBytes(
     data.write(0x03)
     writeUint32LE(data, endFitSec)
     writeUint32LE(data, elapsedMs)
-    writeUint16LE(data, 1) // 1 session
-    data.write(0) // activity type = manual (0)
+    writeUint16LE(data, 1)
+    data.write(0) // type = manual (0)
     data.write(26) // event = activity (26)
-    data.write(1) // event_type = stop (1)
+    data.write(1) // event_type = stop_all (1)
 
     val dataBytes = data.toByteArray()
 
     // En-tête FIT de 14 octets :
-    // 0: header size (14), 1: protocol version (0x20), 2..3: profile version, 4..7: data size, 8..11: ".FIT", 12..13: header CRC
-    val headerWithoutCrc = ByteArrayOutputStream()
-    headerWithoutCrc.write(14)
-    headerWithoutCrc.write(0x20)
-    writeUint16LE(headerWithoutCrc, 2140)
-    writeUint32LE(headerWithoutCrc, dataBytes.size.toLong())
-    headerWithoutCrc.write(".FIT".toByteArray(Charsets.US_ASCII))
-    val headerCore = headerWithoutCrc.toByteArray()
+    // 0: header size (14), 1: protocol version (0x10), 2..3: profile version,
+    // 4..7: data size, 8..11: ".FIT", 12..13: header CRC
+    val headerCore = ByteArrayOutputStream().apply {
+        write(14)
+        write(0x10)
+        writeUint16LE(this, 2070)
+        writeUint32LE(this, dataBytes.size.toLong())
+        write(".FIT".toByteArray(Charsets.US_ASCII))
+    }.toByteArray()
+
     val headerCrc = fitCrc16(headerCore)
+    val headerBytes = ByteArrayOutputStream().apply {
+        write(headerCore)
+        writeUint16LE(this, headerCrc)
+    }.toByteArray()
 
-    val fullHeader = ByteArrayOutputStream()
-    fullHeader.write(headerCore)
-    writeUint16LE(fullHeader, headerCrc)
+    val fileCrcInput = ByteArrayOutputStream().apply {
+        write(headerBytes)
+        write(dataBytes)
+    }.toByteArray()
+    val fileCrc = fitCrc16(fileCrcInput)
 
-    val headerBytes = fullHeader.toByteArray()
-    val crcInput = ByteArrayOutputStream()
-    crcInput.write(headerBytes)
-    crcInput.write(dataBytes)
-    val fileCrc = fitCrc16(crcInput.toByteArray())
-
-    val finalFile = ByteArrayOutputStream()
-    finalFile.write(headerBytes)
-    finalFile.write(dataBytes)
-    writeUint16LE(finalFile, fileCrc)
-    return finalFile.toByteArray()
+    return ByteArrayOutputStream().apply {
+        write(headerBytes)
+        write(dataBytes)
+        writeUint16LE(this, fileCrc)
+    }.toByteArray()
 }
 
 private fun saveAndShareFitFile(
