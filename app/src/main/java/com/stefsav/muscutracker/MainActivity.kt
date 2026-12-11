@@ -30,7 +30,6 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -45,7 +44,8 @@ data class SetEntry(
     val reps: Int,
     val weightKg: Double,
     val restSeconds: Int?,
-    val timeStr: String
+    val timeStr: String,
+    val timeMillis: Long
 )
 
 data class ReleaseInfo(
@@ -370,25 +370,48 @@ fun WorkoutScreen() {
                     ) { Text("Terminer") }
                 }
 
-                Button(
-                    onClick = {
-                        val csv = buildWorkoutCsv(
-                            startTime = startTime,
-                            endTime = endTime,
-                            sets = sets,
-                            totalVolumeKg = totalVolume
-                        )
-                        val stamp = currentFileStamp()
-                        saveAndShareBytes(
-                            context = context,
-                            bytes = csv.toByteArray(Charsets.UTF_8),
-                            fileName = "muscu_$stamp.csv",
-                            mimeType = "text/csv"
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Exporter séance en .CSV")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val csv = buildWorkoutCsv(
+                                startTime = startTime,
+                                endTime = endTime,
+                                sets = sets,
+                                totalVolumeKg = totalVolume
+                            )
+                            val stamp = currentFileStamp()
+                            saveAndShareBytes(
+                                context = context,
+                                bytes = csv.toByteArray(Charsets.UTF_8),
+                                fileName = "muscu_$stamp.csv",
+                                mimeType = "text/csv"
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Exporter .CSV")
+                    }
+
+                    OutlinedButton(
+                        enabled = sets.isNotEmpty(),
+                        onClick = {
+                            try {
+                                val fitBytes = buildWorkoutFit(context, sets)
+                                val stamp = currentFileStamp()
+                                saveAndShareBytes(
+                                    context = context,
+                                    bytes = fitBytes,
+                                    fileName = "muscu_$stamp.fit",
+                                    mimeType = "application/octet-stream"
+                                )
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Erreur .FIT : ${e.message}", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Exporter pour Garmin (.FIT)")
+                    }
                 }
             }
         }
@@ -480,7 +503,8 @@ fun WorkoutScreen() {
                                     reps = reps,
                                     weightKg = weight,
                                     restSeconds = measuredRest,
-                                    timeStr = currentTimeString()
+                                    timeStr = currentTimeString(),
+                                    timeMillis = nowMillis
                                 )
                             )
 
