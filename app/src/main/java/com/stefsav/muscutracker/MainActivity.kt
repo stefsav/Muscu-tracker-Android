@@ -328,7 +328,7 @@ fun WorkoutScreen() {
                         Text(if (checkingUpdate) "Recherche..." : "Vérifier MàJ")
                     }
 
-                   Button(
+                    Button(
                         enabled = availableDownloadUrl != null,
                         onClick = {
                             val targetUrl = availableDownloadUrl
@@ -338,10 +338,9 @@ fun WorkoutScreen() {
                             }
                         },
                         modifier = Modifier.weight(1f)
-                        ) {
+                    ) {
                         Text("Télécharger APK")
                     }
-
                 }
             }
         }
