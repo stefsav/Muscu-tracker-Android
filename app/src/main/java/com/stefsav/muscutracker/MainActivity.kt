@@ -22,16 +22,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private const val GITHUB_LATEST_RELEASE_URL =
+    "https://api.github.com/repos/stefsav/Muscu-tracker-Android/releases/latest"
 
 data class SetEntry(
     val muscle: String,
@@ -39,8 +45,12 @@ data class SetEntry(
     val reps: Int,
     val weightKg: Double,
     val restSeconds: Int?,
-    val timeStr: String,
-    val timestampInstant: Instant
+    val timeStr: String
+)
+
+data class ReleaseInfo(
+    val tagName: String,
+    val apkUrl: String?
 )
 
 class MainActivity : ComponentActivity() {
@@ -74,6 +84,79 @@ private fun currentTimeString(): String =
 
 private fun currentFileStamp(): String =
     LocalDateTime.now().format(DateTimeFormatter.ofPattern("ddMMyyHHmmss", Locale.FRANCE))
+
+private fun getInstalledVersionName(context: Context): String {
+    return try {
+        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                android.content.pm.PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        pkgInfo.versionName ?: "1.0"
+    } catch (_: Exception) {
+        "1.0"
+    }
+}
+
+private fun normalizeVersion(v: String): List<Int> =
+    v.trim()
+        .removePrefix("v")
+        .removePrefix("V")
+        .split(".", "-", "_")
+        .mapNotNull { it.toIntOrNull() }
+
+private fun isRemoteNewer(currentVersion: String, remoteTag: String): Boolean {
+    val cur = normalizeVersion(currentVersion)
+    val rem = normalizeVersion(remoteTag)
+    val maxLen = maxOf(cur.size, rem.size)
+    for (i in 0 until maxLen) {
+        val a = cur.getOrElse(i) { 0 }
+        val b = rem.getOrElse(i) { 0 }
+        if (b > a) return true
+        if (b < a) return false
+    }
+    return false
+}
+
+private suspend fun fetchLatestRelease(): ReleaseInfo? = withContext(Dispatchers.IO) {
+    val conn = (URL(GITHUB_LATEST_RELEASE_URL).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        setRequestProperty("Accept", "application/vnd.github+json")
+        setRequestProperty("User-Agent", "MuscuTracker-Android")
+        connectTimeout = 8000
+        readTimeout = 8000
+    }
+    try {
+        if (conn.responseCode !in 200..299) return@withContext null
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val tagName = json.optString("tag_name", "").trim()
+        if (tagName.isEmpty()) return@withContext null
+
+        var apkUrl: String? = null
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "")
+                val url = asset.optString("browser_download_url", "")
+                if (name.endsWith(".apk", ignoreCase = true) && url.isNotEmpty()) {
+                    apkUrl = url
+                    break
+                }
+            }
+        }
+        ReleaseInfo(tagName = tagName, apkUrl = apkUrl)
+    } catch (_: Exception) {
+        null
+    } finally {
+        conn.disconnect()
+    }
+}
 
 private fun escapeCsv(value: String): String {
     val cleaned = value.replace("\"", "\"\"")
@@ -111,193 +194,6 @@ private fun buildWorkoutCsv(
     }
     sb.appendLine("Total_volume_kg;;;;;;;${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)};;")
     return sb.toString()
-}
-
-/**
- * Époque FIT : 31 décembre 1989 à 00:00:00 UTC.
- */
-private const val FIT_EPOCH_SECONDS: Long = 631_065_600L
-
-private fun toFitTimestamp(instant: Instant): Long =
-    (instant.epochSecond - FIT_EPOCH_SECONDS).coerceAtLeast(0L)
-
-private fun fitCrc16(bytes: ByteArray): Int {
-    val crcTable = intArrayOf(
-        0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401,
-        0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C00, 0x8800, 0x4401
-    )
-    var crc = 0
-    for (b in bytes) {
-        val byteVal = b.toInt() and 0xFF
-        var tmp = crcTable[crc and 0x0F]
-        crc = (crc ushr 4) and 0x0FFF
-        crc = crc xor tmp xor crcTable[byteVal and 0x0F]
-
-        tmp = crcTable[crc and 0x0F]
-        crc = (crc ushr 4) and 0x0FFF
-        crc = crc xor tmp xor crcTable[(byteVal ushr 4) and 0x0F]
-    }
-    return crc and 0xFFFF
-}
-
-private fun writeUint16LE(out: ByteArrayOutputStream, value: Int) {
-    val buf = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
-    buf.putShort((value and 0xFFFF).toShort())
-    out.write(buf.array())
-}
-
-private fun writeUint32LE(out: ByteArrayOutputStream, value: Long) {
-    val buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
-    buf.putInt((value and 0xFFFFFFFFL).toInt())
-    out.write(buf.array())
-}
-
-private fun writeDefinition(
-    out: ByteArrayOutputStream,
-    localMsgType: Int,
-    globalMsgNum: Int,
-    fields: List<Triple<Int, Int, Int>>
-) {
-    out.write(0x40 or (localMsgType and 0x0F))
-    out.write(0x00)
-    out.write(0x00)
-    writeUint16LE(out, globalMsgNum)
-    out.write(fields.size)
-    for ((fieldNum, size, baseType) in fields) {
-        out.write(fieldNum)
-        out.write(size)
-        out.write(baseType)
-    }
-}
-
-private fun buildWorkoutFitBytes(
-    startInstant: Instant,
-    endInstant: Instant,
-    totalVolumeKg: Double
-): ByteArray {
-    val data = ByteArrayOutputStream()
-
-    val createdFitSec = toFitTimestamp(Instant.now())
-    val startFitSec = toFitTimestamp(startInstant)
-    val safeEnd = if (endInstant.isAfter(startInstant)) endInstant else startInstant.plusSeconds(1)
-    val endFitSec = toFitTimestamp(safeEnd)
-    val elapsedSec = (safeEnd.epochSecond - startInstant.epochSecond).coerceAtLeast(1L)
-    val elapsedMs = elapsedSec * 1000L
-    val totalCalories = (totalVolumeKg * 0.05).toInt().coerceIn(1, 65534)
-
-    // 1. file_id (global msg 0, local 0)
-    writeDefinition(
-        data,
-        localMsgType = 0,
-        globalMsgNum = 0,
-        fields = listOf(
-            Triple(0, 1, 0x00), // type (enum)
-            Triple(1, 2, 0x84), // manufacturer (uint16)
-            Triple(2, 2, 0x84), // product (uint16)
-            Triple(4, 4, 0x86)  // time_created (uint32)
-        )
-    )
-    data.write(0x00)
-    data.write(4) // activity
-    writeUint16LE(data, 1) // garmin
-    writeUint16LE(data, 1)
-    writeUint32LE(data, createdFitSec)
-
-    // 2. event (global msg 21, local 1) : start & stop
-    writeDefinition(
-        data,
-        localMsgType = 1,
-        globalMsgNum = 21,
-        fields = listOf(
-            Triple(253, 4, 0x86), // timestamp
-            Triple(0, 1, 0x00),   // event
-            Triple(1, 1, 0x00)    // event_type
-        )
-    )
-    data.write(0x01)
-    writeUint32LE(data, startFitSec)
-    data.write(0) // timer
-    data.write(0) // start
-
-    data.write(0x01)
-    writeUint32LE(data, endFitSec)
-    data.write(0) // timer
-    data.write(1) // stop
-
-    // 3. session (global msg 18, local 2) : sport = training (10), sub_sport = strength_training (20)
-    writeDefinition(
-        data,
-        localMsgType = 2,
-        globalMsgNum = 18,
-        fields = listOf(
-            Triple(253, 4, 0x86), // timestamp
-            Triple(2, 4, 0x86),   // start_time
-            Triple(7, 4, 0x86),   // total_elapsed_time (ms)
-            Triple(8, 4, 0x86),   // total_timer_time (ms)
-            Triple(11, 2, 0x84),  // total_calories
-            Triple(5, 1, 0x00),   // sport
-            Triple(6, 1, 0x00)    // sub_sport
-        )
-    )
-    data.write(0x02)
-    writeUint32LE(data, endFitSec)
-    writeUint32LE(data, startFitSec)
-    writeUint32LE(data, elapsedMs)
-    writeUint32LE(data, elapsedMs)
-    writeUint16LE(data, totalCalories)
-    data.write(10) // training
-    data.write(20) // strength_training
-
-    // 4. activity (global msg 34, local 3)
-    writeDefinition(
-        data,
-        localMsgType = 3,
-        globalMsgNum = 34,
-        fields = listOf(
-            Triple(253, 4, 0x86), // timestamp
-            Triple(0, 4, 0x86),   // total_timer_time (ms)
-            Triple(1, 2, 0x84),  // num_sessions
-            Triple(2, 1, 0x00),   // type
-            Triple(3, 1, 0x00),   // event
-            Triple(4, 1, 0x00)    // event_type
-        )
-    )
-    data.write(0x03)
-    writeUint32LE(data, endFitSec)
-    writeUint32LE(data, elapsedMs)
-    writeUint16LE(data, 1)
-    data.write(0) // manual
-    data.write(26) // activity
-    data.write(1) // stop
-
-    val dataBytes = data.toByteArray()
-
-    // En-tête FIT de 14 octets : 12 octets d'en-tête + 2 octets CRC d'en-tête
-    val headerCore = ByteArrayOutputStream().apply {
-        write(14)
-        write(0x10)
-        writeUint16LE(this, 2070)
-        writeUint32LE(this, dataBytes.size.toLong())
-        write(".FIT".toByteArray(Charsets.US_ASCII))
-    }.toByteArray()
-
-    val headerCrc = fitCrc16(headerCore)
-    val headerBytes = ByteArrayOutputStream().apply {
-        write(headerCore)
-        writeUint16LE(this, headerCrc)
-    }.toByteArray()
-
-    val fileCrcInput = ByteArrayOutputStream().apply {
-        write(headerBytes)
-        write(dataBytes)
-    }.toByteArray()
-    val fileCrc = fitCrc16(fileCrcInput)
-
-    return ByteArrayOutputStream().apply {
-        write(headerBytes)
-        write(dataBytes)
-        writeUint16LE(this, fileCrc)
-    }.toByteArray()
 }
 
 private fun saveAndShareBytes(
@@ -358,11 +254,15 @@ private fun saveAndShareBytes(
 @Composable
 fun WorkoutScreen() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val currentVersion = remember { getInstalledVersionName(context) }
+    var updateStatus by remember { mutableStateOf("Version actuelle : v$currentVersion") }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableDownloadUrl by remember { mutableStateOf<String?>(null) }
 
     var startTime by remember { mutableStateOf<String?>(null) }
     var endTime by remember { mutableStateOf<String?>(null) }
-    var startInstant by remember { mutableStateOf<Instant?>(null) }
-    var endInstant by remember { mutableStateOf<Instant?>(null) }
     var lastSetMillis by remember { mutableStateOf<Long?>(null) }
 
     var selectedMuscle by remember { mutableStateOf(muscles.first()) }
@@ -400,13 +300,56 @@ fun WorkoutScreen() {
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(updateStatus, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        enabled = !checkingUpdate,
+                        onClick = {
+                            checkingUpdate = true
+                            updateStatus = "Vérification sur GitHub..."
+                            scope.launch {
+                                val release = fetchLatestRelease()
+                                checkingUpdate = false
+                                if (release == null) {
+                                    updateStatus = "Aucune release trouvée ou hors ligne (v$currentVersion)"
+                                    availableDownloadUrl = null
+                                } else if (isRemoteNewer(currentVersion, release.tagName)) {
+                                    updateStatus = "Mise à jour disponible : ${release.tagName} (actuelle : v$currentVersion)"
+                                    availableDownloadUrl = release.apkUrl
+                                        ?: "https://github.com/stefsav/Muscu-tracker-Android/releases/latest"
+                                } else {
+                                    updateStatus = "À jour (${release.tagName})"
+                                    availableDownloadUrl = null
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (checkingUpdate) "Recherche..." : "Vérifier MàJ")
+                    }
+
+                    if (availableDownloadUrl != null) {
+                        Button(
+                            onClick = {
+                                val targetUrl = availableDownloadUrl ?: return@Button
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Télécharger APK")
+                        }
+                    }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Début : ${startTime ?: "—"}  |  Fin : ${endTime ?: "—"}")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
-                            val now = Instant.now()
-                            startInstant = now
-                            endInstant = null
                             startTime = currentTimeString()
                             endTime = "En cours"
                             lastSetMillis = null
@@ -417,12 +360,9 @@ fun WorkoutScreen() {
 
                     OutlinedButton(
                         onClick = {
-                            val now = Instant.now()
-                            if (startInstant == null) {
-                                startInstant = now
+                            if (startTime == null) {
                                 startTime = currentTimeString()
                             }
-                            endInstant = now
                             endTime = currentTimeString()
                             timerRunning = false
                         },
@@ -430,49 +370,25 @@ fun WorkoutScreen() {
                     ) { Text("Terminer") }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            val csv = buildWorkoutCsv(
-                                startTime = startTime,
-                                endTime = endTime,
-                                sets = sets,
-                                totalVolumeKg = totalVolume
-                            )
-                            val stamp = currentFileStamp()
-                            saveAndShareBytes(
-                                context = context,
-                                bytes = csv.toByteArray(Charsets.UTF_8),
-                                fileName = "muscu_$stamp.csv",
-                                mimeType = "text/csv"
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Exporter .CSV")
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val effectiveStart = startInstant ?: Instant.now().minusSeconds(60)
-                            val effectiveEnd = endInstant ?: Instant.now()
-                            val fitBytes = buildWorkoutFitBytes(
-                                startInstant = effectiveStart,
-                                endInstant = effectiveEnd,
-                                totalVolumeKg = totalVolume
-                            )
-                            val stamp = currentFileStamp()
-                            saveAndShareBytes(
-                                context = context,
-                                bytes = fitBytes,
-                                fileName = "muscu_$stamp.fit",
-                                mimeType = "application/octet-stream"
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Exporter .FIT")
-                    }
+                Button(
+                    onClick = {
+                        val csv = buildWorkoutCsv(
+                            startTime = startTime,
+                            endTime = endTime,
+                            sets = sets,
+                            totalVolumeKg = totalVolume
+                        )
+                        val stamp = currentFileStamp()
+                        saveAndShareBytes(
+                            context = context,
+                            bytes = csv.toByteArray(Charsets.UTF_8),
+                            fileName = "muscu_$stamp.csv",
+                            mimeType = "text/csv"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Exporter séance en .CSV")
                 }
             }
         }
@@ -549,9 +465,7 @@ fun WorkoutScreen() {
                         val reps = repsText.toIntOrNull()
                         val weight = weightText.replace(",", ".").toDoubleOrNull()
                         if (reps != null && reps > 0 && weight != null && weight >= 0.0) {
-                            val nowInstant = Instant.now()
-                            if (startInstant == null) {
-                                startInstant = nowInstant
+                            if (startTime == null) {
                                 startTime = currentTimeString()
                                 endTime = "En cours"
                             }
@@ -566,8 +480,7 @@ fun WorkoutScreen() {
                                     reps = reps,
                                     weightKg = weight,
                                     restSeconds = measuredRest,
-                                    timeStr = currentTimeString(),
-                                    timestampInstant = nowInstant
+                                    timeStr = currentTimeString()
                                 )
                             )
 
