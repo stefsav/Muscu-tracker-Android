@@ -21,13 +21,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -59,241 +57,111 @@ private val muscles = listOf(
 private fun currentTimeString(): String =
     LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
 
-/**
- * Époque FIT : 31 décembre 1989 à 00:00:00 UTC.
- */
-private const val FIT_EPOCH_SECONDS: Long = 631_065_600L
-
-private fun toFitTimestamp(instant: Instant): Long =
-    (instant.epochSecond - FIT_EPOCH_SECONDS).coerceAtLeast(0L)
-
-private fun fitCrc16(bytes: ByteArray): Int {
-    val crcTable = intArrayOf(
-        0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401,
-        0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C00, 0x8800, 0x4401
-    )
-    var crc = 0
-    for (b in bytes) {
-        val byteVal = b.toInt() and 0xFF
-        var tmp = crcTable[crc and 0x0F]
-        crc = (crc ushr 4) and 0x0FFF
-        crc = crc xor tmp xor crcTable[byteVal and 0x0F]
-
-        tmp = crcTable[crc and 0x0F]
-        crc = (crc ushr 4) and 0x0FFF
-        crc = crc xor tmp xor crcTable[(byteVal ushr 4) and 0x0F]
-    }
-    return crc and 0xFFFF
-}
-
-private fun writeUint16LE(out: ByteArrayOutputStream, value: Int) {
-    val buf = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
-    buf.putShort((value and 0xFFFF).toShort())
-    out.write(buf.array())
-}
-
-private fun writeUint32LE(out: ByteArrayOutputStream, value: Long) {
-    val buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
-    buf.putInt((value and 0xFFFFFFFFL).toInt())
-    out.write(buf.array())
-}
-
-private fun writeDefinition(
-    out: ByteArrayOutputStream,
-    localMsgType: Int,
-    globalMsgNum: Int,
-    fields: List<Triple<Int, Int, Int>> // fieldNum, sizeBytes, baseType
-) {
-    out.write(0x40 or (localMsgType and 0x0F))
-    out.write(0x00)
-    out.write(0x00)
-    writeUint16LE(out, globalMsgNum)
-    out.write(fields.size)
-    for ((fieldNum, size, baseType) in fields) {
-        out.write(fieldNum)
-        out.write(size)
-        out.write(baseType)
+private fun escapeCsv(value: String): String {
+    val cleaned = value.replace("\"", "\"\"")
+    return if (cleaned.contains(";") || cleaned.contains("\"") || cleaned.contains("\n")) {
+        "\"$cleaned\""
+    } else {
+        cleaned
     }
 }
 
-/**
- * Construit un fichier FIT minimal valide de type Activity (sport = Training / strength).
- */
-private fun buildWorkoutFitBytes(
+private fun buildWorkoutCsv(
+    startTime: String?,
+    endTime: String?,
+    sets: List<SetEntry>,
+    totalVolumeKg: Double
+): String {
+    val sb = StringBuilder()
+    sb.appendLine("Debut;Fin;Serie;Muscle;Exercice;Reps;Poids_kg;Volume_kg;Pause_s;Heure")
+    sets.forEachIndexed { index, item ->
+        val setVol = item.reps * item.weightKg
+        sb.appendLine(
+            listOf(
+                escapeCsv(startTime ?: ""),
+                escapeCsv(endTime ?: ""),
+                (index + 1).toString(),
+                escapeCsv(item.muscle),
+                escapeCsv(item.exercise),
+                item.reps.toString(),
+                String.format(Locale.FRANCE, "%.1f", item.weightKg),
+                String.format(Locale.FRANCE, "%.1f", setVol),
+                item.restSeconds?.toString() ?: "",
+                escapeCsv(item.timeStr)
+            ).joinToString(";")
+        )
+    }
+    sb.appendLine("Total_volume_kg;;;;;;;${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)};;")
+    return sb.toString()
+}
+
+private fun escapeXml(value: String): String =
+    value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+
+private fun buildWorkoutTcx(
     startInstant: Instant,
     endInstant: Instant,
-    totalVolumeKg: Double
-): ByteArray {
-    val data = ByteArrayOutputStream()
+    totalVolumeKg: Double,
+    notesSummary: String
+): String {
+    val startIso = DateTimeFormatter.ISO_INSTANT.format(startInstant.atOffset(ZoneOffset.UTC).toInstant())
+    val totalSec = (endInstant.epochSecond - startInstant.epochSecond).coerceAtLeast(1L).toDouble()
+    val calories = (totalVolumeKg * 0.05).toInt().coerceIn(1, 9999)
+    val safeNotes = escapeXml(notesSummary)
 
-    val createdFitSec = toFitTimestamp(Instant.now())
-    val startFitSec = toFitTimestamp(startInstant)
-    val endFitSec = toFitTimestamp(endInstant)
-    val elapsedSec = (endInstant.epochSecond - startInstant.epochSecond).coerceAtLeast(1L)
-    val elapsedMs = elapsedSec * 1000L
-    val totalCalories = (totalVolumeKg * 0.05).toInt().coerceIn(1, 65534)
-
-    // 1. file_id (global msg 0, local 0)
-    writeDefinition(
-        data,
-        localMsgType = 0,
-        globalMsgNum = 0,
-        fields = listOf(
-            Triple(0, 1, 0x02), // enum: type
-            Triple(1, 2, 0x84), // uint16: manufacturer
-            Triple(2, 2, 0x84), // uint16: product
-            Triple(3, 4, 0x8C), // uint32z: serial_number
-            Triple(4, 4, 0x86), // uint32: time_created
-            Triple(5, 2, 0x84)  // uint16: number
-        )
-    )
-    data.write(0x00)
-    data.write(4) // file type = activity (4)
-    writeUint16LE(data, 1) // manufacturer = garmin (1)
-    writeUint16LE(data, 1) // product
-    writeUint32LE(data, 12345678L) // serial_number
-    writeUint32LE(data, createdFitSec) // time_created
-    writeUint16LE(data, 0) // number
-
-    // 2. event (global msg 21, local 1) - timer start & stop
-    writeDefinition(
-        data,
-        localMsgType = 1,
-        globalMsgNum = 21,
-        fields = listOf(
-            Triple(253, 4, 0x86),
-            Triple(0, 1, 0x00),
-            Triple(1, 1, 0x00),
-            Triple(4, 1, 0x02)
-        )
-    )
-    data.write(0x01)
-    writeUint32LE(data, startFitSec)
-    data.write(0) // timer
-    data.write(0) // start
-    data.write(0) // group 0
-
-    data.write(0x01)
-    writeUint32LE(data, endFitSec)
-    data.write(0) // timer
-    data.write(1) // stop_all
-    data.write(0) // group 0
-
-    // 3. session (global msg 18, local 2)
-    writeDefinition(
-        data,
-        localMsgType = 2,
-        globalMsgNum = 18,
-        fields = listOf(
-            Triple(253, 4, 0x86),
-            Triple(2, 4, 0x86),
-            Triple(7, 4, 0x86),
-            Triple(8, 4, 0x86),
-            Triple(11, 2, 0x84),
-            Triple(5, 1, 0x00),
-            Triple(6, 1, 0x00),
-            Triple(25, 2, 0x84),
-            Triple(26, 2, 0x84),
-            Triple(0, 1, 0x00),
-            Triple(1, 1, 0x00),
-            Triple(28, 1, 0x00)
-        )
-    )
-    data.write(0x02)
-    writeUint32LE(data, endFitSec)
-    writeUint32LE(data, startFitSec)
-    writeUint32LE(data, elapsedMs)
-    writeUint32LE(data, elapsedMs)
-    writeUint16LE(data, totalCalories)
-    data.write(10) // sport = training (10)
-    data.write(20) // sub_sport = strength_training (20)
-    writeUint16LE(data, 0) // first_lap_index
-    writeUint16LE(data, 1) // num_laps
-    data.write(9) // event = session (9)
-    data.write(1) // event_type = stop_all (1)
-    data.write(0) // trigger = manual (0)
-
-    // 4. activity (global msg 34, local 3)
-    writeDefinition(
-        data,
-        localMsgType = 3,
-        globalMsgNum = 34,
-        fields = listOf(
-            Triple(253, 4, 0x86),
-            Triple(0, 4, 0x86),
-            Triple(1, 2, 0x84),
-            Triple(2, 1, 0x00),
-            Triple(3, 1, 0x00),
-            Triple(4, 1, 0x00)
-        )
-    )
-    data.write(0x03)
-    writeUint32LE(data, endFitSec)
-    writeUint32LE(data, elapsedMs)
-    writeUint16LE(data, 1)
-    data.write(0) // type = manual (0)
-    data.write(26) // event = activity (26)
-    data.write(1) // event_type = stop_all (1)
-
-    val dataBytes = data.toByteArray()
-
-    // En-tête FIT de 14 octets :
-    // 0: header size (14), 1: protocol version (0x10), 2..3: profile version,
-    // 4..7: data size, 8..11: ".FIT", 12..13: header CRC
-    val headerCore = ByteArrayOutputStream().apply {
-        write(14)
-        write(0x10)
-        writeUint16LE(this, 2070)
-        writeUint32LE(this, dataBytes.size.toLong())
-        write(".FIT".toByteArray(Charsets.US_ASCII))
-    }.toByteArray()
-
-    val headerCrc = fitCrc16(headerCore)
-    val headerBytes = ByteArrayOutputStream().apply {
-        write(headerCore)
-        writeUint16LE(this, headerCrc)
-    }.toByteArray()
-
-    val fileCrcInput = ByteArrayOutputStream().apply {
-        write(headerBytes)
-        write(dataBytes)
-    }.toByteArray()
-    val fileCrc = fitCrc16(fileCrcInput)
-
-    return ByteArrayOutputStream().apply {
-        write(headerBytes)
-        write(dataBytes)
-        writeUint16LE(this, fileCrc)
-    }.toByteArray()
+    return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
+          <Activities>
+            <Activity Sport="Other">
+              <Id>$startIso</Id>
+              <Lap StartTime="$startIso">
+                <TotalTimeSeconds>$totalSec</TotalTimeSeconds>
+                <DistanceMeters>0.0</DistanceMeters>
+                <Calories>$calories</Calories>
+                <Intensity>Active</Intensity>
+                <TriggerMethod>Manual</TriggerMethod>
+              </Lap>
+              <Notes>$safeNotes</Notes>
+            </Activity>
+          </Activities>
+        </TrainingCenterDatabase>
+    """.trimIndent()
 }
 
-private fun saveAndShareFitFile(
+private fun saveAndShareBytes(
     context: Context,
-    fitBytes: ByteArray,
-    fileName: String
+    bytes: ByteArray,
+    fileName: String,
+    mimeType: String
 ) {
     try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
             val uri: Uri? = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
-                resolver.openOutputStream(uri)?.use { it.write(fitBytes) }
+                resolver.openOutputStream(uri)?.use { it.write(bytes) }
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
 
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "application/octet-stream"
+                    type = mimeType
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                context.startActivity(Intent.createChooser(shareIntent, "Partager le fichier .FIT"))
+                context.startActivity(Intent.createChooser(shareIntent, "Partager $fileName"))
                 Toast.makeText(context, "Enregistré dans Téléchargements : $fileName", Toast.LENGTH_LONG).show()
                 return
             }
@@ -302,7 +170,7 @@ private fun saveAndShareFitFile(
         val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         if (!downloadsDir.exists()) downloadsDir.mkdirs()
         val outFile = File(downloadsDir, fileName)
-        outFile.writeBytes(fitBytes)
+        outFile.writeBytes(bytes)
 
         val uri = FileProvider.getUriForFile(
             context,
@@ -310,14 +178,14 @@ private fun saveAndShareFitFile(
             outFile
         )
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/octet-stream"
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Partager le fichier .FIT"))
+        context.startActivity(Intent.createChooser(shareIntent, "Partager $fileName"))
         Toast.makeText(context, "Enregistré : ${outFile.absolutePath}", Toast.LENGTH_LONG).show()
     } catch (e: Exception) {
-        Toast.makeText(context, "Erreur export .FIT : ${e.message}", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Erreur export : ${e.message}", Toast.LENGTH_LONG).show()
     }
 }
 
@@ -395,26 +263,55 @@ fun WorkoutScreen() {
                     ) { Text("Terminer") }
                 }
 
-                Button(
-                    onClick = {
-                        val effectiveStart = startInstant ?: Instant.now().minusSeconds(60)
-                        val effectiveEnd = endInstant ?: Instant.now()
-                        val bytes = buildWorkoutFitBytes(
-                            startInstant = effectiveStart,
-                            endInstant = effectiveEnd,
-                            totalVolumeKg = totalVolume
-                        )
-                        val stamp = LocalDateTime.now()
-                            .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.FRANCE))
-                        saveAndShareFitFile(
-                            context = context,
-                            fitBytes = bytes,
-                            fileName = "muscu_$stamp.fit"
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Exporter séance en .FIT")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val csv = buildWorkoutCsv(
+                                startTime = startTime,
+                                endTime = endTime,
+                                sets = sets,
+                                totalVolumeKg = totalVolume
+                            )
+                            val stamp = LocalDateTime.now()
+                                .format(DateTimeFormatter.ofPattern("ddMMyyHHmmss", Locale.FRANCE))
+                            saveAndShareBytes(
+                                context = context,
+                                bytes = csv.toByteArray(Charsets.UTF_8),
+                                fileName = "muscu_$stamp.csv",
+                                mimeType = "text/csv"
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Exporter .CSV")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val effectiveStart = startInstant ?: Instant.now().minusSeconds(60)
+                            val effectiveEnd = endInstant ?: Instant.now()
+                            val summary = sets.joinToString(" | ") {
+                                "${it.muscle} - ${it.exercise}: ${it.reps}x${it.weightKg}kg"
+                            }.ifBlank { "Séance musculation" }
+                            val tcx = buildWorkoutTcx(
+                                startInstant = effectiveStart,
+                                endInstant = effectiveEnd,
+                                totalVolumeKg = totalVolume,
+                                notesSummary = "Volume: ${String.format(Locale.FRANCE, "%.1f", totalVolume)} kg — $summary"
+                            )
+                            val stamp = LocalDateTime.now()
+                                .format(DateTimeFormatter.ofPattern("ddMMyyHHmmss", Locale.FRANCE))
+                            saveAndShareBytes(
+                                context = context,
+                                bytes = tcx.toByteArray(Charsets.UTF_8),
+                                fileName = "muscu_$stamp.tcx",
+                                mimeType = "application/vnd.garmin.tcx+xml"
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Exporter .TCX")
+                    }
                 }
             }
         }
