@@ -325,7 +325,8 @@ fun WorkoutScreen() {
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (checkingUpdate) "Recherche..." : "Vérifier MàJ")
+                        Text(if (checkingUpdate) "Recherche..." else "Vérifier MàJ")
+
                     }
 
                     Button(
