@@ -11,9 +11,11 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -50,10 +52,20 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val muscles = listOf(
-    "Quadriceps", "Ischio-jambiers", "Fessiers", "Mollets",
-    "Pectoraux", "Dos", "Épaules", "Biceps", "Triceps", "Abdominaux"
+private val exercisesByMuscle: Map<String, List<String>> = mapOf(
+    "Quadriceps" to listOf("Squat barre", "Presse à cuisses", "Leg extension", "Fentes avant"),
+    "Ischio-jambiers" to listOf("Leg curl allongé", "Leg curl assis", "Soulevé de terre jambes tendues"),
+    "Fessiers" to listOf("Hip thrust", "Presse inclinée pieds hauts", "Fentes arrière", "Kickback poulie"),
+    "Mollets" to listOf("Mollets debout", "Mollets assis", "Mollets à la presse"),
+    "Pectoraux" to listOf("Développé couché", "Développé incliné haltères", "Développé machine", "Écarté / Peck deck"),
+    "Dos" to listOf("Tirage vertical", "Rowing barre / haltère", "Tirage horizontal", "Pull-over poulie"),
+    "Épaules" to listOf("Développé militaire", "Élévations latérales", "Oiseau / arrière d'épaule", "Face pull"),
+    "Biceps" to listOf("Curl barre", "Curl haltères alterné", "Curl marteau", "Curl pupitre / poulie"),
+    "Triceps" to listOf("Extension poulie haute", "Barre au front", "Développé couché prise serrée", "Dips"),
+    "Abdominaux" to listOf("Crunch machine / sol", "Relevé de jambes", "Gainage", "Russian twist")
 )
+
+private val muscles = exercisesByMuscle.keys.toList()
 
 private val tcxUtcFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).withZone(ZoneOffset.UTC)
@@ -108,11 +120,12 @@ private fun buildWorkoutTcx(
     totalVolumeKg: Double
 ): String {
     val startIso = formatTcxUtc(startInstant)
-    val endIso = formatTcxUtc(if (endInstant.isAfter(startInstant)) endInstant else startInstant.plusSeconds(1))
+    val safeEnd = if (endInstant.isAfter(startInstant)) endInstant else startInstant.plusSeconds(1)
+    val endIso = formatTcxUtc(safeEnd)
     val totalSecStr = String.format(
         Locale.US,
         "%.1f",
-        (endInstant.epochSecond - startInstant.epochSecond).coerceAtLeast(1L).toDouble()
+        (safeEnd.epochSecond - startInstant.epochSecond).coerceAtLeast(1L).toDouble()
     )
     val totalCalories = (totalVolumeKg * 0.05).toInt().coerceIn(1, 9999)
 
@@ -233,6 +246,7 @@ fun WorkoutScreen() {
     }
 
     val totalVolume = sets.sumOf { it.reps * it.weightKg }
+    val presetExercises = exercisesByMuscle[selectedMuscle].orEmpty()
 
     Column(
         modifier = Modifier
@@ -348,6 +362,23 @@ fun WorkoutScreen() {
                     }
                 }
 
+                if (presetExercises.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        presetExercises.forEach { preset ->
+                            FilterChip(
+                                selected = exerciseName.equals(preset, ignoreCase = true),
+                                onClick = { exerciseName = preset },
+                                label = { Text(preset) }
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = exerciseName,
                     onValueChange = { exerciseName = it },
@@ -391,7 +422,7 @@ fun WorkoutScreen() {
                             sets.add(
                                 SetEntry(
                                     muscle = selectedMuscle,
-                                    exercise = exerciseName.ifBlank { "Exercice" },
+                                    exercise = exerciseName.ifBlank { presetExercises.firstOrNull() ?: "Exercice" },
                                     reps = reps,
                                     weightKg = weight,
                                     restSeconds = measuredRest,
