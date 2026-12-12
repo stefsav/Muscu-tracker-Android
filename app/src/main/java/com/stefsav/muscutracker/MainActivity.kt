@@ -44,7 +44,8 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private const val GARMIN_CONNECT_WEB_URL = "https://connect.garmin.com"
+private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"
+private const val GARMIN_SUBFOLDER = "MuscuTracker"
 
 private const val PREFS_NAME = "muscu_tracker_prefs"
 private const val KEY_EMAIL = "default_export_email"
@@ -192,6 +193,49 @@ private fun importAvatarFromUri(context: Context, sourceUri: Uri): String? {
     }
 }
 
+private fun writeBytesToDownloadsFolder(
+    context: Context,
+    bytes: ByteArray,
+    fileName: String,
+    subFolder: String?
+): Uri? {
+    val mimeType = "application/octet-stream"
+    val relativePath = if (subFolder.isNullOrBlank()) {
+        Environment.DIRECTORY_DOWNLOADS
+    } else {
+        "${Environment.DIRECTORY_DOWNLOADS}/$subFolder"
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, mimeType)
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        }
+    }
+
+    val baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    val targetDir = if (subFolder.isNullOrBlank()) baseDir else File(baseDir, subFolder)
+    if (!targetDir.exists()) targetDir.mkdirs()
+    val outFile = File(targetDir, fileName)
+    outFile.writeBytes(bytes)
+    return FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        outFile
+    )
+}
+
 private fun saveFitToDownloadsAndSendEmail(
     context: Context,
     bytes: ByteArray,
@@ -200,39 +244,7 @@ private fun saveFitToDownloadsAndSendEmail(
     summaryText: String
 ) {
     try {
-        val mimeType = "application/octet-stream"
-        var fileUri: Uri? = null
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-                fileUri = uri
-            }
-        }
-
-        if (fileUri == null) {
-            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            if (!downloadsDir.exists()) downloadsDir.mkdirs()
-            val outFile = File(downloadsDir, fileName)
-            outFile.writeBytes(bytes)
-            fileUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                outFile
-            )
-        }
-
+        val fileUri = writeBytesToDownloadsFolder(context, bytes, fileName, subFolder = null)
         Toast.makeText(context, "Sauvegardé dans Téléchargements : $fileName", Toast.LENGTH_SHORT).show()
 
         val emailIntent = Intent(Intent.ACTION_SEND).apply {
@@ -247,7 +259,7 @@ private fun saveFitToDownloadsAndSendEmail(
         }
 
         val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
+            type = "application/octet-stream"
             putExtra(Intent.EXTRA_STREAM, fileUri)
             putExtra(Intent.EXTRA_SUBJECT, "Séance Muscu FIT - $fileName")
             putExtra(Intent.EXTRA_TEXT, summaryText)
@@ -267,12 +279,23 @@ private fun saveFitToDownloadsAndSendEmail(
     }
 }
 
-private fun openGarminConnectWeb(context: Context) {
+private fun saveFitToAppFolderAndOpenGarminImport(
+    context: Context,
+    bytes: ByteArray,
+    fileName: String
+) {
     try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GARMIN_CONNECT_WEB_URL))
+        writeBytesToDownloadsFolder(context, bytes, fileName, subFolder = GARMIN_SUBFOLDER)
+        Toast.makeText(
+            context,
+            "Enregistré dans Téléchargements/$GARMIN_SUBFOLDER/$fileName",
+            Toast.LENGTH_LONG
+        ).show()
+
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GARMIN_IMPORT_URL))
         context.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(context, "Impossible d'ouvrir Garmin Connect", Toast.LENGTH_SHORT).show()
+    } catch (e: Exception) {
+        Toast.makeText(context, "Erreur export Garmin : ${e.message}", Toast.LENGTH_LONG).show()
     }
 }
 
@@ -439,8 +462,22 @@ fun MuscuTrackerApp() {
                     Toast.makeText(context, "Erreur génération .FIT : ${e.message}", Toast.LENGTH_LONG).show()
                 }
             },
-            onOpenGarminConnect = {
-                openGarminConnectWeb(context)
+            onExportForGarminAndOpen = {
+                if (sets.isEmpty()) {
+                    Toast.makeText(context, "Aucune série à exporter", Toast.LENGTH_SHORT).show()
+                    return@SummaryScreen
+                }
+                try {
+                    val fitBytes = buildWorkoutFit(context, sets, profile)
+                    val fileName = "muscu_${currentFileStamp()}.fit"
+                    saveFitToAppFolderAndOpenGarminImport(
+                        context = context,
+                        bytes = fitBytes,
+                        fileName = fileName
+                    )
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Erreur génération .FIT : ${e.message}", Toast.LENGTH_LONG).show()
+                }
             },
             onBackToWorkout = {
                 showSummaryScreen = false
@@ -988,7 +1025,7 @@ private fun SummaryScreen(
     recipientEmail: String,
     onEmailChange: (String) -> Unit,
     onExportAndSendFit: () -> Unit,
-    onOpenGarminConnect: () -> Unit,
+    onExportForGarminAndOpen: () -> Unit,
     onBackToWorkout: () -> Unit
 ) {
     Column(
@@ -1109,7 +1146,7 @@ private fun SummaryScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "Le fichier .FIT est enregistré dans Téléchargements puis partagé par e-mail. Sur Garmin Connect Web, utilise l'importation d'activité pour sélectionner le fichier.",
+                    "L'option Garmin enregistre le .FIT dans Téléchargements/MuscuTracker puis ouvre la page d'importation Garmin Connect.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1129,10 +1166,11 @@ private fun SummaryScreen(
                     Text("Exporter .FIT (Téléchargements + E-mail)")
                 }
                 OutlinedButton(
-                    onClick = onOpenGarminConnect,
+                    enabled = sets.isNotEmpty(),
+                    onClick = onExportForGarminAndOpen,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Ouvrir Garmin Connect")
+                    Text("Sauvegarder dans MuscuTracker & Ouvrir Garmin")
                 }
             }
         }
