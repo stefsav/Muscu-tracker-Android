@@ -11,7 +11,6 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,6 +40,9 @@ import java.util.Locale
 private const val GITHUB_LATEST_RELEASE_URL =
     "https://api.github.com/repos/stefsav/Muscu-tracker-Android/releases/latest"
 
+private const val PREFS_NAME = "muscu_tracker_prefs"
+private const val KEY_EMAIL = "default_export_email"
+
 data class SetEntry(
     val muscle: String,
     val exercise: String,
@@ -65,7 +67,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    WorkoutScreen()
+                    MuscuTrackerApp()
                 }
             }
         }
@@ -92,6 +94,22 @@ private fun currentTimeString(): String =
 
 private fun currentFileStamp(): String =
     LocalDateTime.now().format(DateTimeFormatter.ofPattern("ddMMyyHHmmss", Locale.FRANCE))
+
+private fun formatSeconds(totalSec: Int): String {
+    val safe = totalSec.coerceAtLeast(0)
+    return String.format(Locale.FRANCE, "%02d:%02d", safe / 60, safe % 60)
+}
+
+private fun getSavedEmail(context: Context): String =
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_EMAIL, "") ?: ""
+
+private fun saveEmail(context: Context, email: String) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_EMAIL, email.trim())
+        .apply()
+}
 
 private fun getInstalledVersionName(context: Context): String {
     return try {
@@ -166,13 +184,17 @@ private suspend fun fetchLatestRelease(): ReleaseInfo? = withContext(Dispatchers
     }
 }
 
-private fun saveAndShareBytes(
+private fun saveFitToDownloadsAndSendEmail(
     context: Context,
     bytes: ByteArray,
     fileName: String,
-    mimeType: String
+    recipientEmail: String,
+    summaryText: String
 ) {
     try {
+        val mimeType = "application/octet-stream"
+        var fileUri: Uri? = null
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
@@ -181,56 +203,68 @@ private fun saveAndShareBytes(
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
-            val uri: Uri? = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
                 resolver.openOutputStream(uri)?.use { it.write(bytes) }
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = mimeType
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(Intent.createChooser(shareIntent, "Partager $fileName"))
-                Toast.makeText(context, "Enregistré dans Téléchargements : $fileName", Toast.LENGTH_LONG).show()
-                return
+                fileUri = uri
             }
         }
 
-        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        if (!downloadsDir.exists()) downloadsDir.mkdirs()
-        val outFile = File(downloadsDir, fileName)
-        outFile.writeBytes(bytes)
+        if (fileUri == null) {
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!downloadsDir.exists()) downloadsDir.mkdirs()
+            val outFile = File(downloadsDir, fileName)
+            outFile.writeBytes(bytes)
+            fileUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outFile
+            )
+        }
 
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            outFile
-        )
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
+        Toast.makeText(context, "Sauvegardé dans Téléchargements : $fileName", Toast.LENGTH_SHORT).show()
+
+        val emailIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "message/rfc822"
+            putExtra(Intent.EXTRA_STREAM, fileUri)
+            putExtra(Intent.EXTRA_SUBJECT, "Séance Muscu FIT - $fileName")
+            putExtra(Intent.EXTRA_TEXT, summaryText)
+            if (recipientEmail.isNotBlank()) {
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail.trim()))
+            }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Partager $fileName"))
-        Toast.makeText(context, "Enregistré : ${outFile.absolutePath}", Toast.LENGTH_LONG).show()
+
+        val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, fileUri)
+            putExtra(Intent.EXTRA_SUBJECT, "Séance Muscu FIT - $fileName")
+            putExtra(Intent.EXTRA_TEXT, summaryText)
+            if (recipientEmail.isNotBlank()) {
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail.trim()))
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        val chooser = Intent.createChooser(
+            if (emailIntent.resolveActivity(context.packageManager) != null) emailIntent else fallbackIntent,
+            "Envoyer $fileName"
+        )
+        context.startActivity(chooser)
     } catch (e: Exception) {
-        Toast.makeText(context, "Erreur export : ${e.message}", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Erreur export FIT : ${e.message}", Toast.LENGTH_LONG).show()
     }
 }
 
 @Composable
-fun WorkoutScreen() {
+fun MuscuTrackerApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val scrollState = rememberScrollState()
 
-    val currentVersion = remember { getInstalledVersionName(context) }
-    var updateStatus by remember { mutableStateOf("Version actuelle : v$currentVersion") }
-    var checkingUpdate by remember { mutableStateOf(false) }
-    var availableDownloadUrl by remember { mutableStateOf<String?>(null) }
+    var showSummaryScreen by remember { mutableStateOf(false) }
 
     var startTime by remember { mutableStateOf<String?>(null) }
     var endTime by remember { mutableStateOf<String?>(null) }
@@ -238,135 +272,185 @@ fun WorkoutScreen() {
 
     var selectedMuscle by remember { mutableStateOf(muscles.first()) }
     var muscleMenuOpen by remember { mutableStateOf(false) }
-    var exerciseName by remember { mutableStateOf("") }
+    val muscleExercises = remember(selectedMuscle) {
+        exercisesByMuscle[selectedMuscle].orEmpty()
+    }
+    var selectedExercise by remember {
+        mutableStateOf(exercisesByMuscle[muscles.first()].orEmpty().firstOrNull() ?: "")
+    }
+    var exerciseMenuOpen by remember { mutableStateOf(false) }
+
     var repsText by remember { mutableStateOf("") }
     var weightText by remember { mutableStateOf("") }
 
-    var restTargetText by remember { mutableStateOf("90") }
-    var remainingRestSec by remember { mutableStateOf(90) }
-    var timerRunning by remember { mutableStateOf(false) }
+    // Pause libre sans limite : uniquement Début et Fin
+    var pauseStartMillis by remember { mutableStateOf<Long?>(null) }
+    var pauseRunning by remember { mutableStateOf(false) }
+    var elapsedPauseSec by remember { mutableStateOf(0) }
+    var lastCompletedRestSec by remember { mutableStateOf<Int?>(null) }
 
     val sets = remember { mutableStateListOf<SetEntry>() }
 
-    LaunchedEffect(timerRunning) {
-        while (timerRunning && remainingRestSec > 0) {
-            delay(1000L)
-            remainingRestSec -= 1
-            if (remainingRestSec <= 0) {
-                timerRunning = false
-            }
+    var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
+
+    val currentVersion = remember { getInstalledVersionName(context) }
+    var updateStatus by remember { mutableStateOf("Version actuelle : v$currentVersion") }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableDownloadUrl by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pauseRunning, pauseStartMillis) {
+        while (pauseRunning && pauseStartMillis != null) {
+            elapsedPauseSec = ((System.currentTimeMillis() - (pauseStartMillis ?: 0L)) / 1000L).toInt()
+            delay(500L)
         }
     }
 
     val totalVolume = sets.sumOf { it.reps * it.weightKg }
-    val presetExercises = exercisesByMuscle[selectedMuscle].orEmpty()
+
+    if (showSummaryScreen) {
+        SummaryScreen(
+            startTime = startTime,
+            endTime = endTime,
+            sets = sets,
+            totalVolumeKg = totalVolume,
+            recipientEmail = recipientEmail,
+            onEmailChange = {
+                recipientEmail = it
+                saveEmail(context, it)
+            },
+            onExportAndSendFit = {
+                if (sets.isEmpty()) {
+                    Toast.makeText(context, "Aucune série à exporter", Toast.LENGTH_SHORT).show()
+                    return@SummaryScreen
+                }
+                try {
+                    val fitBytes = buildWorkoutFit(context, sets)
+                    val stamp = currentFileStamp()
+                    val fileName = "muscu_$stamp.fit"
+                    val summary = buildString {
+                        appendLine("Séance Muscu Tracker")
+                        appendLine("Début : ${startTime ?: "—"}")
+                        appendLine("Fin : ${endTime ?: "—"}")
+                        appendLine("Séries : ${sets.size}")
+                        appendLine("Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolume)} kg")
+                        appendLine("Fichier joint : $fileName")
+                    }
+                    saveFitToDownloadsAndSendEmail(
+                        context = context,
+                        bytes = fitBytes,
+                        fileName = fileName,
+                        recipientEmail = recipientEmail,
+                        summaryText = summary
+                    )
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Erreur génération .FIT : ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            },
+            onBackToWorkout = {
+                showSummaryScreen = false
+            }
+        )
+        return
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scrollState)
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    "Muscu Tracker",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "Début ${startTime ?: "—"}  •  Fin ${endTime ?: "—"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Text(
-                    text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        }
-
+        // 1. Boutons Démarrer et Terminer en haut
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    "Séance & Export",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            "Muscu Tracker",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Début : ${startTime ?: "—"}  •  Fin : ${endTime ?: "—"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
                             startTime = currentTimeString()
                             endTime = "En cours"
                             lastSetMillis = null
+                            pauseRunning = false
+                            pauseStartMillis = null
+                            elapsedPauseSec = 0
+                            lastCompletedRestSec = null
                             sets.clear()
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text("Démarrer") }
+                    ) {
+                        Text("Démarrer")
+                    }
 
-                    OutlinedButton(
+                    Button(
                         onClick = {
                             if (startTime == null) {
                                 startTime = currentTimeString()
                             }
+                            if (pauseRunning && pauseStartMillis != null) {
+                                val sec = ((System.currentTimeMillis() - (pauseStartMillis ?: 0L)) / 1000L)
+                                    .toInt()
+                                    .coerceAtLeast(1)
+                                lastCompletedRestSec = sec
+                                pauseRunning = false
+                                pauseStartMillis = null
+                            }
                             endTime = currentTimeString()
-                            timerRunning = false
+                            showSummaryScreen = true
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text("Terminer") }
-                }
-
-                Button(
-                    enabled = sets.isNotEmpty(),
-                    onClick = {
-                        try {
-                            val fitBytes = buildWorkoutFit(context, sets)
-                            val stamp = currentFileStamp()
-                            saveAndShareBytes(
-                                context = context,
-                                bytes = fitBytes,
-                                fileName = "muscu_$stamp.fit",
-                                mimeType = "application/octet-stream"
-                            )
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Erreur .FIT : ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Exporter pour Garmin (.FIT)")
+                    ) {
+                        Text("Terminer")
+                    }
                 }
             }
         }
 
+        // 2. Bloc exercices avec menus déroulants muscle et exercice
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Nouvelle série",
+                    "Exercices",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
 
-                Box {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = { muscleMenuOpen = true },
                         modifier = Modifier.fillMaxWidth()
@@ -382,6 +466,7 @@ fun WorkoutScreen() {
                                 text = { Text(muscle) },
                                 onClick = {
                                     selectedMuscle = muscle
+                                    selectedExercise = exercisesByMuscle[muscle].orEmpty().firstOrNull() ?: ""
                                     muscleMenuOpen = false
                                 }
                             )
@@ -389,30 +474,28 @@ fun WorkoutScreen() {
                     }
                 }
 
-                if (presetExercises.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { exerciseMenuOpen = true },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        presetExercises.forEach { preset ->
-                            FilterChip(
-                                selected = exerciseName.equals(preset, ignoreCase = true),
-                                onClick = { exerciseName = preset },
-                                label = { Text(preset) }
+                        Text("Exercice : ${selectedExercise.ifBlank { "Choisir" }}")
+                    }
+                    DropdownMenu(
+                        expanded = exerciseMenuOpen,
+                        onDismissRequest = { exerciseMenuOpen = false }
+                    ) {
+                        muscleExercises.forEach { exercise ->
+                            DropdownMenuItem(
+                                text = { Text(exercise) },
+                                onClick = {
+                                    selectedExercise = exercise
+                                    exerciseMenuOpen = false
+                                }
                             )
                         }
                     }
                 }
-
-                OutlinedTextField(
-                    value = exerciseName,
-                    onValueChange = { exerciseName = it },
-                    label = { Text("Exercice") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -443,13 +526,17 @@ fun WorkoutScreen() {
                                 endTime = "En cours"
                             }
                             val nowMillis = System.currentTimeMillis()
-                            val measuredRest = lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+                            val measuredRest = lastCompletedRestSec
+                                ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
                             lastSetMillis = nowMillis
+                            lastCompletedRestSec = null
 
                             sets.add(
                                 SetEntry(
                                     muscle = selectedMuscle,
-                                    exercise = exerciseName.ifBlank { presetExercises.firstOrNull() ?: "Exercice" },
+                                    exercise = selectedExercise.ifBlank {
+                                        muscleExercises.firstOrNull() ?: "Exercice"
+                                    },
                                     reps = reps,
                                     weightKg = weight,
                                     restSeconds = measuredRest,
@@ -457,19 +544,22 @@ fun WorkoutScreen() {
                                     timeMillis = nowMillis
                                 )
                             )
-
-                            val target = restTargetText.toIntOrNull()?.coerceAtLeast(1) ?: 90
-                            remainingRestSec = target
-                            timerRunning = true
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Saisis un nombre de répétitions et un poids valides",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Valider série + lancer pause")
+                    Text("Ajouter la série")
                 }
             }
         }
 
+        // 3. Bloc pause libre sans limitation : juste Début et Fin
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -481,68 +571,73 @@ fun WorkoutScreen() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Chrono de pause",
+                        "Pause libre",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = String.format(Locale.FRANCE, "%02d:%02d", remainingRestSec / 60, remainingRestSec % 60),
+                        text = formatSeconds(elapsedPauseSec),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (timerRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        color = if (pauseRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                 }
 
-                OutlinedTextField(
-                    value = restTargetText,
-                    onValueChange = { restTargetText = it },
-                    label = { Text("Pause cible (secondes)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
+                        enabled = !pauseRunning,
                         onClick = {
-                            remainingRestSec = restTargetText.toIntOrNull()?.coerceAtLeast(1) ?: 90
-                            timerRunning = true
+                            pauseStartMillis = System.currentTimeMillis()
+                            elapsedPauseSec = 0
+                            pauseRunning = true
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text("Lancer pause") }
+                    ) {
+                        Text("Début")
+                    }
+
                     OutlinedButton(
+                        enabled = pauseRunning,
                         onClick = {
-                            timerRunning = false
-                            remainingRestSec = restTargetText.toIntOrNull()?.coerceAtLeast(1) ?: 90
+                            val start = pauseStartMillis ?: System.currentTimeMillis()
+                            val durationSec = ((System.currentTimeMillis() - start) / 1000L)
+                                .toInt()
+                                .coerceAtLeast(1)
+                            elapsedPauseSec = durationSec
+                            lastCompletedRestSec = durationSec
+                            pauseRunning = false
+                            pauseStartMillis = null
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text("Reset") }
+                    ) {
+                        Text("Fin")
+                    }
                 }
             }
         }
 
+        // Aperçu des séries enregistrées pendant la séance
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    "Séries effectuées (${sets.size})",
+                    "Séries enregistrées (${sets.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 if (sets.isEmpty()) {
                     Text(
-                        "Aucune série enregistrée pour le moment.",
+                        "Aucune série ajoutée pour l'instant.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    sets.forEachIndexed { index, item ->
-                        val pauseInfo = item.restSeconds?.let { " • pause ${it}s" } ?: ""
-                        val setVol = item.reps * item.weightKg
+                    sets.forEachIndexed { idx, item ->
+                        val pauseTxt = item.restSeconds?.let { " • pause ${it}s" } ?: ""
                         Text(
-                            "#${index + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg = ${String.format(Locale.FRANCE, "%.0f", setVol)} kg à ${item.timeStr}$pauseInfo",
+                            "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg à ${item.timeStr}$pauseTxt",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -550,6 +645,7 @@ fun WorkoutScreen() {
             }
         }
 
+        // Contrôle mise à jour GitHub
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -588,8 +684,7 @@ fun WorkoutScreen() {
                         onClick = {
                             val targetUrl = availableDownloadUrl
                             if (!targetUrl.isNullOrBlank()) {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
-                                context.startActivity(intent)
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -598,6 +693,112 @@ fun WorkoutScreen() {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SummaryScreen(
+    startTime: String?,
+    endTime: String?,
+    sets: List<SetEntry>,
+    totalVolumeKg: Double,
+    recipientEmail: String,
+    onEmailChange: (String) -> Unit,
+    onExportAndSendFit: () -> Unit,
+    onBackToWorkout: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            "Compte rendu de séance",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Début : ${startTime ?: "—"}", style = MaterialTheme.typography.bodyMedium)
+                Text("Fin : ${endTime ?: "—"}", style = MaterialTheme.typography.bodyMedium)
+                Text("Nombre de séries : ${sets.size}", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)} kg",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Détail des séries",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (sets.isEmpty()) {
+                    Text(
+                        "Aucune série enregistrée.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    sets.forEachIndexed { idx, item ->
+                        val vol = item.reps * item.weightKg
+                        val rest = item.restSeconds?.let { " • pause ${it}s" } ?: ""
+                        Text(
+                            "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg (${String.format(Locale.FRANCE, "%.0f", vol)} kg) à ${item.timeStr}$rest",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Exportation & Envoi e-mail (.FIT)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = recipientEmail,
+                    onValueChange = onEmailChange,
+                    label = { Text("Adresse e-mail destinataire") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    enabled = sets.isNotEmpty(),
+                    onClick = onExportAndSendFit,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Exporter .FIT (Téléchargements + E-mail)")
+                }
+            }
+        }
+
+        OutlinedButton(
+            onClick = onBackToWorkout,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Retour à la séance")
         }
     }
 }
