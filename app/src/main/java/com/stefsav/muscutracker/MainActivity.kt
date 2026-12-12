@@ -3,6 +3,7 @@ package com.stefsav.muscutracker
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -11,15 +12,24 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -43,6 +53,12 @@ private const val GITHUB_LATEST_RELEASE_URL =
 
 private const val PREFS_NAME = "muscu_tracker_prefs"
 private const val KEY_EMAIL = "default_export_email"
+private const val KEY_FIRST_NAME = "profile_first_name"
+private const val KEY_WEIGHT_KG = "profile_weight_kg"
+private const val KEY_HEIGHT_CM = "profile_height_cm"
+private const val KEY_AGE_YEARS = "profile_age_years"
+private const val KEY_IS_MALE = "profile_is_male"
+private const val KEY_AVATAR_PATH = "profile_avatar_path"
 
 data class SetEntry(
     val muscle: String,
@@ -110,6 +126,44 @@ private fun saveEmail(context: Context, email: String) {
         .edit()
         .putString(KEY_EMAIL, email.trim())
         .apply()
+}
+
+private fun loadUserProfile(context: Context): UserProfile {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return UserProfile(
+        firstName = prefs.getString(KEY_FIRST_NAME, "") ?: "",
+        weightKg = prefs.getFloat(KEY_WEIGHT_KG, 63.0f).toDouble(),
+        heightCm = prefs.getFloat(KEY_HEIGHT_CM, 175.0f).toDouble(),
+        ageYears = prefs.getInt(KEY_AGE_YEARS, 62),
+        isMale = prefs.getBoolean(KEY_IS_MALE, true),
+        avatarPath = prefs.getString(KEY_AVATAR_PATH, null)
+    )
+}
+
+private fun saveUserProfile(context: Context, profile: UserProfile) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_FIRST_NAME, profile.firstName.trim())
+        .putFloat(KEY_WEIGHT_KG, profile.weightKg.toFloat())
+        .putFloat(KEY_HEIGHT_CM, profile.heightCm.toFloat())
+        .putInt(KEY_AGE_YEARS, profile.ageYears)
+        .putBoolean(KEY_IS_MALE, profile.isMale)
+        .putString(KEY_AVATAR_PATH, profile.avatarPath)
+        .apply()
+}
+
+private fun importAvatarFromUri(context: Context, sourceUri: Uri): String? {
+    return try {
+        val outFile = File(context.filesDir, "profile_avatar.jpg")
+        context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            outFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
+    } catch (_: Exception) {
+        null
+    }
 }
 
 private fun getInstalledVersionName(context: Context): String {
@@ -328,11 +382,64 @@ private fun saveFitToDownloadsAndSendEmail(
 }
 
 @Composable
+private fun ProfileAvatarBadge(
+    firstName: String,
+    avatarPath: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bitmap = remember(avatarPath) {
+        if (!avatarPath.isNullOrBlank()) {
+            val file = File(avatarPath)
+            if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+        } else {
+            null
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = "Photo de profil",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                val initial = firstName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun MuscuTrackerApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var showSummaryScreen by remember { mutableStateOf(false) }
+    var showProfileScreen by remember { mutableStateOf(false) }
+
+    var profile by remember { mutableStateOf(loadUserProfile(context)) }
 
     var startTime by remember { mutableStateOf<String?>(null) }
     var endTime by remember { mutableStateOf<String?>(null) }
@@ -374,12 +481,27 @@ fun MuscuTrackerApp() {
     }
 
     val totalVolume = sets.sumOf { it.reps * it.weightKg }
-    val estimatedCalories = remember(sets.size, sets.sumOf { it.reps }) {
-        estimateWorkoutCalories(sets)
+    val estimatedCalories = remember(sets.size, sets.sumOf { it.reps }, totalVolume, profile) {
+        estimateWorkoutCalories(sets, profile)
+    }
+
+    if (showProfileScreen) {
+        ProfileScreen(
+            currentProfile = profile,
+            onSaveProfile = { updated ->
+                saveUserProfile(context, updated)
+                profile = updated
+                showProfileScreen = false
+                Toast.makeText(context, "Profil enregistré", Toast.LENGTH_SHORT).show()
+            },
+            onCancel = { showProfileScreen = false }
+        )
+        return
     }
 
     if (showSummaryScreen) {
         SummaryScreen(
+            profile = profile,
             startTime = startTime,
             endTime = endTime,
             sets = sets,
@@ -396,10 +518,13 @@ fun MuscuTrackerApp() {
                     return@SummaryScreen
                 }
                 try {
-                    val fitBytes = buildWorkoutFit(context, sets)
+                    val fitBytes = buildWorkoutFit(context, sets, profile)
                     val stamp = currentFileStamp()
                     val fileName = "muscu_$stamp.fit"
                     val summary = buildString {
+                        if (profile.firstName.isNotBlank()) {
+                            appendLine("Athlète : ${profile.firstName}")
+                        }
                         appendLine("Séance Muscu Tracker")
                         appendLine("Début : ${startTime ?: "—"}")
                         appendLine("Fin : ${endTime ?: "—"}")
@@ -443,37 +568,65 @@ fun MuscuTrackerApp() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            "Muscu Tracker",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Début : ${startTime ?: "—"}  •  Fin : ${endTime ?: "—"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.primaryContainer
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.End
+                        ProfileAvatarBadge(
+                            firstName = profile.firstName,
+                            avatarPath = profile.avatarPath,
+                            onClick = { showProfileScreen = true }
+                        )
+                        Column {
+                            val titleText = if (profile.firstName.isNotBlank()) {
+                                "Muscu • ${profile.firstName}"
+                            } else {
+                                "Muscu Tracker"
+                            }
+                            Text(
+                                titleText,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Début : ${startTime ?: "—"}  •  Fin : ${endTime ?: "—"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showProfileScreen = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Text(
-                                text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = "$estimatedCalories kcal",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Text("Profil", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text(
+                                    text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "$estimatedCalories kcal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
                         }
                     }
                 }
@@ -801,7 +954,165 @@ fun MuscuTrackerApp() {
 }
 
 @Composable
+private fun ProfileScreen(
+    currentProfile: UserProfile,
+    onSaveProfile: (UserProfile) -> Unit,
+    onCancel: () -> Unit
+) {
+    val context = LocalContext.current
+
+    var firstName by remember { mutableStateOf(currentProfile.firstName) }
+    var weightText by remember {
+        mutableStateOf(String.format(Locale.US, "%.1f", currentProfile.weightKg))
+    }
+    var heightText by remember {
+        mutableStateOf(String.format(Locale.US, "%.0f", currentProfile.heightCm))
+    }
+    var ageText by remember { mutableStateOf(currentProfile.ageYears.toString()) }
+    var isMale by remember { mutableStateOf(currentProfile.isMale) }
+    var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val savedPath = importAvatarFromUri(context, uri)
+            if (savedPath != null) {
+                avatarPath = savedPath
+                Toast.makeText(context, "Photo importée", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Impossible de lire l'image", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            "Profil & Calories",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    ProfileAvatarBadge(
+                        firstName = firstName,
+                        avatarPath = avatarPath,
+                        onClick = { imagePickerLauncher.launch("image/*") },
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Photo & Prénom",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlinedButton(onClick = { imagePickerLauncher.launch("image/*") }) {
+                            Text("Importer une photo")
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = firstName,
+                    onValueChange = { firstName = it },
+                    label = { Text("Prénom") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = weightText,
+                        onValueChange = { weightText = it },
+                        label = { Text("Poids (kg)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = heightText,
+                        onValueChange = { heightText = it },
+                        label = { Text("Taille (cm)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = ageText,
+                    onValueChange = { ageText = it },
+                    label = { Text("Âge") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = isMale,
+                        onClick = { isMale = true },
+                        label = { Text("Homme") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = !isMale,
+                        onClick = { isMale = false },
+                        label = { Text("Femme") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = onCancel,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Annuler")
+            }
+            Button(
+                onClick = {
+                    val weight = weightText.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg
+                    val height = heightText.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm
+                    val age = ageText.toIntOrNull() ?: currentProfile.ageYears
+                    onSaveProfile(
+                        UserProfile(
+                            firstName = firstName.trim(),
+                            weightKg = weight.coerceIn(35.0, 250.0),
+                            heightCm = height.coerceIn(120.0, 230.0),
+                            ageYears = age.coerceIn(14, 110),
+                            isMale = isMale,
+                            avatarPath = avatarPath
+                        )
+                    )
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Enregistrer")
+            }
+        }
+    }
+}
+
+@Composable
 private fun SummaryScreen(
+    profile: UserProfile,
     startTime: String?,
     endTime: String?,
     sets: List<SetEntry>,
@@ -819,11 +1130,25 @@ private fun SummaryScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            "Compte rendu de séance",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ProfileAvatarBadge(
+                firstName = profile.firstName,
+                avatarPath = profile.avatarPath,
+                onClick = {}
+            )
+            Text(
+                if (profile.firstName.isNotBlank()) {
+                    "Compte rendu • ${profile.firstName}"
+                } else {
+                    "Compte rendu de séance"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
 
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
