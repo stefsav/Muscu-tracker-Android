@@ -13,13 +13,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +61,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                WorkoutScreen()
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    WorkoutScreen()
+                }
             }
         }
     }
@@ -255,6 +263,7 @@ private fun saveAndShareBytes(
 fun WorkoutScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
 
     val currentVersion = remember { getInstalledVersionName(context) }
     var updateStatus by remember { mutableStateOf("Version actuelle : v$currentVersion") }
@@ -293,62 +302,51 @@ fun WorkoutScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(scrollState)
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Muscu Tracker Android", style = MaterialTheme.typography.headlineSmall)
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(updateStatus, style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        enabled = !checkingUpdate,
-                        onClick = {
-                            checkingUpdate = true
-                            updateStatus = "Vérification sur GitHub..."
-                            scope.launch {
-                                val release = fetchLatestRelease()
-                                checkingUpdate = false
-                                if (release == null) {
-                                    updateStatus = "Aucune release trouvée ou hors ligne (v$currentVersion)"
-                                    availableDownloadUrl = null
-                                } else if (isRemoteNewer(currentVersion, release.tagName)) {
-                                    updateStatus = "Mise à jour disponible : ${release.tagName} (actuelle : v$currentVersion)"
-                                    availableDownloadUrl = release.apkUrl
-                                        ?: "https://github.com/stefsav/Muscu-tracker-Android/releases/latest"
-                                } else {
-                                    updateStatus = "À jour (${release.tagName})"
-                                    availableDownloadUrl = null
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (checkingUpdate) "Recherche..." else "Vérifier MàJ")
-
-                    }
-
-                    Button(
-                        enabled = availableDownloadUrl != null,
-                        onClick = {
-                            val targetUrl = availableDownloadUrl
-                            if (!targetUrl.isNullOrBlank()) {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
-                                context.startActivity(intent)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Télécharger APK")
-                    }
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    "Muscu Tracker",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Début ${startTime ?: "—"}  •  Fin ${endTime ?: "—"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(
+                    text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Début : ${startTime ?: "—"}  |  Fin : ${endTime ?: "—"}")
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Séance & Export",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
@@ -373,7 +371,7 @@ fun WorkoutScreen() {
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
+                    OutlinedButton(
                         onClick = {
                             val csv = buildWorkoutCsv(
                                 startTime = startTime,
@@ -391,10 +389,10 @@ fun WorkoutScreen() {
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Exporter .CSV")
+                        Text("Export .CSV")
                     }
 
-                    OutlinedButton(
+                    Button(
                         enabled = sets.isNotEmpty(),
                         onClick = {
                             try {
@@ -412,20 +410,29 @@ fun WorkoutScreen() {
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Exporter pour Garmin (.FIT)")
+                        Text("Export .FIT")
                     }
                 }
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Nouvelle série",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+
                 Box {
                     OutlinedButton(
                         onClick = { muscleMenuOpen = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Muscle ciblé : $selectedMuscle")
+                        Text("Muscle : $selectedMuscle")
                     }
                     DropdownMenu(
                         expanded = muscleMenuOpen,
@@ -448,7 +455,7 @@ fun WorkoutScreen() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         presetExercises.forEach { preset ->
                             FilterChip(
@@ -474,6 +481,7 @@ fun WorkoutScreen() {
                         onValueChange = { repsText = it },
                         label = { Text("Répétitions") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -481,6 +489,7 @@ fun WorkoutScreen() {
                         onValueChange = { weightText = it },
                         label = { Text("Poids (kg)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -522,19 +531,38 @@ fun WorkoutScreen() {
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Chrono de pause",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = String.format(Locale.FRANCE, "%02d:%02d", remainingRestSec / 60, remainingRestSec % 60),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (timerRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
                 OutlinedTextField(
                     value = restTargetText,
                     onValueChange = { restTargetText = it },
                     label = { Text("Pause cible (secondes)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(
-                    text = String.format(Locale.FRANCE, "%02d:%02d", remainingRestSec / 60, remainingRestSec % 60),
-                    style = MaterialTheme.typography.headlineMedium
-                )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
@@ -554,18 +582,82 @@ fun WorkoutScreen() {
             }
         }
 
-        Text(
-            "Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolume)} kg",
-            style = MaterialTheme.typography.titleMedium
-        )
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            itemsIndexed(sets) { index, item ->
-                val pauseInfo = item.restSeconds?.let { " • pause ${it}s" } ?: ""
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
-                    "#${index + 1} ${item.muscle} (${item.exercise}) : ${item.reps} x ${item.weightKg} kg à ${item.timeStr}$pauseInfo",
-                    style = MaterialTheme.typography.bodyMedium
+                    "Séries effectuées (${sets.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
+                if (sets.isEmpty()) {
+                    Text(
+                        "Aucune série enregistrée pour le moment.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    sets.forEachIndexed { index, item ->
+                        val pauseInfo = item.restSeconds?.let { " • pause ${it}s" } ?: ""
+                        val setVol = item.reps * item.weightKg
+                        Text(
+                            "#${index + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg = ${String.format(Locale.FRANCE, "%.0f", setVol)} kg à ${item.timeStr}$pauseInfo",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(updateStatus, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        enabled = !checkingUpdate,
+                        onClick = {
+                            checkingUpdate = true
+                            updateStatus = "Vérification sur GitHub..."
+                            scope.launch {
+                                val release = fetchLatestRelease()
+                                checkingUpdate = false
+                                if (release == null) {
+                                    updateStatus = "Aucune release trouvée ou hors ligne (v$currentVersion)"
+                                    availableDownloadUrl = null
+                                } else if (isRemoteNewer(currentVersion, release.tagName)) {
+                                    updateStatus = "Mise à jour disponible : ${release.tagName} (actuelle : v$currentVersion)"
+                                    availableDownloadUrl = release.apkUrl
+                                        ?: "https://github.com/stefsav/Muscu-tracker-Android/releases/latest"
+                                } else {
+                                    updateStatus = "À jour (${release.tagName})"
+                                    availableDownloadUrl = null
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (checkingUpdate) "Recherche..." else "Vérifier MàJ")
+                    }
+
+                    Button(
+                        enabled = availableDownloadUrl != null,
+                        onClick = {
+                            val targetUrl = availableDownloadUrl
+                            if (!targetUrl.isNullOrBlank()) {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
+                                context.startActivity(intent)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Télécharger APK")
+                    }
+                }
             }
         }
     }
