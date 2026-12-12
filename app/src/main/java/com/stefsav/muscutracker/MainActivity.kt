@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -184,6 +185,73 @@ private suspend fun fetchLatestRelease(): ReleaseInfo? = withContext(Dispatchers
     }
 }
 
+private suspend fun downloadAndInstallApk(
+    context: Context,
+    apkUrl: String,
+    onProgressStatus: (String) -> Unit
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        withContext(Dispatchers.Main) {
+            Toast.makeText(
+                context,
+                "Autorise l'installation d'applis inconnues pour Muscu Tracker",
+                Toast.LENGTH_LONG
+            ).show()
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(settingsIntent)
+        }
+        return
+    }
+
+    withContext(Dispatchers.Main) {
+        onProgressStatus("Téléchargement de l'APK en cours...")
+    }
+
+    val outFile = withContext(Dispatchers.IO) {
+        val updatesDir = File(context.cacheDir, "updates")
+        if (!updatesDir.exists()) updatesDir.mkdirs()
+        val target = File(updatesDir, "muscu_update.apk")
+
+        val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "MuscuTracker-Android")
+            connectTimeout = 15000
+            readTimeout = 30000
+        }
+        try {
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            conn.inputStream.use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+        target
+    }
+
+    withContext(Dispatchers.Main) {
+        val apkUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            outFile
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        onProgressStatus("Lancement de l'installation...")
+        context.startActivity(installIntent)
+    }
+}
+
 private fun saveFitToDownloadsAndSendEmail(
     context: Context,
     bytes: ByteArray,
@@ -283,7 +351,6 @@ fun MuscuTrackerApp() {
     var repsText by remember { mutableStateOf("") }
     var weightText by remember { mutableStateOf("") }
 
-    // Pause libre sans limite : uniquement Début et Fin
     var pauseStartMillis by remember { mutableStateOf<Long?>(null) }
     var pauseRunning by remember { mutableStateOf(false) }
     var elapsedPauseSec by remember { mutableStateOf(0) }
@@ -296,6 +363,7 @@ fun MuscuTrackerApp() {
     val currentVersion = remember { getInstalledVersionName(context) }
     var updateStatus by remember { mutableStateOf("Version actuelle : v$currentVersion") }
     var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadingApk by remember { mutableStateOf(false) }
     var availableDownloadUrl by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pauseRunning, pauseStartMillis) {
@@ -360,7 +428,6 @@ fun MuscuTrackerApp() {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Boutons Démarrer et Terminer en haut
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -438,7 +505,6 @@ fun MuscuTrackerApp() {
             }
         }
 
-        // 2. Bloc exercices avec menus déroulants muscle et exercice
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -526,8 +592,16 @@ fun MuscuTrackerApp() {
                                 endTime = "En cours"
                             }
                             val nowMillis = System.currentTimeMillis()
-                            val measuredRest = lastCompletedRestSec
-                                ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+
+                            val restBeforeThisSet = if (pauseRunning && pauseStartMillis != null) {
+                                ((nowMillis - (pauseStartMillis ?: nowMillis)) / 1000L)
+                                    .toInt()
+                                    .coerceAtLeast(1)
+                            } else {
+                                lastCompletedRestSec
+                                    ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+                            }
+
                             lastSetMillis = nowMillis
                             lastCompletedRestSec = null
 
@@ -539,11 +613,15 @@ fun MuscuTrackerApp() {
                                     },
                                     reps = reps,
                                     weightKg = weight,
-                                    restSeconds = measuredRest,
+                                    restSeconds = restBeforeThisSet,
                                     timeStr = currentTimeString(),
                                     timeMillis = nowMillis
                                 )
                             )
+
+                            pauseStartMillis = nowMillis
+                            elapsedPauseSec = 0
+                            pauseRunning = true
                         } else {
                             Toast.makeText(
                                 context,
@@ -554,12 +632,11 @@ fun MuscuTrackerApp() {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Ajouter la série")
+                    Text("Fin de série")
                 }
             }
         }
 
-        // 3. Bloc pause libre sans limitation : juste Début et Fin
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -616,7 +693,6 @@ fun MuscuTrackerApp() {
             }
         }
 
-        // Aperçu des séries enregistrées pendant la séance
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -645,7 +721,6 @@ fun MuscuTrackerApp() {
             }
         }
 
-        // Contrôle mise à jour GitHub
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -654,7 +729,7 @@ fun MuscuTrackerApp() {
                 Text(updateStatus, style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        enabled = !checkingUpdate,
+                        enabled = !checkingUpdate && !downloadingApk,
                         onClick = {
                             checkingUpdate = true
                             updateStatus = "Vérification sur GitHub..."
@@ -680,16 +755,30 @@ fun MuscuTrackerApp() {
                     }
 
                     Button(
-                        enabled = availableDownloadUrl != null,
+                        enabled = availableDownloadUrl != null && !downloadingApk,
                         onClick = {
-                            val targetUrl = availableDownloadUrl
-                            if (!targetUrl.isNullOrBlank()) {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                            val targetUrl = availableDownloadUrl ?: return@Button
+                            downloadingApk = true
+                            scope.launch {
+                                try {
+                                    downloadAndInstallApk(context, targetUrl) { msg ->
+                                        updateStatus = msg
+                                    }
+                                } catch (e: Exception) {
+                                    updateStatus = "Erreur téléchargement APK : ${e.message}"
+                                    Toast.makeText(
+                                        context,
+                                        "Erreur APK : ${e.message}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } finally {
+                                    downloadingApk = false
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Télécharger APK")
+                        Text(if (downloadingApk) "Téléchargement..." else "Installer MàJ")
                     }
                 }
             }
