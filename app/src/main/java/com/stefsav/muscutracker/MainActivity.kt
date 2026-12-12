@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,21 +37,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-private const val GITHUB_LATEST_RELEASE_URL =
-    "https://api.github.com/repos/stefsav/Muscu-tracker-Android/releases/latest"
 
 private const val PREFS_NAME = "muscu_tracker_prefs"
 private const val KEY_EMAIL = "default_export_email"
@@ -62,6 +52,7 @@ private const val KEY_HEIGHT_CM = "profile_height_cm"
 private const val KEY_AGE_YEARS = "profile_age_years"
 private const val KEY_IS_MALE = "profile_is_male"
 private const val KEY_AVATAR_PATH = "profile_avatar_path"
+private const val KEY_PROFILE_CONFIGURED = "profile_configured"
 
 data class SetEntry(
     val muscle: String,
@@ -71,11 +62,6 @@ data class SetEntry(
     val restSeconds: Int?,
     val timeStr: String,
     val timeMillis: Long
-)
-
-data class ReleaseInfo(
-    val tagName: String,
-    val apkUrl: String?
 )
 
 class MainActivity : ComponentActivity() {
@@ -131,6 +117,10 @@ private fun saveEmail(context: Context, email: String) {
         .apply()
 }
 
+private fun isProfileConfigured(context: Context): Boolean =
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_PROFILE_CONFIGURED, false)
+
 private fun loadUserProfile(context: Context): UserProfile {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     return UserProfile(
@@ -146,6 +136,7 @@ private fun loadUserProfile(context: Context): UserProfile {
 private fun saveUserProfile(context: Context, profile: UserProfile) {
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .edit()
+        .putBoolean(KEY_PROFILE_CONFIGURED, true)
         .putString(KEY_FIRST_NAME, profile.firstName.trim())
         .putFloat(KEY_WEIGHT_KG, profile.weightKg.toFloat())
         .putFloat(KEY_HEIGHT_CM, profile.heightCm.toFloat())
@@ -196,146 +187,6 @@ private fun importAvatarFromUri(context: Context, sourceUri: Uri): String? {
         if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
     } catch (_: Exception) {
         null
-    }
-}
-
-private fun getInstalledVersionName(context: Context): String {
-    return try {
-        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.packageManager.getPackageInfo(
-                context.packageName,
-                android.content.pm.PackageManager.PackageInfoFlags.of(0)
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0)
-        }
-        pkgInfo.versionName ?: "1.0"
-    } catch (_: Exception) {
-        "1.0"
-    }
-}
-
-private fun normalizeVersion(v: String): List<Int> =
-    v.trim()
-        .removePrefix("v")
-        .removePrefix("V")
-        .split(".", "-", "_")
-        .mapNotNull { it.toIntOrNull() }
-
-private fun isRemoteNewer(currentVersion: String, remoteTag: String): Boolean {
-    val cur = normalizeVersion(currentVersion)
-    val rem = normalizeVersion(remoteTag)
-    val maxLen = maxOf(cur.size, rem.size)
-    for (i in 0 until maxLen) {
-        val a = cur.getOrElse(i) { 0 }
-        val b = rem.getOrElse(i) { 0 }
-        if (b > a) return true
-        if (b < a) return false
-    }
-    return false
-}
-
-private suspend fun fetchLatestRelease(): ReleaseInfo? = withContext(Dispatchers.IO) {
-    val conn = (URL(GITHUB_LATEST_RELEASE_URL).openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
-        setRequestProperty("Accept", "application/vnd.github+json")
-        setRequestProperty("User-Agent", "MuscuTracker-Android")
-        connectTimeout = 8000
-        readTimeout = 8000
-    }
-    try {
-        if (conn.responseCode !in 200..299) return@withContext null
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val json = JSONObject(body)
-        val tagName = json.optString("tag_name", "").trim()
-        if (tagName.isEmpty()) return@withContext null
-
-        var apkUrl: String? = null
-        val assets = json.optJSONArray("assets")
-        if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val name = asset.optString("name", "")
-                val url = asset.optString("browser_download_url", "")
-                if (name.endsWith(".apk", ignoreCase = true) && url.isNotEmpty()) {
-                    apkUrl = url
-                    break
-                }
-            }
-        }
-        ReleaseInfo(tagName = tagName, apkUrl = apkUrl)
-    } catch (_: Exception) {
-        null
-    } finally {
-        conn.disconnect()
-    }
-}
-
-private suspend fun downloadAndInstallApk(
-    context: Context,
-    apkUrl: String,
-    onProgressStatus: (String) -> Unit
-) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-        withContext(Dispatchers.Main) {
-            Toast.makeText(
-                context,
-                "Autorise l'installation d'applis inconnues pour Muscu Tracker",
-                Toast.LENGTH_LONG
-            ).show()
-            val settingsIntent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(settingsIntent)
-        }
-        return
-    }
-
-    withContext(Dispatchers.Main) {
-        onProgressStatus("Téléchargement de l'APK en cours...")
-    }
-
-    val outFile = withContext(Dispatchers.IO) {
-        val updatesDir = File(context.cacheDir, "updates")
-        if (!updatesDir.exists()) updatesDir.mkdirs()
-        val target = File(updatesDir, "muscu_update.apk")
-
-        val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            setRequestProperty("User-Agent", "MuscuTracker-Android")
-            connectTimeout = 15000
-            readTimeout = 30000
-        }
-        try {
-            if (conn.responseCode !in 200..299) {
-                throw IllegalStateException("HTTP ${conn.responseCode}")
-            }
-            conn.inputStream.use { input ->
-                target.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-        } finally {
-            conn.disconnect()
-        }
-        target
-    }
-
-    withContext(Dispatchers.Main) {
-        val apkUri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            outFile
-        )
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(apkUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        onProgressStatus("Lancement de l'installation...")
-        context.startActivity(installIntent)
     }
 }
 
@@ -467,12 +318,12 @@ private fun ProfileAvatarBadge(
 @Composable
 fun MuscuTrackerApp() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     var showSummaryScreen by remember { mutableStateOf(false) }
     var showProfileScreen by remember { mutableStateOf(false) }
 
     var profile by remember { mutableStateOf(loadUserProfile(context)) }
+    var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
 
     var startTime by remember { mutableStateOf<String?>(null) }
     var endTime by remember { mutableStateOf<String?>(null) }
@@ -500,12 +351,6 @@ fun MuscuTrackerApp() {
 
     var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
 
-    val currentVersion = remember { getInstalledVersionName(context) }
-    var updateStatus by remember { mutableStateOf("Version actuelle : v$currentVersion") }
-    var checkingUpdate by remember { mutableStateOf(false) }
-    var downloadingApk by remember { mutableStateOf(false) }
-    var availableDownloadUrl by remember { mutableStateOf<String?>(null) }
-
     LaunchedEffect(pauseRunning, pauseStartMillis) {
         while (pauseRunning && pauseStartMillis != null) {
             elapsedPauseSec = ((System.currentTimeMillis() - (pauseStartMillis ?: 0L)) / 1000L).toInt()
@@ -524,6 +369,7 @@ fun MuscuTrackerApp() {
             onSaveProfile = { updated ->
                 saveUserProfile(context, updated)
                 profile = updated
+                profileConfigured = true
                 showProfileScreen = false
                 Toast.makeText(context, "Profil enregistré", Toast.LENGTH_SHORT).show()
             },
@@ -535,6 +381,11 @@ fun MuscuTrackerApp() {
     if (showSummaryScreen) {
         SummaryScreen(
             profile = profile,
+            profileConfigured = profileConfigured,
+            onOpenProfile = {
+                showSummaryScreen = false
+                showProfileScreen = true
+            },
             startTime = startTime,
             endTime = endTime,
             sets = sets,
@@ -660,6 +511,36 @@ fun MuscuTrackerApp() {
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (!profileConfigured) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showProfileScreen = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Renseigne ton profil (poids, taille, âge) pour une meilleure comptabilité des calories.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Compléter",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -920,69 +801,6 @@ fun MuscuTrackerApp() {
                 }
             }
         }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(updateStatus, style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        enabled = !checkingUpdate && !downloadingApk,
-                        onClick = {
-                            checkingUpdate = true
-                            updateStatus = "Vérification sur GitHub..."
-                            scope.launch {
-                                val release = fetchLatestRelease()
-                                checkingUpdate = false
-                                if (release == null) {
-                                    updateStatus = "Aucune release trouvée ou hors ligne (v$currentVersion)"
-                                    availableDownloadUrl = null
-                                } else if (isRemoteNewer(currentVersion, release.tagName)) {
-                                    updateStatus = "Mise à jour disponible : ${release.tagName} (actuelle : v$currentVersion)"
-                                    availableDownloadUrl = release.apkUrl
-                                        ?: "https://github.com/stefsav/Muscu-tracker-Android/releases/latest"
-                                } else {
-                                    updateStatus = "À jour (${release.tagName})"
-                                    availableDownloadUrl = null
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (checkingUpdate) "Recherche..." else "Vérifier MàJ")
-                    }
-
-                    Button(
-                        enabled = availableDownloadUrl != null && !downloadingApk,
-                        onClick = {
-                            val targetUrl = availableDownloadUrl ?: return@Button
-                            downloadingApk = true
-                            scope.launch {
-                                try {
-                                    downloadAndInstallApk(context, targetUrl) { msg ->
-                                        updateStatus = msg
-                                    }
-                                } catch (e: Exception) {
-                                    updateStatus = "Erreur téléchargement APK : ${e.message}"
-                                    Toast.makeText(
-                                        context,
-                                        "Erreur APK : ${e.message}",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                } finally {
-                                    downloadingApk = false
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (downloadingApk) "Téléchargement..." else "Installer MàJ")
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1146,6 +964,8 @@ private fun ProfileScreen(
 @Composable
 private fun SummaryScreen(
     profile: UserProfile,
+    profileConfigured: Boolean,
+    onOpenProfile: () -> Unit,
     startTime: String?,
     endTime: String?,
     sets: List<SetEntry>,
@@ -1181,6 +1001,36 @@ private fun SummaryScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        if (!profileConfigured) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenProfile)
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Profil non renseigné : complète poids, taille et âge pour une meilleure comptabilité des calories.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Profil",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         }
 
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
