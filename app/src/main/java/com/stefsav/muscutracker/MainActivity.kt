@@ -166,44 +166,6 @@ private suspend fun fetchLatestRelease(): ReleaseInfo? = withContext(Dispatchers
     }
 }
 
-private fun escapeCsv(value: String): String {
-    val cleaned = value.replace("\"", "\"\"")
-    return if (cleaned.contains(";") || cleaned.contains("\"") || cleaned.contains("\n")) {
-        "\"$cleaned\""
-    } else {
-        cleaned
-    }
-}
-
-private fun buildWorkoutCsv(
-    startTime: String?,
-    endTime: String?,
-    sets: List<SetEntry>,
-    totalVolumeKg: Double
-): String {
-    val sb = StringBuilder()
-    sb.appendLine("Debut;Fin;Serie;Muscle;Exercice;Reps;Poids_kg;Volume_kg;Pause_s;Heure")
-    sets.forEachIndexed { index, item ->
-        val setVol = item.reps * item.weightKg
-        sb.appendLine(
-            listOf(
-                escapeCsv(startTime ?: ""),
-                escapeCsv(endTime ?: ""),
-                (index + 1).toString(),
-                escapeCsv(item.muscle),
-                escapeCsv(item.exercise),
-                item.reps.toString(),
-                String.format(Locale.FRANCE, "%.1f", item.weightKg),
-                String.format(Locale.FRANCE, "%.1f", setVol),
-                item.restSeconds?.toString() ?: "",
-                escapeCsv(item.timeStr)
-            ).joinToString(";")
-        )
-    }
-    sb.appendLine("Total_volume_kg;;;;;;;${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)};;")
-    return sb.toString()
-}
-
 private fun saveAndShareBytes(
     context: Context,
     bytes: ByteArray,
@@ -370,48 +332,25 @@ fun WorkoutScreen() {
                     ) { Text("Terminer") }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            val csv = buildWorkoutCsv(
-                                startTime = startTime,
-                                endTime = endTime,
-                                sets = sets,
-                                totalVolumeKg = totalVolume
-                            )
+                Button(
+                    enabled = sets.isNotEmpty(),
+                    onClick = {
+                        try {
+                            val fitBytes = buildWorkoutFit(context, sets)
                             val stamp = currentFileStamp()
                             saveAndShareBytes(
                                 context = context,
-                                bytes = csv.toByteArray(Charsets.UTF_8),
-                                fileName = "muscu_$stamp.csv",
-                                mimeType = "text/csv"
+                                bytes = fitBytes,
+                                fileName = "muscu_$stamp.fit",
+                                mimeType = "application/octet-stream"
                             )
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Export .CSV")
-                    }
-
-                    Button(
-                        enabled = sets.isNotEmpty(),
-                        onClick = {
-                            try {
-                                val fitBytes = buildWorkoutFit(context, sets)
-                                val stamp = currentFileStamp()
-                                saveAndShareBytes(
-                                    context = context,
-                                    bytes = fitBytes,
-                                    fileName = "muscu_$stamp.fit",
-                                    mimeType = "application/octet-stream"
-                                )
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Erreur .FIT : ${e.message}", Toast.LENGTH_LONG).show()
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Export .FIT")
-                    }
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Erreur .FIT : ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Exporter pour Garmin (.FIT)")
                 }
             }
         }
