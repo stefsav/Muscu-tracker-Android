@@ -174,7 +174,6 @@ fun buildWorkoutFit(
     encoder.write(ActivityMesg().apply {
         setTimestamp(fitTime(end))
         setTotalTimerTime(totalSeconds)
-        setTotalCalories(estimatedCalories)
         setNumSessions(1)
         setType(Activity.MANUAL)
         setEvent(Event.ACTIVITY)
