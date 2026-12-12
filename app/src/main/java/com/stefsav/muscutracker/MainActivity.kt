@@ -44,6 +44,8 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private const val GARMIN_CONNECT_WEB_URL = "https://connect.garmin.com"
+
 private const val PREFS_NAME = "muscu_tracker_prefs"
 private const val KEY_EMAIL = "default_export_email"
 private const val KEY_FIRST_NAME = "profile_first_name"
@@ -265,6 +267,15 @@ private fun saveFitToDownloadsAndSendEmail(
     }
 }
 
+private fun openGarminConnectWeb(context: Context) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GARMIN_CONNECT_WEB_URL))
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Impossible d'ouvrir Garmin Connect", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
 private fun ProfileAvatarBadge(
     firstName: String,
@@ -427,6 +438,9 @@ fun MuscuTrackerApp() {
                 } catch (e: Exception) {
                     Toast.makeText(context, "Erreur génération .FIT : ${e.message}", Toast.LENGTH_LONG).show()
                 }
+            },
+            onOpenGarminConnect = {
+                openGarminConnectWeb(context)
             },
             onBackToWorkout = {
                 showSummaryScreen = false
@@ -974,6 +988,7 @@ private fun SummaryScreen(
     recipientEmail: String,
     onEmailChange: (String) -> Unit,
     onExportAndSendFit: () -> Unit,
+    onOpenGarminConnect: () -> Unit,
     onBackToWorkout: () -> Unit
 ) {
     Column(
@@ -1089,9 +1104,14 @@ private fun SummaryScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Exportation & Envoi e-mail (.FIT)",
+                    "Exportation & Garmin Connect (.FIT)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Le fichier .FIT est enregistré dans Téléchargements puis partagé par e-mail. Sur Garmin Connect Web, utilise l'importation d'activité pour sélectionner le fichier.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = recipientEmail,
@@ -1107,6 +1127,12 @@ private fun SummaryScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Exporter .FIT (Téléchargements + E-mail)")
+                }
+                OutlinedButton(
+                    onClick = onOpenGarminConnect,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Ouvrir Garmin Connect")
                 }
             }
         }
