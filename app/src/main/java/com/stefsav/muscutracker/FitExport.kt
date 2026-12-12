@@ -23,13 +23,38 @@ import java.util.Date
 import com.garmin.fit.File as FitFileType
 
 private const val MS_PER_REP = 3000L
-private const val STRENGTH_MET = 5.0
 
-fun estimateWorkoutCalories(sets: List<SetEntry>, bodyWeightKg: Double = 63.0): Int {
+data class UserProfile(
+    val firstName: String = "",
+    val weightKg: Double = 63.0,
+    val heightCm: Double = 175.0,
+    val ageYears: Int = 62,
+    val isMale: Boolean = true,
+    val avatarPath: String? = null
+)
+
+fun estimateWorkoutCalories(
+    sets: List<SetEntry>,
+    profile: UserProfile = UserProfile()
+): Int {
     if (sets.isEmpty()) return 0
+
+    val weight = profile.weightKg.coerceIn(35.0, 250.0)
+    val height = profile.heightCm.coerceIn(120.0, 230.0)
+    val age = profile.ageYears.coerceIn(14, 110)
+
+    // Métabolisme de base (Mifflin-St Jeor, kcal / 24h)
+    val sexOffset = if (profile.isMale) 5.0 else -161.0
+    val bmrPerDay = (10.0 * weight) + (6.25 * height) - (5.0 * age) + sexOffset
+    val bmrPerHour = (bmrPerDay / 24.0).coerceAtLeast(45.0)
+
+    // Durée active estimée + légère modulation selon l'intensité/volume des séries
     val totalActiveSeconds = sets.sumOf { (it.reps * MS_PER_REP) / 1000.0 }
-    val hours = totalActiveSeconds / 3600.0
-    val kcal = STRENGTH_MET * bodyWeightKg * hours
+    val activeHours = totalActiveSeconds / 3600.0
+    val totalVolume = sets.sumOf { it.reps * it.weightKg }
+    val intensityFactor = (4.2 + (totalVolume / 10000.0).coerceAtMost(1.8)) / 1.5
+
+    val kcal = bmrPerHour * activeHours * intensityFactor
     return kcal.toInt().coerceAtLeast(1)
 }
 
@@ -59,13 +84,17 @@ private fun fitCategory(exercise: String): Int = when (exercise) {
 
 private fun fitTime(millis: Long) = DateTime(Date(millis))
 
-fun buildWorkoutFit(context: Context, sets: List<SetEntry>): ByteArray {
+fun buildWorkoutFit(
+    context: Context,
+    sets: List<SetEntry>,
+    profile: UserProfile = UserProfile()
+): ByteArray {
     require(sets.isNotEmpty()) { "Aucune série à exporter" }
 
     val start = sets.first().timeMillis - sets.first().reps * MS_PER_REP
     val end = maxOf(start + 1000L, sets.last().timeMillis)
     val totalSeconds = maxOf(1f, (end - start) / 1000f)
-    val estimatedCalories = estimateWorkoutCalories(sets)
+    val estimatedCalories = estimateWorkoutCalories(sets, profile)
 
     val tmp = File(context.cacheDir, "export.fit")
     val encoder = FileEncoder(tmp, Fit.ProtocolVersion.V2_0)
