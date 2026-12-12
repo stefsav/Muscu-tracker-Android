@@ -374,6 +374,9 @@ fun MuscuTrackerApp() {
     }
 
     val totalVolume = sets.sumOf { it.reps * it.weightKg }
+    val estimatedCalories = remember(sets.size, sets.sumOf { it.reps }) {
+        estimateWorkoutCalories(sets)
+    }
 
     if (showSummaryScreen) {
         SummaryScreen(
@@ -381,6 +384,7 @@ fun MuscuTrackerApp() {
             endTime = endTime,
             sets = sets,
             totalVolumeKg = totalVolume,
+            estimatedCalories = estimatedCalories,
             recipientEmail = recipientEmail,
             onEmailChange = {
                 recipientEmail = it
@@ -401,6 +405,7 @@ fun MuscuTrackerApp() {
                         appendLine("Fin : ${endTime ?: "—"}")
                         appendLine("Séries : ${sets.size}")
                         appendLine("Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolume)} kg")
+                        appendLine("Dépense calorique estimée : $estimatedCalories kcal")
                         appendLine("Fichier joint : $fileName")
                     }
                     saveFitToDownloadsAndSendEmail(
@@ -454,13 +459,22 @@ fun MuscuTrackerApp() {
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
-                        Text(
-                            text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
+                        Column(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Text(
+                                text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "$estimatedCalories kcal",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
                     }
                 }
 
@@ -792,6 +806,7 @@ private fun SummaryScreen(
     endTime: String?,
     sets: List<SetEntry>,
     totalVolumeKg: Double,
+    estimatedCalories: Int,
     recipientEmail: String,
     onEmailChange: (String) -> Unit,
     onExportAndSendFit: () -> Unit,
@@ -820,6 +835,11 @@ private fun SummaryScreen(
                 Text("Nombre de séries : ${sets.size}", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     "Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)} kg",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Dépense calorique estimée : $estimatedCalories kcal",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
