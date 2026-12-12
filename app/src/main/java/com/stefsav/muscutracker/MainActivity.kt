@@ -3,7 +3,9 @@ package com.stefsav.muscutracker
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,14 +155,44 @@ private fun saveUserProfile(context: Context, profile: UserProfile) {
         .apply()
 }
 
+private fun rotateBitmapIfNeeded(bitmap: Bitmap, exifPath: String): Bitmap {
+    return try {
+        val exif = ExifInterface(exifPath)
+        val orientation = exif.getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        )
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            else -> return bitmap
+        }
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    } catch (_: Exception) {
+        bitmap
+    }
+}
+
 private fun importAvatarFromUri(context: Context, sourceUri: Uri): String? {
     return try {
-        val outFile = File(context.filesDir, "profile_avatar.jpg")
+        val tempFile = File(context.cacheDir, "temp_avatar_import")
         context.contentResolver.openInputStream(sourceUri)?.use { input ->
-            outFile.outputStream().use { output ->
+            tempFile.outputStream().use { output ->
                 input.copyTo(output)
             }
         }
+        val decoded = BitmapFactory.decodeFile(tempFile.absolutePath) ?: return null
+        val corrected = rotateBitmapIfNeeded(decoded, tempFile.absolutePath)
+
+        val outFile = File(context.filesDir, "profile_avatar.jpg")
+        outFile.outputStream().use { out ->
+            corrected.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        tempFile.delete()
         if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
     } catch (_: Exception) {
         null
