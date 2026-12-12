@@ -23,6 +23,15 @@ import java.util.Date
 import com.garmin.fit.File as FitFileType
 
 private const val MS_PER_REP = 3000L
+private const val STRENGTH_MET = 5.0
+
+fun estimateWorkoutCalories(sets: List<SetEntry>, bodyWeightKg: Double = 63.0): Int {
+    if (sets.isEmpty()) return 0
+    val totalActiveSeconds = sets.sumOf { (it.reps * MS_PER_REP) / 1000.0 }
+    val hours = totalActiveSeconds / 3600.0
+    val kcal = STRENGTH_MET * bodyWeightKg * hours
+    return kcal.toInt().coerceAtLeast(1)
+}
 
 private fun fitCategory(exercise: String): Int = when (exercise) {
     "Squat barre", "Presse à cuisses" -> ExerciseCategory.SQUAT
@@ -56,6 +65,7 @@ fun buildWorkoutFit(context: Context, sets: List<SetEntry>): ByteArray {
     val start = sets.first().timeMillis - sets.first().reps * MS_PER_REP
     val end = maxOf(start + 1000L, sets.last().timeMillis)
     val totalSeconds = maxOf(1f, (end - start) / 1000f)
+    val estimatedCalories = estimateWorkoutCalories(sets)
 
     val tmp = File(context.cacheDir, "export.fit")
     val encoder = FileEncoder(tmp, Fit.ProtocolVersion.V2_0)
@@ -116,6 +126,7 @@ fun buildWorkoutFit(context: Context, sets: List<SetEntry>): ByteArray {
         setStartTime(fitTime(start))
         setTotalElapsedTime(totalSeconds)
         setTotalTimerTime(totalSeconds)
+        setTotalCalories(estimatedCalories)
     })
 
     encoder.write(SessionMesg().apply {
@@ -124,6 +135,7 @@ fun buildWorkoutFit(context: Context, sets: List<SetEntry>): ByteArray {
         setStartTime(fitTime(start))
         setTotalElapsedTime(totalSeconds)
         setTotalTimerTime(totalSeconds)
+        setTotalCalories(estimatedCalories)
         setSport(Sport.TRAINING)
         setSubSport(SubSport.STRENGTH_TRAINING)
         setFirstLapIndex(0)
@@ -133,6 +145,7 @@ fun buildWorkoutFit(context: Context, sets: List<SetEntry>): ByteArray {
     encoder.write(ActivityMesg().apply {
         setTimestamp(fitTime(end))
         setTotalTimerTime(totalSeconds)
+        setTotalCalories(estimatedCalories)
         setNumSessions(1)
         setType(Activity.MANUAL)
         setEvent(Event.ACTIVITY)
