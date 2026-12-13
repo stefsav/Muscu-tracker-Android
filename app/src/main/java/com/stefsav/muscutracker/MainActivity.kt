@@ -42,6 +42,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -81,20 +82,54 @@ private const val KEY_IS_MALE = "profile_is_male"
 private const val KEY_AVATAR_PATH = "profile_avatar_path"
 private const val KEY_PROFILE_CONFIGURED = "profile_configured"
 private const val KEY_ACTIVE_SESSION = "active_session_json"
-private const val KEY_DARK_THEME = "pref_dark_theme"
+private const val KEY_BLUE_THEME = "pref_blue_theme"
 private const val KEY_BOLD_TEXT = "pref_bold_text"
 
-// Palette signature inspirée de la maquette
+// Palette Rouge Signature
 private val CrimsonBgTop = Color(0xFFA81D17)
 private val CrimsonBgBottom = Color(0xFF8C1410)
 private val CrimsonCard = Color(0xFFC4332A)
 private val CrimsonInner = Color(0xFFB3251D)
+
+// Palette Bleue alternative
+private val BlueBgTop = Color(0xFF102A43)
+private val BlueBgBottom = Color(0xFF0A1929)
+private val BlueCard = Color(0xFF1E4976)
+private val BlueInner = Color(0xFF132F4C)
+
+// Couleurs partagées
 private val CreamSurface = Color(0xFFF6EAD1)
 private val CreamMuted = Color(0xFFEBD9B7)
 private val GoldPill = Color(0xFFF7B500)
 private val DisabledGreyPill = Color(0xFF9C9A96)
 private val InkBlack = Color(0xFF121212)
 private val WhiteText = Color(0xFFFFFFFF)
+
+private data class AppPalette(
+    val bgTop: Color,
+    val bgBottom: Color,
+    val cardSurface: Color,
+    val innerSurface: Color,
+    val accentText: Color
+)
+
+private fun paletteFor(blueTheme: Boolean): AppPalette = if (blueTheme) {
+    AppPalette(
+        bgTop = BlueBgTop,
+        bgBottom = BlueBgBottom,
+        cardSurface = BlueCard,
+        innerSurface = BlueInner,
+        accentText = CreamSurface
+    )
+} else {
+    AppPalette(
+        bgTop = CrimsonBgTop,
+        bgBottom = CrimsonBgBottom,
+        cardSurface = CrimsonCard,
+        innerSurface = CrimsonInner,
+        accentText = CrimsonInner
+    )
+}
 
 enum class ShareFormat(val label: String, val width: Int, val height: Int) {
     STORY("Story (9:16)", 1080, 1920),
@@ -196,14 +231,14 @@ private fun formatDurationHms(totalSec: Int): String {
     }
 }
 
-private fun loadDarkTheme(context: Context): Boolean =
+private fun loadBlueTheme(context: Context): Boolean =
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .getBoolean(KEY_DARK_THEME, false)
+        .getBoolean(KEY_BLUE_THEME, false)
 
-private fun saveDarkTheme(context: Context, enabled: Boolean) {
+private fun saveBlueTheme(context: Context, enabled: Boolean) {
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .edit()
-        .putBoolean(KEY_DARK_THEME, enabled)
+        .putBoolean(KEY_BLUE_THEME, enabled)
         .apply()
 }
 
@@ -902,6 +937,7 @@ private fun MaquetteStatBox(
     value: String,
     onValueChange: (String) -> Unit,
     keyboardType: KeyboardType,
+    innerColor: Color,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -923,7 +959,7 @@ private fun MaquetteStatBox(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
-                color = CrimsonInner
+                color = innerColor
             ) {
                 Box(
                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
@@ -964,59 +1000,42 @@ fun MuscuTrackerApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var darkTheme by remember { mutableStateOf(loadDarkTheme(context)) }
+    var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
     var boldText by remember { mutableStateOf(loadBoldText(context)) }
 
-    val baseScheme = if (darkTheme) {
-        darkColorScheme(
-            primary = GoldPill,
-            onPrimary = InkBlack,
-            primaryContainer = CreamSurface,
-            onPrimaryContainer = InkBlack,
-            secondary = CreamSurface,
-            onSecondary = InkBlack,
-            secondaryContainer = CreamSurface,
-            onSecondaryContainer = InkBlack,
-            background = CrimsonBgTop,
-            onBackground = WhiteText,
-            surface = CrimsonCard,
-            onSurface = WhiteText,
-            surfaceVariant = CreamSurface,
-            onSurfaceVariant = InkBlack
-        )
-    } else {
-        lightColorScheme(
-            primary = GoldPill,
-            onPrimary = InkBlack,
-            primaryContainer = CreamSurface,
-            onPrimaryContainer = InkBlack,
-            secondary = CreamSurface,
-            onSecondary = InkBlack,
-            secondaryContainer = CreamSurface,
-            onSecondaryContainer = InkBlack,
-            background = CrimsonBgTop,
-            onBackground = WhiteText,
-            surface = CrimsonCard,
-            onSurface = WhiteText,
-            surfaceVariant = CreamSurface,
-            onSurfaceVariant = InkBlack
-        )
-    }
+    val palette = remember(blueTheme) { paletteFor(blueTheme) }
+
+    val colorScheme = lightColorScheme(
+        primary = GoldPill,
+        onPrimary = InkBlack,
+        primaryContainer = CreamSurface,
+        onPrimaryContainer = InkBlack,
+        secondary = CreamSurface,
+        onSecondary = InkBlack,
+        secondaryContainer = CreamSurface,
+        onSecondaryContainer = InkBlack,
+        background = palette.bgTop,
+        onBackground = WhiteText,
+        surface = palette.cardSurface,
+        onSurface = WhiteText,
+        surfaceVariant = CreamSurface,
+        onSurfaceVariant = InkBlack
+    )
 
     val typography = remember(boldText) {
         applyBoldArialTypography(Typography(), boldText)
     }
 
     MaterialTheme(
-        colorScheme = baseScheme,
+        colorScheme = colorScheme,
         typography = typography
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        colors = listOf(CrimsonBgTop, CrimsonBgBottom)
+                    Brush.verticalGradient(
+                        colors = listOf(palette.bgTop, palette.bgBottom)
                     )
                 )
         ) {
@@ -1266,16 +1285,16 @@ fun MuscuTrackerApp() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    if (darkTheme) "Thème sombre" else "Thème clair",
+                                    "Thème bleu",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = InkBlack
                                 )
                                 Switch(
-                                    checked = darkTheme,
+                                    checked = blueTheme,
                                     onCheckedChange = { checked ->
-                                        darkTheme = checked
-                                        saveDarkTheme(context, checked)
+                                        blueTheme = checked
+                                        saveBlueTheme(context, checked)
                                     }
                                 )
                             }
@@ -1307,6 +1326,7 @@ fun MuscuTrackerApp() {
                     "profile" -> {
                         ProfileScreen(
                             currentProfile = profile,
+                            palette = palette,
                             onSaveProfile = { updated ->
                                 saveUserProfile(context, updated)
                                 profile = updated
@@ -1322,6 +1342,7 @@ fun MuscuTrackerApp() {
                         SummaryScreen(
                             profile = profile,
                             profileConfigured = profileConfigured,
+                            palette = palette,
                             onOpenProfile = { currentScreen = "profile" },
                             sessionName = summarySessionName,
                             onSessionNameChange = { summarySessionName = it },
@@ -1429,7 +1450,6 @@ fun MuscuTrackerApp() {
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // En-tête & contrôles de séance
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1488,7 +1508,7 @@ fun MuscuTrackerApp() {
                                                 text = "$estimatedCalories kcal",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = CrimsonInner
+                                                color = if (blueTheme) BlueInner else CrimsonInner
                                             )
                                         }
                                     }
@@ -1504,7 +1524,7 @@ fun MuscuTrackerApp() {
                                             text = "Nom de la séance",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = CrimsonInner
+                                            color = if (blueTheme) BlueInner else CrimsonInner
                                         )
                                         BasicTextField(
                                             value = sessionName,
@@ -1624,11 +1644,10 @@ fun MuscuTrackerApp() {
                                 }
                             }
 
-                            // Bloc Exercices
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(18.dp),
-                                color = CrimsonCard
+                                color = palette.cardSurface
                             ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -1706,6 +1725,7 @@ fun MuscuTrackerApp() {
                                             value = repsText,
                                             onValueChange = { repsText = it },
                                             keyboardType = KeyboardType.Number,
+                                            innerColor = palette.innerSurface,
                                             modifier = Modifier.weight(1f)
                                         )
                                         MaquetteStatBox(
@@ -1713,6 +1733,7 @@ fun MuscuTrackerApp() {
                                             value = weightText,
                                             onValueChange = { weightText = it },
                                             keyboardType = KeyboardType.Decimal,
+                                            innerColor = palette.innerSurface,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -1758,7 +1779,6 @@ fun MuscuTrackerApp() {
                                                     )
                                                 )
 
-                                                // Fin de série : arrête le chrono de série et démarre la pause libre
                                                 pauseExercisesTimer(nowMillis)
                                                 liveSessionSec = computeExercisesTimerSec()
                                                 pauseStartMillis = nowMillis
@@ -1781,7 +1801,6 @@ fun MuscuTrackerApp() {
                                 }
                             }
 
-                            // Bloc Pause libre
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(18.dp),
@@ -1838,7 +1857,6 @@ fun MuscuTrackerApp() {
                                                 lastCompletedRestSec = durationSec
                                                 pauseRunning = false
                                                 pauseStartMillis = null
-                                                // Fin de pause : le timing de série reprend
                                                 resumeExercisesTimer(now)
                                                 persistCurrentState()
                                             },
@@ -1848,11 +1866,10 @@ fun MuscuTrackerApp() {
                                 }
                             }
 
-                            // Bloc Séries enregistrées
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(18.dp),
-                                color = CrimsonCard
+                                color = palette.cardSurface
                             ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -1911,6 +1928,7 @@ fun MuscuTrackerApp() {
 @Composable
 private fun ProfileScreen(
     currentProfile: UserProfile,
+    palette: AppPalette,
     onSaveProfile: (UserProfile) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -1960,7 +1978,7 @@ private fun ProfileScreen(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = CrimsonCard
+            color = palette.cardSurface
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -2078,6 +2096,7 @@ private fun ProfileScreen(
 private fun SummaryScreen(
     profile: UserProfile,
     profileConfigured: Boolean,
+    palette: AppPalette,
     onOpenProfile: () -> Unit,
     sessionName: String,
     onSessionNameChange: (String) -> Unit,
@@ -2158,7 +2177,7 @@ private fun SummaryScreen(
                         text = "Profil",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Black,
-                        color = CrimsonInner
+                        color = palette.accentText
                     )
                 }
             }
@@ -2204,7 +2223,7 @@ private fun SummaryScreen(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = CrimsonCard
+            color = palette.cardSurface
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -2244,7 +2263,7 @@ private fun SummaryScreen(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = CrimsonCard
+            color = palette.cardSurface
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -2279,7 +2298,7 @@ private fun SummaryScreen(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = CrimsonCard
+            color = palette.cardSurface
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -2331,3 +2350,4 @@ private fun SummaryScreen(
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
+``` (e)
