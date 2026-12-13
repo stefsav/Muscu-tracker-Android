@@ -86,7 +86,6 @@ private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_BLUE_THEME = "pref_blue_theme"
 private const val KEY_BOLD_TEXT = "pref_bold_text"
 
-// Police personnalisée DaFont : app/src/main/res/font/vaseline_extra.ttf
 private val VaselineFontFamily = FontFamily(
     Font(R.font.vaseline_extra, FontWeight.Normal),
     Font(R.font.vaseline_extra, FontWeight.Medium),
@@ -95,19 +94,16 @@ private val VaselineFontFamily = FontFamily(
     Font(R.font.vaseline_extra, FontWeight.Black)
 )
 
-// Palette Rouge Signature
 private val CrimsonBgTop = Color(0xFFA81D17)
 private val CrimsonBgBottom = Color(0xFF8C1410)
 private val CrimsonCard = Color(0xFFC4332A)
 private val CrimsonInner = Color(0xFFB3251D)
 
-// Palette Bleue alternative
 private val BlueBgTop = Color(0xFF102A43)
 private val BlueBgBottom = Color(0xFF0A1929)
 private val BlueCard = Color(0xFF1E4976)
 private val BlueInner = Color(0xFF132F4C)
 
-// Couleurs partagées
 private val CreamSurface = Color(0xFFF6EAD1)
 private val CreamMuted = Color(0xFFEBD9B7)
 private val GoldPill = Color(0xFFF7B500)
@@ -576,6 +572,369 @@ private fun saveFitToAppFolderAndOpenGarminImport(
     }
 }
 
+private fun createDiplomaStoryBitmap(
+    sessionName: String,
+    sets: List<SetEntry>,
+    totalVolumeKg: Double,
+    estimatedCalories: Int,
+    totalTimeSec: Int,
+    workTimeSec: Int,
+    pauseTimeSec: Int,
+    isMale: Boolean,
+    blueTheme: Boolean
+): Bitmap {
+    val w = 1080
+    val h = 1920
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+
+    val framePrimary = if (blueTheme) AndroidColor.parseColor("#1E4976") else AndroidColor.parseColor("#A81D17")
+    val frameDark = if (blueTheme) AndroidColor.parseColor("#102A43") else AndroidColor.parseColor("#7E120E")
+    val parchmentColor = AndroidColor.parseColor("#F5E7CE")
+    val goldRibbon = AndroidColor.parseColor("#F7B500")
+    val inkColor = AndroidColor.parseColor("#141414")
+
+    // Fond parchemin général
+    canvas.drawColor(parchmentColor)
+
+    // Bordure extérieure épaisse et double encadrement
+    val outerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = framePrimary
+        style = Paint.Style.STROKE
+        strokeWidth = 22f
+    }
+    canvas.drawRect(18f, 18f, w - 18f, h - 18f, outerBorderPaint)
+
+    val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = frameDark
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+    }
+    canvas.drawRect(44f, 44f, w - 44f, h - 44f, innerBorderPaint)
+
+    // Motifs géométriques d'angle
+    val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = framePrimary
+        style = Paint.Style.FILL
+    }
+    listOf(
+        RectF(44f, 44f, 148f, 148f),
+        RectF(w - 148f, 44f, w - 44f, 148f),
+        RectF(44f, h - 148f, 148f, h - 44f),
+        RectF(w - 148f, h - 148f, w - 44f, h - 44f)
+    ).forEach { r ->
+        canvas.drawRoundRect(r, 12f, 12f, cornerPaint)
+    }
+
+    // Bandeau titre "DIPLÔME"
+    val diplomaBannerRect = RectF(220f, 82f, w - 220f, 206f)
+    canvas.drawRoundRect(
+        diplomaBannerRect,
+        36f,
+        36f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = goldRibbon }
+    )
+    canvas.drawRoundRect(
+        diplomaBannerRect,
+        36f,
+        36f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+        }
+    )
+
+    val diplomaTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 78f
+        textAlign = Paint.Align.CENTER
+        letterSpacing = 0.05f
+    }
+    canvas.drawText("DIPLÔME", w / 2f, 168f, diplomaTitlePaint)
+
+    // Ruban nom de séance
+    val sessionRibbonRect = RectF(110f, 220f, w - 110f, 326f)
+    canvas.drawRoundRect(
+        sessionRibbonRect,
+        24f,
+        24f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = framePrimary }
+    )
+    canvas.drawRoundRect(
+        sessionRibbonRect,
+        24f,
+        24f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+        }
+    )
+
+    val sessionLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 46f
+        textAlign = Paint.Align.CENTER
+    }
+    val upperSessionName = sessionName.trim().ifEmpty { "SÉANCE MUSCU" }.uppercase(Locale.FRANCE)
+    canvas.drawText(upperSessionName, w / 2f, 289f, sessionLabelPaint)
+
+    // Médaillon central "VALIDÉ - PERFORMANCE"
+    val medalCx = w / 2f
+    val medalCy = 445f
+    canvas.drawCircle(
+        medalCx,
+        medalCy,
+        102f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = goldRibbon }
+    )
+    canvas.drawCircle(
+        medalCx,
+        medalCy,
+        102f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+        }
+    )
+    canvas.drawCircle(
+        medalCx,
+        medalCy,
+        82f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameDark
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+    )
+
+    val badgeSubRect = RectF(medalCx - 135f, medalCy + 64f, medalCx + 135f, medalCy + 124f)
+    canvas.drawRoundRect(
+        badgeSubRect,
+        16f,
+        16f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = framePrimary }
+    )
+    canvas.drawRoundRect(
+        badgeSubRect,
+        16f,
+        16f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+    )
+    val validTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = goldRibbon
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 30f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.drawText("VALIDÉ • PERFORMANCE", medalCx, medalCy + 104f, validTextPaint)
+
+    // Titre "CERTIFICAT DE RÉUSSITE" & message
+    val certTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = frameDark
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 54f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.drawText("CERTIFICAT DE RÉUSSITE", w / 2f, 645f, certTitlePaint)
+
+    val subMsgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        textSize = 31f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.drawText("Nous certifions la réussite de la séance de musculation", w / 2f, 702f, subMsgPaint)
+
+    val congratsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = framePrimary
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 34f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.drawText("FÉLICITATIONS ! SÉANCE COMPLÉTÉE", w / 2f, 754f, congratsPaint)
+    canvas.drawText("AVEC DÉTERMINATION & EFFORT", w / 2f, 798f, congratsPaint)
+
+    // Bandeau "RÉSUMÉ DE LA SÉANCE"
+    val summaryHeaderRect = RectF(180f, 838f, w - 180f, 912f)
+    canvas.drawRoundRect(
+        summaryHeaderRect,
+        20f,
+        20f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = goldRibbon }
+    )
+    canvas.drawRoundRect(
+        summaryHeaderRect,
+        20f,
+        20f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+    )
+    val summaryHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 38f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.drawText("RÉSUMÉ DE LA SÉANCE", w / 2f, 888f, summaryHeaderPaint)
+
+    // Encadré statistiques
+    val statsBoxRect = RectF(92f, 932f, w - 92f, 1435f)
+    canvas.drawRoundRect(
+        statsBoxRect,
+        24f,
+        24f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.parseColor("#FBF2E2") }
+    )
+    canvas.drawRoundRect(
+        statsBoxRect,
+        24f,
+        24f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameDark
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+    )
+
+    val totalReps = sets.sumOf { it.reps }
+    val statLines = listOf(
+        "Durée totale : ${formatDurationHms(totalTimeSec)} – Temps complet : ${formatDurationHms(totalTimeSec)}",
+        "Calories estimées : $estimatedCalories kcal",
+        "Séries & Répétitions : ${sets.size} séries • $totalReps répétitions",
+        "Poids & Calories : ${String.format(Locale.FRANCE, "%.0f", totalVolumeKg)} kg • $estimatedCalories kcal",
+        "Temps de travail : ${formatDurationHms(workTimeSec)}",
+        "Temps de pauses : ${formatDurationHms(pauseTimeSec)}"
+    )
+
+    val statTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 31f
+    }
+    val bulletDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = framePrimary
+    }
+
+    statLines.forEachIndexed { idx, line ->
+        val yPos = 992f + idx * 72f
+        canvas.drawCircle(132f, yPos - 10f, 10f, bulletDotPaint)
+        canvas.drawText(line, 158f, yPos, statTextPaint)
+    }
+
+    // Bloc Signature & Date/Lieu
+    val leftSigRect = RectF(92f, 1465f, 524f, 1690f)
+    val rightDateRect = RectF(556f, 1465f, w - 92f, 1690f)
+    val boxBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.parseColor("#FBF2E2") }
+    val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = frameDark
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    canvas.drawRoundRect(leftSigRect, 18f, 18f, boxBgPaint)
+    canvas.drawRoundRect(leftSigRect, 18f, 18f, boxStrokePaint)
+    canvas.drawRoundRect(rightDateRect, 18f, 18f, boxBgPaint)
+    canvas.drawRoundRect(rightDateRect, 18f, 18f, boxStrokePaint)
+
+    val boxTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 30f
+        textAlign = Paint.Align.CENTER
+    }
+    val sigNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = frameDark
+        typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        textSize = 40f
+        textAlign = Paint.Align.CENTER
+    }
+    val smallMetaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        textSize = 23f
+        textAlign = Paint.Align.CENTER
+    }
+
+    canvas.drawText("SIGNATURE", leftSigRect.centerX(), 1510f, boxTitlePaint)
+    canvas.drawText("Arnold Schwarzy", leftSigRect.centerX(), 1572f, sigNamePaint)
+    canvas.drawText("Coach / Responsable", leftSigRect.centerX(), 1618f, smallMetaPaint)
+    canvas.drawText("MUSCU TRACKER", leftSigRect.centerX(), 1650f, smallMetaPaint)
+
+    val nowDate = LocalDate.now()
+    val nowTime = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss", Locale.FRANCE))
+    val formattedSlashDate = nowDate.format(DateTimeFormatter.ofPattern("dd / MM / yy", Locale.FRANCE))
+    val formattedLongDate = nowDate.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.FRANCE))
+
+    val dateBigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = frameDark
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 42f
+        textAlign = Paint.Align.CENTER
+    }
+
+    canvas.drawText("DATE & LIEU", rightDateRect.centerX(), 1510f, boxTitlePaint)
+    canvas.drawText(formattedSlashDate, rightDateRect.centerX(), 1574f, dateBigPaint)
+    canvas.drawText("Le $formattedLongDate à $nowTime", rightDateRect.centerX(), 1626f, smallMetaPaint)
+
+    // Bandeau bas avec accord "fort" / "forte" selon le sexe du profil
+    val bottomBannerRect = RectF(72f, 1712f, w - 72f, 1835f)
+    canvas.drawRoundRect(
+        bottomBannerRect,
+        20f,
+        20f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = framePrimary }
+    )
+    canvas.drawRoundRect(
+        bottomBannerRect,
+        20f,
+        20f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+    )
+
+    val fortWord = if (isMale) "fort" else "forte"
+    val bottomTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = goldRibbon
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 30f
+        textAlign = Paint.Align.CENTER
+    }
+    val bottomSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 32f
+        textAlign = Paint.Align.CENTER
+    }
+
+    canvas.drawText("MUSCU TRACKER — Bravo !", w / 2f, 1758f, bottomTopPaint)
+    canvas.drawText("Continuez à progresser, vous êtes plus $fortWord", w / 2f, 1808f, bottomSubPaint)
+
+    val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 23f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.drawText("Ce diplôme atteste de votre performance et engagement.", w / 2f, 1868f, footerPaint)
+    canvas.drawText("Progression enregistrée avec succès.", w / 2f, 1898f, footerPaint)
+
+    return bmp
+}
+
 private fun createWorkoutShareBitmap(
     context: Context,
     format: ShareFormat,
@@ -589,8 +948,24 @@ private fun createWorkoutShareBitmap(
     totalTimeSec: Int,
     workTimeSec: Int,
     pauseTimeSec: Int,
-    avatarPath: String?
+    avatarPath: String?,
+    isMale: Boolean = true,
+    blueTheme: Boolean = false
 ): Bitmap {
+    if (format == ShareFormat.STORY) {
+        return createDiplomaStoryBitmap(
+            sessionName = sessionName,
+            sets = sets,
+            totalVolumeKg = totalVolumeKg,
+            estimatedCalories = estimatedCalories,
+            totalTimeSec = totalTimeSec,
+            workTimeSec = workTimeSec,
+            pauseTimeSec = pauseTimeSec,
+            isMale = isMale,
+            blueTheme = blueTheme
+        )
+    }
+
     val w = format.width
     val h = format.height
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -747,17 +1122,17 @@ private fun createWorkoutShareBitmap(
     val bigStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.WHITE
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        textSize = if (format == ShareFormat.STORY) 64f else 52f
+        textSize = 52f
     }
     val labelStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.parseColor("#AAB4C0")
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-        textSize = if (format == ShareFormat.STORY) 26f else 22f
+        textSize = 22f
     }
     val midStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.WHITE
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        textSize = if (format == ShareFormat.STORY) 42f else 34f
+        textSize = 34f
     }
 
     val leftColX = 64f
@@ -1391,7 +1766,9 @@ fun MuscuTrackerApp() {
                                     totalTimeSec = summaryTotalTimeSec,
                                     workTimeSec = summaryWorkTimeSec,
                                     pauseTimeSec = summaryPauseTimeSec,
-                                    avatarPath = profile.avatarPath
+                                    avatarPath = profile.avatarPath,
+                                    isMale = profile.isMale,
+                                    blueTheme = blueTheme
                                 )
                                 val suffix = if (format == ShareFormat.STORY) "story" else "feed"
                                 shareWorkoutImage(
@@ -2369,4 +2746,3 @@ private fun SummaryScreen(
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
-
