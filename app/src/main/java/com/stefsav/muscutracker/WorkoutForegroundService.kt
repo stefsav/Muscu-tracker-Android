@@ -23,7 +23,10 @@ class WorkoutForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                try {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } catch (_: Exception) {
+                }
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -31,7 +34,12 @@ class WorkoutForegroundService : Service() {
                 val setsCount = intent?.getIntExtra(EXTRA_SETS_COUNT, 0) ?: 0
                 val volumeKg = intent?.getDoubleExtra(EXTRA_VOLUME_KG, 0.0) ?: 0.0
                 val notification = buildNotification(setsCount, volumeKg)
-                startForeground(NOTIFICATION_ID, notification)
+                try {
+                    startForeground(NOTIFICATION_ID, notification)
+                } catch (_: Exception) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 return START_STICKY
             }
         }
@@ -74,7 +82,7 @@ class WorkoutForegroundService : Service() {
                 description = "Maintient la séance de musculation active en arrière-plan"
             }
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            manager?.createNotificationChannel(channel)
         }
     }
 
@@ -87,23 +95,29 @@ class WorkoutForegroundService : Service() {
         const val EXTRA_VOLUME_KG = "extra_volume_kg"
 
         fun startOrUpdate(context: Context, setsCount: Int, volumeKg: Double) {
-            val intent = Intent(context, WorkoutForegroundService::class.java).apply {
-                action = ACTION_START_OR_UPDATE
-                putExtra(EXTRA_SETS_COUNT, setsCount)
-                putExtra(EXTRA_VOLUME_KG, volumeKg)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                val intent = Intent(context, WorkoutForegroundService::class.java).apply {
+                    action = ACTION_START_OR_UPDATE
+                    putExtra(EXTRA_SETS_COUNT, setsCount)
+                    putExtra(EXTRA_VOLUME_KG, volumeKg)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Exception) {
             }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, WorkoutForegroundService::class.java).apply {
-                action = ACTION_STOP
+            try {
+                val intent = Intent(context, WorkoutForegroundService::class.java).apply {
+                    action = ACTION_STOP
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
             }
-            context.startService(intent)
         }
     }
 }
