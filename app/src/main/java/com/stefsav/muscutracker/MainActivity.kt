@@ -597,7 +597,6 @@ private fun loadKeyedSignatureBitmap(context: Context): Bitmap? {
         val pixels = IntArray(width * height)
         argb.getPixels(pixels, 0, width, 0, 0, width, height)
 
-        // Détourage propre du fond noir en conservant les traits dorés
         for (i in pixels.indices) {
             val c = pixels[i]
             val r = AndroidColor.red(c)
@@ -935,38 +934,38 @@ private fun createDiplomaStoryBitmap(
     val smallMetaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = inkColor
         typeface = vaselineTf
-        textSize = 21f
+        textSize = 20f
         textAlign = Paint.Align.CENTER
     }
 
-    canvas.drawText("SIGNATURE", leftSigRect.centerX(), 1430f, boxTitlePaint)
+    canvas.drawText("SIGNATURE", leftSigRect.centerX(), 1426f, boxTitlePaint)
 
     val sigBitmap = loadKeyedSignatureBitmap(context)
     if (sigBitmap != null) {
-        val maxSigW = leftSigRect.width() - 36f
-        val maxSigH = 74f
+        val maxSigW = leftSigRect.width() - 16f
+        val maxSigH = 112f
         val scale = minOf(maxSigW / sigBitmap.width.toFloat(), maxSigH / sigBitmap.height.toFloat())
         val drawW = sigBitmap.width * scale
         val drawH = sigBitmap.height * scale
         val sigDest = RectF(
             leftSigRect.centerX() - drawW / 2f,
-            1484f - drawH / 2f,
+            1486f - drawH / 2f,
             leftSigRect.centerX() + drawW / 2f,
-            1484f + drawH / 2f
+            1486f + drawH / 2f
         )
         canvas.drawBitmap(sigBitmap, null, sigDest, Paint(Paint.ANTI_ALIAS_FLAG))
     } else {
         val sigNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = frameDark
             typeface = vaselineTf
-            textSize = 34f
+            textSize = 36f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("Arnold Schwarzy", leftSigRect.centerX(), 1488f, sigNamePaint)
+        canvas.drawText("Arnold Schwarzy", leftSigRect.centerX(), 1492f, sigNamePaint)
     }
 
-    canvas.drawText("Coach / Responsable", leftSigRect.centerX(), 1536f, smallMetaPaint)
-    canvas.drawText("MUSCU TRACKER", leftSigRect.centerX(), 1568f, smallMetaPaint)
+    canvas.drawText("Coach / Responsable", leftSigRect.centerX(), 1554f, smallMetaPaint)
+    canvas.drawText("MUSCU TRACKER", leftSigRect.centerX(), 1582f, smallMetaPaint)
 
     val nowDate = LocalDate.now()
     val nowTime = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss", Locale.FRANCE))
