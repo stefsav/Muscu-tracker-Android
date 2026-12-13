@@ -12,6 +12,7 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -504,29 +505,74 @@ private fun createWorkoutShareBitmap(
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
 
-    // Fond sombre dégradé style cardio/muscu
+    // Fond dégradé très sombre, moderne et profond
     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = LinearGradient(
-            0f, 0f, w.toFloat(), h.toFloat(),
-            AndroidColor.parseColor("#181C22"),
-            AndroidColor.parseColor("#0D1014"),
+            0f, 0f, 0f, h.toFloat(),
+            AndroidColor.parseColor("#12161A"),
+            AndroidColor.parseColor("#080A0C"),
             Shader.TileMode.CLAMP
         )
     }
     canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-    // Motif géométrique discret d'haltère en arrière-plan
-    val decorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#1E242D")
-        style = Paint.Style.FILL
+    // Illustration moderne : Haltère en fonte/acier, lignes dynamiques et halo bleuté
+    val cx = w * 0.58f
+    val cy = h * 0.44f
+
+    val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#1A212B")
+        strokeWidth = 2f
+        style = Paint.Style.STROKE
     }
-    val cx = w * 0.62f
-    val cy = h * 0.46f
     canvas.save()
-    canvas.rotate(-32f, cx, cy)
-    canvas.drawRoundRect(RectF(cx - 180f, cy - 22f, cx + 180f, cy + 22f), 16f, 16f, decorPaint)
-    canvas.drawRoundRect(RectF(cx - 210f, cy - 95f, cx - 140f, cy + 95f), 20f, 20f, decorPaint)
-    canvas.drawRoundRect(RectF(cx + 140f, cy - 95f, cx + 210f, cy + 95f), 20f, 20f, decorPaint)
+    canvas.rotate(-25f, cx, cy)
+    for (i in -4..4) {
+        val offset = i * 60f
+        canvas.drawLine(cx - 350f + offset, cy - 600f, cx - 350f + offset, cy + 600f, gridPaint)
+    }
+    canvas.restore()
+
+    val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(
+            cx - 150f, cy - 150f, cx + 250f, cy + 250f,
+            AndroidColor.parseColor("#1A3A5E"),
+            AndroidColor.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+    }
+    canvas.drawCircle(cx, cy, 280f, glowPaint)
+
+    val ironPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#262D38")
+    }
+    val steelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#5A6678")
+    }
+    val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#4386D6")
+    }
+    val gripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#3C4756")
+    }
+
+    canvas.save()
+    canvas.rotate(-30f, cx, cy)
+    canvas.drawRoundRect(RectF(cx - 170f, cy - 14f, cx + 170f, cy + 14f), 8f, 8f, steelPaint)
+    canvas.drawRect(cx - 90f, cy - 12f, cx + 90f, cy + 12f, gripPaint)
+
+    canvas.drawRoundRect(RectF(cx - 210f, cy - 90f, cx - 170f, cy + 90f), 12f, 12f, ironPaint)
+    canvas.drawRoundRect(RectF(cx - 245f, cy - 75f, cx - 210f, cy + 75f), 10f, 10f, ironPaint)
+    canvas.drawRoundRect(RectF(cx - 265f, cy - 55f, cx - 245f, cy + 55f), 8f, 8f, ironPaint)
+
+    canvas.drawRoundRect(RectF(cx + 170f, cy - 90f, cx + 210f, cy + 90f), 12f, 12f, ironPaint)
+    canvas.drawRoundRect(RectF(cx + 210f, cy - 75f, cx + 245f, cy + 75f), 10f, 10f, ironPaint)
+    canvas.drawRoundRect(RectF(cx + 245f, cy - 55f, cx + 265f, cy + 55f), 8f, 8f, ironPaint)
+
+    canvas.drawCircle(cx - 165f, cy, 26f, steelPaint)
+    canvas.drawCircle(cx + 165f, cy, 26f, steelPaint)
+    canvas.drawRoundRect(RectF(cx - 150f, cy - 20f, cx - 140f, cy + 20f), 4f, 4f, highlightPaint)
+    canvas.drawRoundRect(RectF(cx + 140f, cy - 20f, cx + 150f, cy + 20f), 4f, 4f, highlightPaint)
     canvas.restore()
 
     // Bandeau vertical à droite façon Garmin
@@ -553,8 +599,6 @@ private fun createWorkoutShareBitmap(
 
     // Photo de profil ronde en haut
     val avatarSize = 112f
-    val avatarCenterX = 64f + avatarSize / 2f
-    val avatarCenterY = 64f + avatarSize / 2f
     val avatarRect = RectF(64f, 64f, 64f + avatarSize, 64f + avatarSize)
 
     val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -574,7 +618,7 @@ private fun createWorkoutShareBitmap(
         val clipPath = Path().apply { addOval(avatarRect, Path.Direction.CW) }
         canvas.save()
         canvas.clipPath(clipPath)
-        val srcRect = android.graphics.Rect(0, 0, avatarBmp.width, avatarBmp.height)
+        val srcRect = Rect(0, 0, avatarBmp.width, avatarBmp.height)
         canvas.drawBitmap(avatarBmp, srcRect, avatarRect, null)
         canvas.restore()
     } else {
@@ -635,7 +679,6 @@ private fun createWorkoutShareBitmap(
     val rightColX = w * 0.54f
     val lineEndX = w - 64f
 
-    // Ligne 3 (tout en bas) : Temps complet | Temps de travail | Temps de pauses
     val row3BaseY = h - bottomPadding
     val row3LabelY = row3BaseY - 34f
     val col3Width = (w - 128f) / 3f
@@ -654,7 +697,6 @@ private fun createWorkoutShareBitmap(
     val sep2Y = row3LabelY - 56f
     canvas.drawLine(64f, sep2Y, lineEndX, sep2Y, linePaint)
 
-    // Ligne 2 : Séries & Répétitions | Poids (Volume) & Calories
     val row2LabelY = sep2Y - 22f
     val row2ValY = row2LabelY - 34f
     canvas.drawText(
@@ -676,7 +718,6 @@ private fun createWorkoutShareBitmap(
     val sep1Y = row2ValY - 58f
     canvas.drawLine(64f, sep1Y, lineEndX, sep1Y, linePaint)
 
-    // Ligne 1 mise en avant : Temps complet principal & Calories
     val row1LabelY = sep1Y - 24f
     val row1ValY = row1LabelY - 46f
     canvas.drawText(formatDurationHms(totalTimeSec), leftColX, row1ValY, bigStatPaint)
@@ -800,7 +841,7 @@ fun MuscuTrackerApp() {
             val restored = remember { loadActiveSession(context) }
             val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
-            var currentScreen by remember { mutableStateOf("workout") } // "workout", "profile", "summary"
+            var currentScreen by remember { mutableStateOf("workout") }
 
             var profile by remember { mutableStateOf(loadUserProfile(context)) }
             var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
