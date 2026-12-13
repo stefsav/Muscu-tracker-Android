@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -57,6 +59,8 @@ private const val KEY_IS_MALE = "profile_is_male"
 private const val KEY_AVATAR_PATH = "profile_avatar_path"
 private const val KEY_PROFILE_CONFIGURED = "profile_configured"
 
+private const val KEY_ACTIVE_SESSION = "active_session_json"
+
 data class SetEntry(
     val muscle: String,
     val exercise: String,
@@ -65,6 +69,16 @@ data class SetEntry(
     val restSeconds: Int?,
     val timeStr: String,
     val timeMillis: Long
+)
+
+data class PersistedSession(
+    val startTime: String?,
+    val endTime: String?,
+    val lastSetMillis: Long?,
+    val pauseStartMillis: Long?,
+    val pauseRunning: Boolean,
+    val lastCompletedRestSec: Int?,
+    val sets: List<SetEntry>
 )
 
 class MainActivity : ComponentActivity() {
@@ -107,6 +121,79 @@ private fun currentFileStamp(): String =
 private fun formatSeconds(totalSec: Int): String {
     val safe = totalSec.coerceAtLeast(0)
     return String.format(Locale.FRANCE, "%02d:%02d", safe / 60, safe % 60)
+}
+
+private fun saveActiveSession(context: Context, session: PersistedSession) {
+    try {
+        val setsArr = JSONArray()
+        session.sets.forEach { s ->
+            setsArr.put(JSONObject().apply {
+                put("muscle", s.muscle)
+                put("exercise", s.exercise)
+                put("reps", s.reps)
+                put("weightKg", s.weightKg)
+                put("restSeconds", s.restSeconds ?: JSONObject.NULL)
+                put("timeStr", s.timeStr)
+                put("timeMillis", s.timeMillis)
+            })
+        }
+        val root = JSONObject().apply {
+            put("startTime", session.startTime ?: JSONObject.NULL)
+            put("endTime", session.endTime ?: JSONObject.NULL)
+            put("lastSetMillis", session.lastSetMillis ?: JSONObject.NULL)
+            put("pauseStartMillis", session.pauseStartMillis ?: JSONObject.NULL)
+            put("pauseRunning", session.pauseRunning)
+            put("lastCompletedRestSec", session.lastCompletedRestSec ?: JSONObject.NULL)
+            put("sets", setsArr)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ACTIVE_SESSION, root.toString())
+            .apply()
+    } catch (_: Exception) {
+    }
+}
+
+private fun loadActiveSession(context: Context): PersistedSession? {
+    return try {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ACTIVE_SESSION, null) ?: return null
+        val root = JSONObject(raw)
+        val setsArr = root.optJSONArray("sets") ?: JSONArray()
+        val loadedSets = mutableListOf<SetEntry>()
+        for (i in 0 until setsArr.length()) {
+            val obj = setsArr.optJSONObject(i) ?: continue
+            loadedSets.add(
+                SetEntry(
+                    muscle = obj.optString("muscle", "Quadriceps"),
+                    exercise = obj.optString("exercise", "Exercice"),
+                    reps = obj.optInt("reps", 1),
+                    weightKg = obj.optDouble("weightKg", 0.0),
+                    restSeconds = if (obj.isNull("restSeconds")) null else obj.optInt("restSeconds"),
+                    timeStr = obj.optString("timeStr", ""),
+                    timeMillis = obj.optLong("timeMillis", System.currentTimeMillis())
+                )
+            )
+        }
+        PersistedSession(
+            startTime = if (root.isNull("startTime")) null else root.optString("startTime"),
+            endTime = if (root.isNull("endTime")) null else root.optString("endTime"),
+            lastSetMillis = if (root.isNull("lastSetMillis")) null else root.optLong("lastSetMillis"),
+            pauseStartMillis = if (root.isNull("pauseStartMillis")) null else root.optLong("pauseStartMillis"),
+            pauseRunning = root.optBoolean("pauseRunning", false),
+            lastCompletedRestSec = if (root.isNull("lastCompletedRestSec")) null else root.optInt("lastCompletedRestSec"),
+            sets = loadedSets
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun clearActiveSession(context: Context) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .remove(KEY_ACTIVE_SESSION)
+        .apply()
 }
 
 private fun getSavedEmail(context: Context): String =
@@ -352,6 +439,7 @@ private fun ProfileAvatarBadge(
 @Composable
 fun MuscuTrackerApp() {
     val context = LocalContext.current
+    val restored = remember { loadActiveSession(context) }
 
     var showSummaryScreen by remember { mutableStateOf(false) }
     var showProfileScreen by remember { mutableStateOf(false) }
@@ -359,9 +447,9 @@ fun MuscuTrackerApp() {
     var profile by remember { mutableStateOf(loadUserProfile(context)) }
     var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
 
-    var startTime by remember { mutableStateOf<String?>(null) }
-    var endTime by remember { mutableStateOf<String?>(null) }
-    var lastSetMillis by remember { mutableStateOf<Long?>(null) }
+    var startTime by remember { mutableStateOf(restored?.startTime) }
+    var endTime by remember { mutableStateOf(restored?.endTime) }
+    var lastSetMillis by remember { mutableStateOf(restored?.lastSetMillis) }
 
     var selectedMuscle by remember { mutableStateOf(muscles.first()) }
     var muscleMenuOpen by remember { mutableStateOf(false) }
@@ -376,12 +464,24 @@ fun MuscuTrackerApp() {
     var repsText by remember { mutableStateOf("") }
     var weightText by remember { mutableStateOf("") }
 
-    var pauseStartMillis by remember { mutableStateOf<Long?>(null) }
-    var pauseRunning by remember { mutableStateOf(false) }
-    var elapsedPauseSec by remember { mutableStateOf(0) }
-    var lastCompletedRestSec by remember { mutableStateOf<Int?>(null) }
+    var pauseStartMillis by remember { mutableStateOf(restored?.pauseStartMillis) }
+    var pauseRunning by remember { mutableStateOf(restored?.pauseRunning ?: false) }
+    var elapsedPauseSec by remember {
+        mutableStateOf(
+            if (restored?.pauseRunning == true && restored.pauseStartMillis != null) {
+                ((System.currentTimeMillis() - restored.pauseStartMillis) / 1000L).toInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+        )
+    }
+    var lastCompletedRestSec by remember { mutableStateOf(restored?.lastCompletedRestSec) }
 
-    val sets = remember { mutableStateListOf<SetEntry>() }
+    val sets = remember {
+        mutableStateListOf<SetEntry>().apply {
+            if (restored != null) addAll(restored.sets)
+        }
+    }
 
     var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
 
@@ -395,6 +495,21 @@ fun MuscuTrackerApp() {
     val totalVolume = sets.sumOf { it.reps * it.weightKg }
     val estimatedCalories = remember(sets.size, sets.sumOf { it.reps }, totalVolume, profile) {
         estimateWorkoutCalories(sets, profile)
+    }
+
+    fun persistCurrentState() {
+        saveActiveSession(
+            context,
+            PersistedSession(
+                startTime = startTime,
+                endTime = endTime,
+                lastSetMillis = lastSetMillis,
+                pauseStartMillis = pauseStartMillis,
+                pauseRunning = pauseRunning,
+                lastCompletedRestSec = lastCompletedRestSec,
+                sets = sets.toList()
+            )
+        )
     }
 
     if (showProfileScreen) {
@@ -607,6 +722,8 @@ fun MuscuTrackerApp() {
                             elapsedPauseSec = 0
                             lastCompletedRestSec = null
                             sets.clear()
+                            persistCurrentState()
+                            WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -627,6 +744,8 @@ fun MuscuTrackerApp() {
                                 pauseStartMillis = null
                             }
                             endTime = currentTimeString()
+                            clearActiveSession(context)
+                            WorkoutForegroundService.stop(context)
                             showSummaryScreen = true
                         },
                         modifier = Modifier.weight(1f)
@@ -754,6 +873,10 @@ fun MuscuTrackerApp() {
                             pauseStartMillis = nowMillis
                             elapsedPauseSec = 0
                             pauseRunning = true
+
+                            persistCurrentState()
+                            val newVol = sets.sumOf { it.reps * it.weightKg }
+                            WorkoutForegroundService.startOrUpdate(context, sets.size, newVol)
                         } else {
                             Toast.makeText(
                                 context,
@@ -799,6 +922,7 @@ fun MuscuTrackerApp() {
                             pauseStartMillis = System.currentTimeMillis()
                             elapsedPauseSec = 0
                             pauseRunning = true
+                            persistCurrentState()
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -816,6 +940,7 @@ fun MuscuTrackerApp() {
                             lastCompletedRestSec = durationSec
                             pauseRunning = false
                             pauseStartMillis = null
+                            persistCurrentState()
                         },
                         modifier = Modifier.weight(1f)
                     ) {
