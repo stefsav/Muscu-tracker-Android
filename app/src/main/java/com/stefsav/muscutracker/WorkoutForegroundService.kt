@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -32,15 +31,7 @@ class WorkoutForegroundService : Service() {
                 val setsCount = intent?.getIntExtra(EXTRA_SETS_COUNT, 0) ?: 0
                 val volumeKg = intent?.getDoubleExtra(EXTRA_VOLUME_KG, 0.0) ?: 0.0
                 val notification = buildNotification(setsCount, volumeKg)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_FITNESS
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
+                startForeground(NOTIFICATION_ID, notification)
                 return START_STICKY
             }
         }
@@ -66,7 +57,7 @@ class WorkoutForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Muscu Tracker")
             .setContentText(contentText)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
