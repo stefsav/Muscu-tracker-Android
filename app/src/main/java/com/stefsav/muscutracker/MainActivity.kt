@@ -6,7 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -46,6 +54,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -67,6 +77,11 @@ private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_DARK_THEME = "pref_dark_theme"
 private const val KEY_BOLD_TEXT = "pref_bold_text"
 
+enum class ShareFormat(val label: String, val width: Int, val height: Int) {
+    STORY("Story (9:16)", 1080, 1920),
+    FEED("Fil d'actualité (1:1)", 1080, 1080)
+}
+
 data class SetEntry(
     val muscle: String,
     val exercise: String,
@@ -78,11 +93,16 @@ data class SetEntry(
 )
 
 data class PersistedSession(
+    val sessionName: String,
+    val sessionDateStr: String,
     val startTime: String?,
+    val startMillis: Long?,
     val endTime: String?,
+    val endMillis: Long?,
     val lastSetMillis: Long?,
     val pauseStartMillis: Long?,
     val pauseRunning: Boolean,
+    val accumulatedPauseSec: Int,
     val lastCompletedRestSec: Int?,
     val sets: List<SetEntry>
 )
@@ -114,12 +134,30 @@ private val muscles = exercisesByMuscle.keys.toList()
 private fun currentTimeString(): String =
     LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
 
+private fun currentShortTimeString(): String =
+    LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+
+private fun currentDateShortString(): String =
+    LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE))
+
 private fun currentFileStamp(): String =
     LocalDateTime.now().format(DateTimeFormatter.ofPattern("ddMMyyHHmmss", Locale.FRANCE))
 
 private fun formatSeconds(totalSec: Int): String {
     val safe = totalSec.coerceAtLeast(0)
     return String.format(Locale.FRANCE, "%02d:%02d", safe / 60, safe % 60)
+}
+
+private fun formatDurationHms(totalSec: Int): String {
+    val safe = totalSec.coerceAtLeast(0)
+    val h = safe / 3600
+    val m = (safe % 3600) / 60
+    val s = safe % 60
+    return if (h > 0) {
+        String.format(Locale.FRANCE, "%d:%02d:%02d", h, m, s)
+    } else {
+        String.format(Locale.FRANCE, "%02d:%02d", m, s)
+    }
 }
 
 private fun loadDarkTheme(context: Context): Boolean =
@@ -188,11 +226,16 @@ private fun saveActiveSession(context: Context, session: PersistedSession) {
             })
         }
         val root = JSONObject().apply {
+            put("sessionName", session.sessionName)
+            put("sessionDateStr", session.sessionDateStr)
             put("startTime", session.startTime ?: JSONObject.NULL)
+            put("startMillis", session.startMillis ?: JSONObject.NULL)
             put("endTime", session.endTime ?: JSONObject.NULL)
+            put("endMillis", session.endMillis ?: JSONObject.NULL)
             put("lastSetMillis", session.lastSetMillis ?: JSONObject.NULL)
             put("pauseStartMillis", session.pauseStartMillis ?: JSONObject.NULL)
             put("pauseRunning", session.pauseRunning)
+            put("accumulatedPauseSec", session.accumulatedPauseSec)
             put("lastCompletedRestSec", session.lastCompletedRestSec ?: JSONObject.NULL)
             put("sets", setsArr)
         }
@@ -226,11 +269,16 @@ private fun loadActiveSession(context: Context): PersistedSession? {
             )
         }
         PersistedSession(
+            sessionName = root.optString("sessionName", "Séance Muscu"),
+            sessionDateStr = root.optString("sessionDateStr", currentDateShortString()),
             startTime = if (root.isNull("startTime")) null else root.optString("startTime"),
+            startMillis = if (root.isNull("startMillis")) null else root.optLong("startMillis"),
             endTime = if (root.isNull("endTime")) null else root.optString("endTime"),
+            endMillis = if (root.isNull("endMillis")) null else root.optLong("endMillis"),
             lastSetMillis = if (root.isNull("lastSetMillis")) null else root.optLong("lastSetMillis"),
             pauseStartMillis = if (root.isNull("pauseStartMillis")) null else root.optLong("pauseStartMillis"),
             pauseRunning = root.optBoolean("pauseRunning", false),
+            accumulatedPauseSec = root.optInt("accumulatedPauseSec", 0),
             lastCompletedRestSec = if (root.isNull("lastCompletedRestSec")) null else root.optInt("lastCompletedRestSec"),
             sets = loadedSets
         )
@@ -436,6 +484,238 @@ private fun saveFitToAppFolderAndOpenGarminImport(
     }
 }
 
+private fun createWorkoutShareBitmap(
+    context: Context,
+    format: ShareFormat,
+    sessionName: String,
+    sessionDateStr: String,
+    startTime: String?,
+    endTime: String?,
+    sets: List<SetEntry>,
+    totalVolumeKg: Double,
+    estimatedCalories: Int,
+    totalTimeSec: Int,
+    workTimeSec: Int,
+    pauseTimeSec: Int,
+    avatarPath: String?
+): Bitmap {
+    val w = format.width
+    val h = format.height
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+
+    // Fond sombre dégradé style cardio/muscu
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(
+            0f, 0f, w.toFloat(), h.toFloat(),
+            AndroidColor.parseColor("#181C22"),
+            AndroidColor.parseColor("#0D1014"),
+            Shader.TileMode.CLAMP
+        )
+    }
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+
+    // Motif géométrique discret d'haltère en arrière-plan
+    val decorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#1E242D")
+        style = Paint.Style.FILL
+    }
+    val cx = w * 0.62f
+    val cy = h * 0.46f
+    canvas.save()
+    canvas.rotate(-32f, cx, cy)
+    canvas.drawRoundRect(RectF(cx - 180f, cy - 22f, cx + 180f, cy + 22f), 16f, 16f, decorPaint)
+    canvas.drawRoundRect(RectF(cx - 210f, cy - 95f, cx - 140f, cy + 95f), 20f, 20f, decorPaint)
+    canvas.drawRoundRect(RectF(cx + 140f, cy - 95f, cx + 210f, cy + 95f), 20f, 20f, decorPaint)
+    canvas.restore()
+
+    // Bandeau vertical à droite façon Garmin
+    val badgeW = 92f
+    val badgeH = 340f
+    val badgeLeft = w - badgeW
+    val badgeTop = h * 0.11f
+    val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.BLACK
+    }
+    canvas.drawRect(badgeLeft, badgeTop, w.toFloat(), badgeTop + badgeH, badgePaint)
+
+    val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 26f
+        letterSpacing = 0.14f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.save()
+    canvas.rotate(90f, badgeLeft + badgeW / 2f, badgeTop + badgeH / 2f)
+    canvas.drawText("MUSCU TRACKER", badgeLeft + badgeW / 2f, badgeTop + badgeH / 2f + 9f, badgeTextPaint)
+    canvas.restore()
+
+    // Photo de profil ronde en haut
+    val avatarSize = 112f
+    val avatarCenterX = 64f + avatarSize / 2f
+    val avatarCenterY = 64f + avatarSize / 2f
+    val avatarRect = RectF(64f, 64f, 64f + avatarSize, 64f + avatarSize)
+
+    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#4DA3FF")
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+
+    val avatarBmp = if (!avatarPath.isNullOrBlank()) {
+        val f = File(avatarPath)
+        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+    } else {
+        null
+    }
+
+    if (avatarBmp != null) {
+        val clipPath = Path().apply { addOval(avatarRect, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        val srcRect = android.graphics.Rect(0, 0, avatarBmp.width, avatarBmp.height)
+        canvas.drawBitmap(avatarBmp, srcRect, avatarRect, null)
+        canvas.restore()
+    } else {
+        val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.parseColor("#2A323D")
+        }
+        canvas.drawOval(avatarRect, placeholderPaint)
+    }
+    canvas.drawOval(avatarRect, ringPaint)
+
+    // Titre de la séance + date + heures
+    val headerX = 64f + avatarSize + 24f
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 44f
+    }
+    val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#B8C2CC")
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        textSize = 27f
+    }
+
+    val cleanName = sessionName.ifBlank { "Séance Muscu" }
+    canvas.drawText(cleanName, headerX, 112f, titlePaint)
+    val timeRange = if (!startTime.isNullOrBlank() && !endTime.isNullOrBlank()) {
+        "$startTime → $endTime"
+    } else {
+        startTime ?: endTime ?: ""
+    }
+    val dateLine = if (timeRange.isNotBlank()) "$sessionDateStr • $timeRange" else sessionDateStr
+    canvas.drawText(dateLine, headerX, 152f, subHeaderPaint)
+
+    // Bloc statistiques en bas
+    val totalReps = sets.sumOf { it.reps }
+    val bottomPadding = 72f
+    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#3B4450")
+        strokeWidth = 2.5f
+    }
+    val bigStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = if (format == ShareFormat.STORY) 64f else 52f
+    }
+    val labelStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#AAB4C0")
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        textSize = if (format == ShareFormat.STORY) 26f else 22f
+    }
+    val midStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = if (format == ShareFormat.STORY) 42f else 34f
+    }
+
+    val leftColX = 64f
+    val rightColX = w * 0.54f
+    val lineEndX = w - 64f
+
+    // Ligne 3 (tout en bas) : Temps complet | Temps de travail | Temps de pauses
+    val row3BaseY = h - bottomPadding
+    val row3LabelY = row3BaseY - 34f
+    val col3Width = (w - 128f) / 3f
+
+    val times = listOf(
+        formatDurationHms(totalTimeSec) to "Temps complet",
+        formatDurationHms(workTimeSec) to "Temps de travail",
+        formatDurationHms(pauseTimeSec) to "Temps de pauses"
+    )
+    times.forEachIndexed { i, (valStr, lblStr) ->
+        val xPos = 64f + i * col3Width
+        canvas.drawText(valStr, xPos, row3LabelY, midStatPaint)
+        canvas.drawText(lblStr, xPos, row3BaseY, labelStatPaint)
+    }
+
+    val sep2Y = row3LabelY - 56f
+    canvas.drawLine(64f, sep2Y, lineEndX, sep2Y, linePaint)
+
+    // Ligne 2 : Séries & Répétitions | Poids (Volume) & Calories
+    val row2LabelY = sep2Y - 22f
+    val row2ValY = row2LabelY - 34f
+    canvas.drawText(
+        "${sets.size} séries • $totalReps rép.",
+        leftColX,
+        row2ValY,
+        midStatPaint
+    )
+    canvas.drawText("Séries & Répétitions", leftColX, row2LabelY, labelStatPaint)
+
+    canvas.drawText(
+        "${String.format(Locale.FRANCE, "%.0f", totalVolumeKg)} kg • $estimatedCalories kcal",
+        rightColX,
+        row2ValY,
+        midStatPaint
+    )
+    canvas.drawText("Poids & Calories", rightColX, row2LabelY, labelStatPaint)
+
+    val sep1Y = row2ValY - 58f
+    canvas.drawLine(64f, sep1Y, lineEndX, sep1Y, linePaint)
+
+    // Ligne 1 mise en avant : Temps complet principal & Calories
+    val row1LabelY = sep1Y - 24f
+    val row1ValY = row1LabelY - 46f
+    canvas.drawText(formatDurationHms(totalTimeSec), leftColX, row1ValY, bigStatPaint)
+    canvas.drawText("Temps complet", leftColX, row1LabelY, labelStatPaint)
+
+    canvas.drawText("$estimatedCalories kcal", rightColX, row1ValY, bigStatPaint)
+    canvas.drawText("Calories estimées", rightColX, row1LabelY, labelStatPaint)
+
+    return bmp
+}
+
+private fun shareWorkoutImage(
+    context: Context,
+    bitmap: Bitmap,
+    fileName: String
+) {
+    try {
+        val dir = File(context.cacheDir, "shared_images")
+        if (!dir.exists()) dir.mkdirs()
+        val outFile = File(dir, fileName)
+        FileOutputStream(outFile).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+        }
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            outFile
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Partager le compte rendu"))
+    } catch (e: Exception) {
+        Toast.makeText(context, "Erreur partage image : ${e.message}", Toast.LENGTH_LONG).show()
+    }
+}
+
 @Composable
 private fun ProfileAvatarBadge(
     firstName: String,
@@ -525,8 +805,13 @@ fun MuscuTrackerApp() {
             var profile by remember { mutableStateOf(loadUserProfile(context)) }
             var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
 
+            var sessionName by remember { mutableStateOf(restored?.sessionName ?: "Séance Muscu") }
+            var sessionDateStr by remember { mutableStateOf(restored?.sessionDateStr ?: currentDateShortString()) }
+
             var startTime by remember { mutableStateOf(restored?.startTime) }
+            var startMillis by remember { mutableStateOf(restored?.startMillis) }
             var endTime by remember { mutableStateOf(restored?.endTime) }
+            var endMillis by remember { mutableStateOf(restored?.endMillis) }
             var lastSetMillis by remember { mutableStateOf(restored?.lastSetMillis) }
 
             var selectedMuscle by remember { mutableStateOf(muscles.first()) }
@@ -544,6 +829,7 @@ fun MuscuTrackerApp() {
 
             var pauseStartMillis by remember { mutableStateOf(restored?.pauseStartMillis) }
             var pauseRunning by remember { mutableStateOf(restored?.pauseRunning ?: false) }
+            var accumulatedPauseSec by remember { mutableStateOf(restored?.accumulatedPauseSec ?: 0) }
             var elapsedPauseSec by remember {
                 mutableStateOf(
                     if (restored?.pauseRunning == true && restored.pauseStartMillis != null) {
@@ -575,15 +861,34 @@ fun MuscuTrackerApp() {
                 estimateWorkoutCalories(sets, profile)
             }
 
+            val activePauseSec = if (pauseRunning && pauseStartMillis != null) {
+                ((System.currentTimeMillis() - (pauseStartMillis ?: 0L)) / 1000L).toInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+            val totalPauseSec = accumulatedPauseSec + activePauseSec
+            val totalSessionSec = if (startMillis != null) {
+                val endRef = endMillis ?: System.currentTimeMillis()
+                ((endRef - (startMillis ?: 0L)) / 1000L).toInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+            val workTimeSec = (totalSessionSec - totalPauseSec).coerceAtLeast(0)
+
             fun persistCurrentState() {
                 saveActiveSession(
                     context,
                     PersistedSession(
+                        sessionName = sessionName,
+                        sessionDateStr = sessionDateStr,
                         startTime = startTime,
+                        startMillis = startMillis,
                         endTime = endTime,
+                        endMillis = endMillis,
                         lastSetMillis = lastSetMillis,
                         pauseStartMillis = pauseStartMillis,
                         pauseRunning = pauseRunning,
+                        accumulatedPauseSec = accumulatedPauseSec,
                         lastCompletedRestSec = lastCompletedRestSec,
                         sets = sets.toList()
                     )
@@ -626,7 +931,7 @@ fun MuscuTrackerApp() {
                                 }
                             )
                             NavigationDrawerItem(
-                                label = { Text("Compte rendu") },
+                                label = { Text("Compte rendu & Partage") },
                                 selected = currentScreen == "summary",
                                 onClick = {
                                     currentScreen = "summary"
@@ -700,15 +1005,44 @@ fun MuscuTrackerApp() {
                             profile = profile,
                             profileConfigured = profileConfigured,
                             onOpenProfile = { currentScreen = "profile" },
+                            sessionName = sessionName,
+                            onSessionNameChange = { sessionName = it },
+                            sessionDateStr = sessionDateStr,
                             startTime = startTime,
                             endTime = endTime,
                             sets = sets,
                             totalVolumeKg = totalVolume,
                             estimatedCalories = estimatedCalories,
+                            totalTimeSec = totalSessionSec,
+                            workTimeSec = workTimeSec,
+                            pauseTimeSec = totalPauseSec,
                             recipientEmail = recipientEmail,
                             onEmailChange = {
                                 recipientEmail = it
                                 saveEmail(context, it)
+                            },
+                            onShareImageFormat = { format ->
+                                val bmp = createWorkoutShareBitmap(
+                                    context = context,
+                                    format = format,
+                                    sessionName = sessionName,
+                                    sessionDateStr = sessionDateStr,
+                                    startTime = startTime,
+                                    endTime = endTime,
+                                    sets = sets,
+                                    totalVolumeKg = totalVolume,
+                                    estimatedCalories = estimatedCalories,
+                                    totalTimeSec = totalSessionSec,
+                                    workTimeSec = workTimeSec,
+                                    pauseTimeSec = totalPauseSec,
+                                    avatarPath = profile.avatarPath
+                                )
+                                val suffix = if (format == ShareFormat.STORY) "story" else "feed"
+                                shareWorkoutImage(
+                                    context = context,
+                                    bitmap = bmp,
+                                    fileName = "muscu_${suffix}_${currentFileStamp()}.png"
+                                )
                             },
                             onExportAndSendFit = {
                                 if (sets.isEmpty()) {
@@ -720,15 +1054,19 @@ fun MuscuTrackerApp() {
                                     val stamp = currentFileStamp()
                                     val fileName = "muscu_$stamp.fit"
                                     val summary = buildString {
+                                        appendLine(sessionName.ifBlank { "Séance Muscu Tracker" })
                                         if (profile.firstName.isNotBlank()) {
                                             appendLine("Athlète : ${profile.firstName}")
                                         }
-                                        appendLine("Séance Muscu Tracker")
+                                        appendLine("Date : $sessionDateStr")
                                         appendLine("Début : ${startTime ?: "—"}")
                                         appendLine("Fin : ${endTime ?: "—"}")
                                         appendLine("Séries : ${sets.size}")
                                         appendLine("Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolume)} kg")
                                         appendLine("Dépense calorique estimée : $estimatedCalories kcal")
+                                        appendLine("Temps complet : ${formatDurationHms(totalSessionSec)}")
+                                        appendLine("Temps de travail : ${formatDurationHms(workTimeSec)}")
+                                        appendLine("Temps de pauses : ${formatDurationHms(totalPauseSec)}")
                                         appendLine("Fichier joint : $fileName")
                                     }
                                     saveFitToDownloadsAndSendEmail(
@@ -800,18 +1138,13 @@ fun MuscuTrackerApp() {
                                                 onClick = { currentScreen = "profile" }
                                             )
                                             Column {
-                                                val titleText = if (profile.firstName.isNotBlank()) {
-                                                    "Muscu • ${profile.firstName}"
-                                                } else {
-                                                    "Muscu Tracker"
-                                                }
                                                 Text(
-                                                    titleText,
+                                                    sessionName.ifBlank { "Muscu Tracker" },
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
-                                                    "Début : ${startTime ?: "—"}  •  Fin : ${endTime ?: "—"}",
+                                                    "$sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -840,6 +1173,17 @@ fun MuscuTrackerApp() {
                                             }
                                         }
                                     }
+
+                                    OutlinedTextField(
+                                        value = sessionName,
+                                        onValueChange = {
+                                            sessionName = it
+                                            persistCurrentState()
+                                        },
+                                        label = { Text("Nom de la séance") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
 
                                     if (!profileConfigured) {
                                         Surface(
@@ -874,11 +1218,16 @@ fun MuscuTrackerApp() {
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Button(
                                             onClick = {
+                                                val now = System.currentTimeMillis()
+                                                sessionDateStr = currentDateShortString()
                                                 startTime = currentTimeString()
+                                                startMillis = now
                                                 endTime = "En cours"
+                                                endMillis = null
                                                 lastSetMillis = null
                                                 pauseRunning = false
                                                 pauseStartMillis = null
+                                                accumulatedPauseSec = 0
                                                 elapsedPauseSec = 0
                                                 lastCompletedRestSec = null
                                                 sets.clear()
@@ -892,18 +1241,22 @@ fun MuscuTrackerApp() {
 
                                         Button(
                                             onClick = {
+                                                val now = System.currentTimeMillis()
                                                 if (startTime == null) {
                                                     startTime = currentTimeString()
+                                                    startMillis = now
                                                 }
                                                 if (pauseRunning && pauseStartMillis != null) {
-                                                    val sec = ((System.currentTimeMillis() - (pauseStartMillis ?: 0L)) / 1000L)
+                                                    val sec = ((now - (pauseStartMillis ?: now)) / 1000L)
                                                         .toInt()
                                                         .coerceAtLeast(1)
+                                                    accumulatedPauseSec += sec
                                                     lastCompletedRestSec = sec
                                                     pauseRunning = false
                                                     pauseStartMillis = null
                                                 }
                                                 endTime = currentTimeString()
+                                                endMillis = now
                                                 clearActiveSession(context)
                                                 WorkoutForegroundService.stop(context)
                                                 currentScreen = "summary"
@@ -998,16 +1351,19 @@ fun MuscuTrackerApp() {
                                             val reps = repsText.toIntOrNull()
                                             val weight = weightText.replace(",", ".").toDoubleOrNull()
                                             if (reps != null && reps > 0 && weight != null && weight >= 0.0) {
+                                                val nowMillis = System.currentTimeMillis()
                                                 if (startTime == null) {
                                                     startTime = currentTimeString()
+                                                    startMillis = nowMillis
                                                     endTime = "En cours"
                                                 }
-                                                val nowMillis = System.currentTimeMillis()
 
                                                 val restBeforeThisSet = if (pauseRunning && pauseStartMillis != null) {
-                                                    ((nowMillis - (pauseStartMillis ?: nowMillis)) / 1000L)
+                                                    val sec = ((nowMillis - (pauseStartMillis ?: nowMillis)) / 1000L)
                                                         .toInt()
                                                         .coerceAtLeast(1)
+                                                    accumulatedPauseSec += sec
+                                                    sec
                                                 } else {
                                                     lastCompletedRestSec
                                                         ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
@@ -1025,7 +1381,7 @@ fun MuscuTrackerApp() {
                                                         reps = reps,
                                                         weightKg = weight,
                                                         restSeconds = restBeforeThisSet,
-                                                        timeStr = currentTimeString(),
+                                                        timeStr = currentShortTimeString(),
                                                         timeMillis = nowMillis
                                                     )
                                                 )
@@ -1096,6 +1452,7 @@ fun MuscuTrackerApp() {
                                                 val durationSec = ((System.currentTimeMillis() - start) / 1000L)
                                                     .toInt()
                                                     .coerceAtLeast(1)
+                                                accumulatedPauseSec += durationSec
                                                 elapsedPauseSec = durationSec
                                                 lastCompletedRestSec = durationSec
                                                 pauseRunning = false
@@ -1311,17 +1668,27 @@ private fun SummaryScreen(
     profile: UserProfile,
     profileConfigured: Boolean,
     onOpenProfile: () -> Unit,
+    sessionName: String,
+    onSessionNameChange: (String) -> Unit,
+    sessionDateStr: String,
     startTime: String?,
     endTime: String?,
     sets: List<SetEntry>,
     totalVolumeKg: Double,
     estimatedCalories: Int,
+    totalTimeSec: Int,
+    workTimeSec: Int,
+    pauseTimeSec: Int,
     recipientEmail: String,
     onEmailChange: (String) -> Unit,
+    onShareImageFormat: (ShareFormat) -> Unit,
     onExportAndSendFit: () -> Unit,
     onExportForGarminAndOpen: () -> Unit,
     onBackToWorkout: () -> Unit
 ) {
+    var selectedFormat by remember { mutableStateOf(ShareFormat.STORY) }
+    val totalReps = sets.sumOf { it.reps }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1340,15 +1707,18 @@ private fun SummaryScreen(
                 avatarPath = profile.avatarPath,
                 onClick = {}
             )
-            Text(
-                if (profile.firstName.isNotBlank()) {
-                    "Compte rendu • ${profile.firstName}"
-                } else {
-                    "Compte rendu de séance"
-                },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Column {
+                Text(
+                    sessionName.ifBlank { "Compte rendu de séance" },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "$sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         if (!profileConfigured) {
@@ -1386,19 +1756,65 @@ private fun SummaryScreen(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Début : ${startTime ?: "—"}", style = MaterialTheme.typography.bodyMedium)
-                Text("Fin : ${endTime ?: "—"}", style = MaterialTheme.typography.bodyMedium)
-                Text("Nombre de séries : ${sets.size}", style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    value = sessionName,
+                    onValueChange = onSessionNameChange,
+                    label = { Text("Nom de la séance") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Date & heures : $sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}", style = MaterialTheme.typography.bodyMedium)
+                Text("Séries : ${sets.size}  •  Répétitions : $totalReps", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)} kg",
+                    "Poids / Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)} kg",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Dépense calorique estimée : $estimatedCalories kcal",
+                    "Calories estimées : $estimatedCalories kcal",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
+                Text("Temps complet : ${formatDurationHms(totalTimeSec)}", style = MaterialTheme.typography.bodyMedium)
+                Text("Temps de travail : ${formatDurationHms(workTimeSec)}", style = MaterialTheme.typography.bodyMedium)
+                Text("Temps de pauses : ${formatDurationHms(pauseTimeSec)}", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Partager l'image de séance",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Choisis le format puis génère l'image avec photo ronde en haut, bandeau Muscu Tracker et statistiques.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShareFormat.entries.forEach { fmt ->
+                        FilterChip(
+                            selected = selectedFormat == fmt,
+                            onClick = { selectedFormat = fmt },
+                            label = { Text(fmt.label) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = { onShareImageFormat(selectedFormat) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Partager (${selectedFormat.label})")
+                }
             }
         }
 
