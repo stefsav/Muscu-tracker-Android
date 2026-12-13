@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -84,6 +85,15 @@ private const val KEY_PROFILE_CONFIGURED = "profile_configured"
 private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_BLUE_THEME = "pref_blue_theme"
 private const val KEY_BOLD_TEXT = "pref_bold_text"
+
+// Police personnalisée DaFont : app/src/main/res/font/vaseline_extra.ttf
+private val VaselineFontFamily = FontFamily(
+    Font(R.font.vaseline_extra, FontWeight.Normal),
+    Font(R.font.vaseline_extra, FontWeight.Medium),
+    Font(R.font.vaseline_extra, FontWeight.SemiBold),
+    Font(R.font.vaseline_extra, FontWeight.Bold),
+    Font(R.font.vaseline_extra, FontWeight.Black)
+)
 
 // Palette Rouge Signature
 private val CrimsonBgTop = Color(0xFFA81D17)
@@ -253,32 +263,37 @@ private fun saveBoldText(context: Context, enabled: Boolean) {
         .apply()
 }
 
-private fun applyBoldArialTypography(base: Typography, bold: Boolean): Typography {
-    if (!bold) return base
-    fun TextStyle.makeArialBoldLarger(): TextStyle {
+private fun buildAppTypography(base: Typography, boldArial: Boolean): Typography {
+    fun TextStyle.styled(): TextStyle {
         val currentSize = if (fontSize.isSp) fontSize.value else 14f
-        return copy(
-            fontFamily = FontFamily.SansSerif,
-            fontWeight = FontWeight.Bold,
-            fontSize = (currentSize * 1.15f).sp
-        )
+        return if (boldArial) {
+            copy(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
+                fontSize = (currentSize * 1.15f).sp
+            )
+        } else {
+            copy(
+                fontFamily = VaselineFontFamily
+            )
+        }
     }
     return base.copy(
-        displayLarge = base.displayLarge.makeArialBoldLarger(),
-        displayMedium = base.displayMedium.makeArialBoldLarger(),
-        displaySmall = base.displaySmall.makeArialBoldLarger(),
-        headlineLarge = base.headlineLarge.makeArialBoldLarger(),
-        headlineMedium = base.headlineMedium.makeArialBoldLarger(),
-        headlineSmall = base.headlineSmall.makeArialBoldLarger(),
-        titleLarge = base.titleLarge.makeArialBoldLarger(),
-        titleMedium = base.titleMedium.makeArialBoldLarger(),
-        titleSmall = base.titleSmall.makeArialBoldLarger(),
-        bodyLarge = base.bodyLarge.makeArialBoldLarger(),
-        bodyMedium = base.bodyMedium.makeArialBoldLarger(),
-        bodySmall = base.bodySmall.makeArialBoldLarger(),
-        labelLarge = base.labelLarge.makeArialBoldLarger(),
-        labelMedium = base.labelMedium.makeArialBoldLarger(),
-        labelSmall = base.labelSmall.makeArialBoldLarger()
+        displayLarge = base.displayLarge.styled(),
+        displayMedium = base.displayMedium.styled(),
+        displaySmall = base.displaySmall.styled(),
+        headlineLarge = base.headlineLarge.styled(),
+        headlineMedium = base.headlineMedium.styled(),
+        headlineSmall = base.headlineSmall.styled(),
+        titleLarge = base.titleLarge.styled(),
+        titleMedium = base.titleMedium.styled(),
+        titleSmall = base.titleSmall.styled(),
+        bodyLarge = base.bodyLarge.styled(),
+        bodyMedium = base.bodyMedium.styled(),
+        bodySmall = base.bodySmall.styled(),
+        labelLarge = base.labelLarge.styled(),
+        labelMedium = base.labelMedium.styled(),
+        labelSmall = base.labelSmall.styled()
     )
 }
 
@@ -938,6 +953,7 @@ private fun MaquetteStatBox(
     onValueChange: (String) -> Unit,
     keyboardType: KeyboardType,
     innerColor: Color,
+    activeFontFamily: FontFamily,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -979,7 +995,7 @@ private fun MaquetteStatBox(
                         onValueChange = onValueChange,
                         singleLine = true,
                         textStyle = TextStyle(
-                            fontFamily = FontFamily.SansSerif,
+                            fontFamily = activeFontFamily,
                             fontWeight = FontWeight.Black,
                             fontSize = 28.sp,
                             color = GoldPill,
@@ -1004,6 +1020,7 @@ fun MuscuTrackerApp() {
     var boldText by remember { mutableStateOf(loadBoldText(context)) }
 
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
+    val activeFontFamily = if (boldText) FontFamily.SansSerif else VaselineFontFamily
 
     val colorScheme = lightColorScheme(
         primary = GoldPill,
@@ -1023,7 +1040,7 @@ fun MuscuTrackerApp() {
     )
 
     val typography = remember(boldText) {
-        applyBoldArialTypography(Typography(), boldText)
+        buildAppTypography(Typography(), boldText)
     }
 
     MaterialTheme(
@@ -1534,7 +1551,7 @@ fun MuscuTrackerApp() {
                                             },
                                             singleLine = true,
                                             textStyle = TextStyle(
-                                                fontFamily = FontFamily.SansSerif,
+                                                fontFamily = activeFontFamily,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 16.sp,
                                                 color = InkBlack
@@ -1726,6 +1743,7 @@ fun MuscuTrackerApp() {
                                             onValueChange = { repsText = it },
                                             keyboardType = KeyboardType.Number,
                                             innerColor = palette.innerSurface,
+                                            activeFontFamily = activeFontFamily,
                                             modifier = Modifier.weight(1f)
                                         )
                                         MaquetteStatBox(
@@ -1734,6 +1752,7 @@ fun MuscuTrackerApp() {
                                             onValueChange = { weightText = it },
                                             keyboardType = KeyboardType.Decimal,
                                             innerColor = palette.innerSurface,
+                                            activeFontFamily = activeFontFamily,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
