@@ -16,6 +16,28 @@ android {
         versionName = "1.1"
     }
 
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("MUSCU_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("MUSCU_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("MUSCU_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("MUSCU_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            val releaseConfig = signingConfigs.getByName("release")
+            if (releaseConfig.storeFile != null) {
+                signingConfig = releaseConfig
+            }
+        }
+    }
+
     buildFeatures {
         compose = true
     }
