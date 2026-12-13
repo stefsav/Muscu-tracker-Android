@@ -132,6 +132,20 @@ private val exercisesByMuscle: Map<String, List<String>> = mapOf(
 
 private val muscles = exercisesByMuscle.keys.toList()
 
+private val jjMmAaFormatter = DateTimeFormatter.ofPattern("dd MM yy", Locale.FRANCE)
+
+private fun finalizeSessionName(
+    rawName: String,
+    date: LocalDate = LocalDate.now()
+): String {
+    val cleanName = rawName.trim().ifEmpty { "Séance Muscu" }
+    val dateSuffix = date.format(jjMmAaFormatter)
+    if (Regex("""\b\d{2}\s\d{2}\s\d{2}$""").containsMatchIn(cleanName)) {
+        return cleanName
+    }
+    return "$cleanName $dateSuffix"
+}
+
 private fun currentTimeString(): String =
     LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
 
@@ -505,7 +519,6 @@ private fun createWorkoutShareBitmap(
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
 
-    // Fond dégradé très sombre, moderne et profond
     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
@@ -516,7 +529,6 @@ private fun createWorkoutShareBitmap(
     }
     canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-    // Illustration moderne : Haltère en fonte/acier, lignes dynamiques et halo bleuté
     val cx = w * 0.58f
     val cy = h * 0.44f
 
@@ -575,7 +587,6 @@ private fun createWorkoutShareBitmap(
     canvas.drawRoundRect(RectF(cx + 140f, cy - 20f, cx + 150f, cy + 20f), 4f, 4f, highlightPaint)
     canvas.restore()
 
-    // Bandeau vertical à droite façon Garmin
     val badgeW = 92f
     val badgeH = 340f
     val badgeLeft = w - badgeW
@@ -597,7 +608,6 @@ private fun createWorkoutShareBitmap(
     canvas.drawText("MUSCU TRACKER", badgeLeft + badgeW / 2f, badgeTop + badgeH / 2f + 9f, badgeTextPaint)
     canvas.restore()
 
-    // Photo de profil ronde en haut
     val avatarSize = 112f
     val avatarRect = RectF(64f, 64f, 64f + avatarSize, 64f + avatarSize)
 
@@ -629,7 +639,6 @@ private fun createWorkoutShareBitmap(
     }
     canvas.drawOval(avatarRect, ringPaint)
 
-    // Titre de la séance + date + heures
     val headerX = 64f + avatarSize + 24f
     val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.WHITE
@@ -652,7 +661,6 @@ private fun createWorkoutShareBitmap(
     val dateLine = if (timeRange.isNotBlank()) "$sessionDateStr • $timeRange" else sessionDateStr
     canvas.drawText(dateLine, headerX, 152f, subHeaderPaint)
 
-    // Bloc statistiques en bas
     val totalReps = sets.sumOf { it.reps }
     val bottomPadding = 72f
     val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1283,6 +1291,7 @@ fun MuscuTrackerApp() {
                                         Button(
                                             onClick = {
                                                 val now = System.currentTimeMillis()
+                                                val completedDate = LocalDate.now()
                                                 if (startTime == null) {
                                                     startTime = currentTimeString()
                                                     startMillis = now
@@ -1296,6 +1305,7 @@ fun MuscuTrackerApp() {
                                                     pauseRunning = false
                                                     pauseStartMillis = null
                                                 }
+                                                sessionName = finalizeSessionName(sessionName, completedDate)
                                                 endTime = currentTimeString()
                                                 endMillis = now
                                                 clearActiveSession(context)
