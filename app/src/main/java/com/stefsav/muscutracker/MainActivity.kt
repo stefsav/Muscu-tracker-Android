@@ -26,12 +26,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -39,6 +42,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +51,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -77,6 +83,18 @@ private const val KEY_PROFILE_CONFIGURED = "profile_configured"
 private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_DARK_THEME = "pref_dark_theme"
 private const val KEY_BOLD_TEXT = "pref_bold_text"
+
+// Palette signature inspirée de la maquette
+private val CrimsonBgTop = Color(0xFFA81D17)
+private val CrimsonBgBottom = Color(0xFF8C1410)
+private val CrimsonCard = Color(0xFFC4332A)
+private val CrimsonInner = Color(0xFFB3251D)
+private val CreamSurface = Color(0xFFF6EAD1)
+private val CreamMuted = Color(0xFFEBD9B7)
+private val GoldPill = Color(0xFFF7B500)
+private val DisabledGreyPill = Color(0xFF9C9A96)
+private val InkBlack = Color(0xFF121212)
+private val WhiteText = Color(0xFFFFFFFF)
 
 enum class ShareFormat(val label: String, val width: Int, val height: Int) {
     STORY("Story (9:16)", 1080, 1920),
@@ -796,7 +814,8 @@ private fun ProfileAvatarBadge(
             .clip(CircleShape)
             .clickable(onClick = onClick),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer
+        color = CreamSurface,
+        border = BorderStroke(2.dp, InkBlack)
     ) {
         if (bitmap != null) {
             Image(
@@ -809,16 +828,132 @@ private fun ProfileAvatarBadge(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                    .background(CreamSurface),
                 contentAlignment = Alignment.Center
             ) {
                 val initial = firstName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
                 Text(
                     text = initial,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                    fontWeight = FontWeight.Black,
+                    color = InkBlack
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoldPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Surface(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(999.dp),
+        color = if (enabled) GoldPill else DisabledGreyPill,
+        border = BorderStroke(2.5.dp, InkBlack)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Black,
+                color = InkBlack
+            )
+        }
+    }
+}
+
+@Composable
+private fun CreamSelectorPill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .height(46.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(999.dp),
+        color = CreamSurface,
+        border = BorderStroke(1.5.dp, CreamMuted)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = InkBlack
+            )
+        }
+    }
+}
+
+@Composable
+private fun MaquetteStatBox(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    keyboardType: KeyboardType,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = CreamSurface
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = InkBlack
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = CrimsonInner
+            ) {
+                Box(
+                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = "0",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Black,
+                            color = GoldPill.copy(alpha = 0.45f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 28.sp,
+                            color = GoldPill,
+                            textAlign = TextAlign.Center
+                        ),
+                        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                        cursorBrush = SolidColor(GoldPill),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -832,18 +967,58 @@ fun MuscuTrackerApp() {
     var darkTheme by remember { mutableStateOf(loadDarkTheme(context)) }
     var boldText by remember { mutableStateOf(loadBoldText(context)) }
 
-    val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
+    val baseScheme = if (darkTheme) {
+        darkColorScheme(
+            primary = GoldPill,
+            onPrimary = InkBlack,
+            primaryContainer = CreamSurface,
+            onPrimaryContainer = InkBlack,
+            secondary = CreamSurface,
+            onSecondary = InkBlack,
+            secondaryContainer = CreamSurface,
+            onSecondaryContainer = InkBlack,
+            background = CrimsonBgTop,
+            onBackground = WhiteText,
+            surface = CrimsonCard,
+            onSurface = WhiteText,
+            surfaceVariant = CreamSurface,
+            onSurfaceVariant = InkBlack
+        )
+    } else {
+        lightColorScheme(
+            primary = GoldPill,
+            onPrimary = InkBlack,
+            primaryContainer = CreamSurface,
+            onPrimaryContainer = InkBlack,
+            secondary = CreamSurface,
+            onSecondary = InkBlack,
+            secondaryContainer = CreamSurface,
+            onSecondaryContainer = InkBlack,
+            background = CrimsonBgTop,
+            onBackground = WhiteText,
+            surface = CrimsonCard,
+            onSurface = WhiteText,
+            surfaceVariant = CreamSurface,
+            onSurfaceVariant = InkBlack
+        )
+    }
+
     val typography = remember(boldText) {
         applyBoldArialTypography(Typography(), boldText)
     }
 
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = baseScheme,
         typography = typography
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        colors = listOf(CrimsonBgTop, CrimsonBgBottom)
+                    )
+                )
         ) {
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
@@ -909,7 +1084,6 @@ fun MuscuTrackerApp() {
                 }
             }
 
-            // Copie figée de la séance venant d'être terminée pour l'écran Compte rendu & Partage
             var summarySessionName by remember { mutableStateOf(sessionName) }
             var summarySessionDateStr by remember { mutableStateOf(sessionDateStr) }
             var summaryStartTime by remember { mutableStateOf(startTime) }
@@ -1035,6 +1209,8 @@ fun MuscuTrackerApp() {
                 drawerState = drawerState,
                 drawerContent = {
                     ModalDrawerSheet(
+                        drawerContainerColor = CreamSurface,
+                        drawerContentColor = InkBlack,
                         modifier = Modifier.navigationBarsPadding()
                     ) {
                         Column(
@@ -1046,12 +1222,13 @@ fun MuscuTrackerApp() {
                             Text(
                                 "Muscu Tracker",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Black,
+                                color = InkBlack
                             )
-                            HorizontalDivider()
+                            HorizontalDivider(color = InkBlack.copy(alpha = 0.2f))
 
                             NavigationDrawerItem(
-                                label = { Text("Séance") },
+                                label = { Text("Séance", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "workout",
                                 onClick = {
                                     currentScreen = "workout"
@@ -1059,7 +1236,7 @@ fun MuscuTrackerApp() {
                                 }
                             )
                             NavigationDrawerItem(
-                                label = { Text("Profil") },
+                                label = { Text("Profil", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "profile",
                                 onClick = {
                                     currentScreen = "profile"
@@ -1067,7 +1244,7 @@ fun MuscuTrackerApp() {
                                 }
                             )
                             NavigationDrawerItem(
-                                label = { Text("Compte rendu & Partage") },
+                                label = { Text("Compte rendu & Partage", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "summary",
                                 onClick = {
                                     currentScreen = "summary"
@@ -1075,11 +1252,12 @@ fun MuscuTrackerApp() {
                                 }
                             )
 
-                            HorizontalDivider()
+                            HorizontalDivider(color = InkBlack.copy(alpha = 0.2f))
                             Text(
                                 "Affichage",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold,
+                                color = InkBlack
                             )
 
                             Row(
@@ -1089,7 +1267,9 @@ fun MuscuTrackerApp() {
                             ) {
                                 Text(
                                     if (darkTheme) "Thème sombre" else "Thème clair",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = InkBlack
                                 )
                                 Switch(
                                     checked = darkTheme,
@@ -1107,7 +1287,9 @@ fun MuscuTrackerApp() {
                             ) {
                                 Text(
                                     "Arial gras (+ taille)",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = InkBlack
                                 )
                                 Switch(
                                     checked = boldText,
@@ -1244,176 +1426,210 @@ fun MuscuTrackerApp() {
                                 .verticalScroll(rememberScrollState())
                                 .statusBarsPadding()
                                 .navigationBarsPadding()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                            // En-tête & contrôles de séance
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = { scope.launch { drawerState.open() } },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                            ) {
-                                                Text("Menu", style = MaterialTheme.typography.labelLarge)
-                                            }
-                                            ProfileAvatarBadge(
-                                                firstName = profile.firstName,
-                                                avatarPath = profile.avatarPath,
-                                                onClick = { currentScreen = "profile" }
+                                        CreamSelectorPill(
+                                            text = "Menu",
+                                            onClick = { scope.launch { drawerState.open() } },
+                                            modifier = Modifier.height(38.dp)
+                                        )
+                                        ProfileAvatarBadge(
+                                            firstName = profile.firstName,
+                                            avatarPath = profile.avatarPath,
+                                            onClick = { currentScreen = "profile" }
+                                        )
+                                        Column {
+                                            Text(
+                                                sessionName.ifBlank { "Muscu Tracker" },
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontWeight = FontWeight.Black,
+                                                color = WhiteText
                                             )
-                                            Column {
-                                                Text(
-                                                    sessionName.ifBlank { "Muscu Tracker" },
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Text(
-                                                    "$sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            shape = MaterialTheme.shapes.medium,
-                                            color = MaterialTheme.colorScheme.primaryContainer
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                horizontalAlignment = Alignment.End
-                                            ) {
-                                                Text(
-                                                    text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                                )
-                                                Text(
-                                                    text = "$estimatedCalories kcal",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                                )
-                                            }
+                                            Text(
+                                                "$sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = CreamSurface
+                                            )
                                         }
                                     }
 
-                                    OutlinedTextField(
-                                        value = sessionName,
-                                        onValueChange = {
-                                            sessionName = it
-                                            persistCurrentState()
-                                        },
-                                        label = { Text("Nom de la séance") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-
-                                    if (!profileConfigured) {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.small,
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { currentScreen = "profile" }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = CreamSurface,
+                                        border = BorderStroke(1.5.dp, InkBlack)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            horizontalAlignment = Alignment.End
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Renseigne ton profil (poids, taille, âge) pour une meilleure comptabilité des calories.",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "Compléter",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Button(
-                                            onClick = {
-                                                resetSessionForNextWorkout(startImmediately = true)
-                                                persistCurrentState()
-                                                WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Démarrer")
-                                        }
-
-                                        Button(
-                                            onClick = {
-                                                val now = System.currentTimeMillis()
-                                                val completedDate = LocalDate.now()
-                                                val effectiveStartTime = startTime ?: currentTimeString()
-                                                val effectiveStartMillis = startMillis ?: now
-
-                                                pauseExercisesTimer(now)
-                                                val finalWorkSec = computeExercisesTimerSec()
-
-                                                val finalPauseSec = if (pauseRunning && pauseStartMillis != null) {
-                                                    val sec = ((now - (pauseStartMillis ?: now)) / 1000L)
-                                                        .toInt()
-                                                        .coerceAtLeast(1)
-                                                    accumulatedPauseSec + sec
-                                                } else {
-                                                    accumulatedPauseSec
-                                                }
-
-                                                val finalTotalSec = ((now - effectiveStartMillis) / 1000L)
-                                                    .toInt()
-                                                    .coerceAtLeast(0)
-                                                val finalName = finalizeSessionName(sessionName, completedDate)
-                                                val finalEndTime = currentTimeString()
-
-                                                summarySessionName = finalName
-                                                summarySessionDateStr = sessionDateStr
-                                                summaryStartTime = effectiveStartTime
-                                                summaryEndTime = finalEndTime
-                                                summarySets.clear()
-                                                summarySets.addAll(sets)
-                                                summaryTotalVolumeKg = totalVolume
-                                                summaryEstimatedCalories = estimatedCalories
-                                                summaryTotalTimeSec = finalTotalSec
-                                                summaryWorkTimeSec = finalWorkSec
-                                                summaryPauseTimeSec = finalPauseSec
-
-                                                resetSessionForNextWorkout(startImmediately = false)
-                                                clearActiveSession(context)
-                                                WorkoutForegroundService.stop(context)
-                                                currentScreen = "summary"
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Terminer")
+                                            Text(
+                                                text = "${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Black,
+                                                color = InkBlack
+                                            )
+                                            Text(
+                                                text = "$estimatedCalories kcal",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CrimsonInner
+                                            )
                                         }
                                     }
                                 }
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = CreamSurface,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                        Text(
+                                            text = "Nom de la séance",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = CrimsonInner
+                                        )
+                                        BasicTextField(
+                                            value = sessionName,
+                                            onValueChange = {
+                                                sessionName = it
+                                                persistCurrentState()
+                                            },
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 16.sp,
+                                                color = InkBlack
+                                            ),
+                                            cursorBrush = SolidColor(InkBlack),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                if (!profileConfigured) {
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = CreamSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { currentScreen = "profile" }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Renseigne ton profil (poids, taille, âge) pour une meilleure comptabilité des calories.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = InkBlack,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = GoldPill,
+                                                border = BorderStroke(2.dp, InkBlack)
+                                            ) {
+                                                Text(
+                                                    text = "Compléter →",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = InkBlack,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    GoldPillButton(
+                                        text = "Démarrer",
+                                        onClick = {
+                                            resetSessionForNextWorkout(startImmediately = true)
+                                            persistCurrentState()
+                                            WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+
+                                    GoldPillButton(
+                                        text = "Terminer",
+                                        onClick = {
+                                            val now = System.currentTimeMillis()
+                                            val completedDate = LocalDate.now()
+                                            val effectiveStartTime = startTime ?: currentTimeString()
+                                            val effectiveStartMillis = startMillis ?: now
+
+                                            pauseExercisesTimer(now)
+                                            val finalWorkSec = computeExercisesTimerSec()
+
+                                            val finalPauseSec = if (pauseRunning && pauseStartMillis != null) {
+                                                val sec = ((now - (pauseStartMillis ?: now)) / 1000L)
+                                                    .toInt()
+                                                    .coerceAtLeast(1)
+                                                accumulatedPauseSec + sec
+                                            } else {
+                                                accumulatedPauseSec
+                                            }
+
+                                            val finalTotalSec = ((now - effectiveStartMillis) / 1000L)
+                                                .toInt()
+                                                .coerceAtLeast(0)
+                                            val finalName = finalizeSessionName(sessionName, completedDate)
+                                            val finalEndTime = currentTimeString()
+
+                                            summarySessionName = finalName
+                                            summarySessionDateStr = sessionDateStr
+                                            summaryStartTime = effectiveStartTime
+                                            summaryEndTime = finalEndTime
+                                            summarySets.clear()
+                                            summarySets.addAll(sets)
+                                            summaryTotalVolumeKg = totalVolume
+                                            summaryEstimatedCalories = estimatedCalories
+                                            summaryTotalTimeSec = finalTotalSec
+                                            summaryWorkTimeSec = finalWorkSec
+                                            summaryPauseTimeSec = finalPauseSec
+
+                                            resetSessionForNextWorkout(startImmediately = false)
+                                            clearActiveSession(context)
+                                            WorkoutForegroundService.stop(context)
+                                            currentScreen = "summary"
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
 
-                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            // Bloc Exercices
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = CrimsonCard
+                            ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1425,35 +1641,32 @@ fun MuscuTrackerApp() {
                                     ) {
                                         Text(
                                             "Exercices",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Black,
+                                            color = WhiteText
                                         )
                                         Text(
                                             text = formatDurationHms(liveSessionSec),
                                             style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (sessionTimerRunning) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            }
+                                            fontWeight = FontWeight.Black,
+                                            color = if (sessionTimerRunning) GoldPill else WhiteText
                                         )
                                     }
 
                                     Box(modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedButton(
+                                        CreamSelectorPill(
+                                            text = "Muscle : $selectedMuscle",
                                             onClick = { muscleMenuOpen = true },
                                             modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("Muscle : $selectedMuscle")
-                                        }
+                                        )
                                         DropdownMenu(
                                             expanded = muscleMenuOpen,
-                                            onDismissRequest = { muscleMenuOpen = false }
+                                            onDismissRequest = { muscleMenuOpen = false },
+                                            containerColor = CreamSurface
                                         ) {
                                             muscles.forEach { muscle ->
                                                 DropdownMenuItem(
-                                                    text = { Text(muscle) },
+                                                    text = { Text(muscle, fontWeight = FontWeight.Bold, color = InkBlack) },
                                                     onClick = {
                                                         selectedMuscle = muscle
                                                         selectedExercise = exercisesByMuscle[muscle].orEmpty().firstOrNull() ?: ""
@@ -1465,19 +1678,19 @@ fun MuscuTrackerApp() {
                                     }
 
                                     Box(modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedButton(
+                                        CreamSelectorPill(
+                                            text = "Exercice : ${selectedExercise.ifBlank { "Choisir" }}",
                                             onClick = { exerciseMenuOpen = true },
                                             modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("Exercice : ${selectedExercise.ifBlank { "Choisir" }}")
-                                        }
+                                        )
                                         DropdownMenu(
                                             expanded = exerciseMenuOpen,
-                                            onDismissRequest = { exerciseMenuOpen = false }
+                                            onDismissRequest = { exerciseMenuOpen = false },
+                                            containerColor = CreamSurface
                                         ) {
                                             muscleExercises.forEach { exercise ->
                                                 DropdownMenuItem(
-                                                    text = { Text(exercise) },
+                                                    text = { Text(exercise, fontWeight = FontWeight.Bold, color = InkBlack) },
                                                     onClick = {
                                                         selectedExercise = exercise
                                                         exerciseMenuOpen = false
@@ -1487,26 +1700,25 @@ fun MuscuTrackerApp() {
                                         }
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        MaquetteStatBox(
+                                            label = "Répétitions",
                                             value = repsText,
                                             onValueChange = { repsText = it },
-                                            label = { Text("Répétitions") },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            keyboardType = KeyboardType.Number,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        OutlinedTextField(
+                                        MaquetteStatBox(
+                                            label = "Poids (kg)",
                                             value = weightText,
                                             onValueChange = { weightText = it },
-                                            label = { Text("Poids (kg)") },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            keyboardType = KeyboardType.Decimal,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
 
-                                    Button(
+                                    GoldPillButton(
+                                        text = "Fin de série",
                                         onClick = {
                                             val reps = repsText.toIntOrNull()
                                             val weight = weightText.replace(",", ".").toDoubleOrNull()
@@ -1565,13 +1777,16 @@ fun MuscuTrackerApp() {
                                             }
                                         },
                                         modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Fin de série")
-                                    }
+                                    )
                                 }
                             }
 
-                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            // Bloc Pause libre
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = CreamSurface
+                            ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1583,19 +1798,21 @@ fun MuscuTrackerApp() {
                                     ) {
                                         Text(
                                             "Pause libre",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Black,
+                                            color = InkBlack
                                         )
                                         Text(
                                             text = formatSeconds(elapsedPauseSec),
                                             style = MaterialTheme.typography.headlineSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (pauseRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            fontWeight = FontWeight.Black,
+                                            color = InkBlack
                                         )
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Button(
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        GoldPillButton(
+                                            text = "Début",
                                             enabled = !pauseRunning,
                                             onClick = {
                                                 val now = System.currentTimeMillis()
@@ -1605,11 +1822,10 @@ fun MuscuTrackerApp() {
                                                 persistCurrentState()
                                             },
                                             modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Début")
-                                        }
+                                        )
 
-                                        OutlinedButton(
+                                        GoldPillButton(
+                                            text = "Fin",
                                             enabled = pauseRunning,
                                             onClick = {
                                                 val now = System.currentTimeMillis()
@@ -1627,40 +1843,62 @@ fun MuscuTrackerApp() {
                                                 persistCurrentState()
                                             },
                                             modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Bloc Séries enregistrées
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = CrimsonCard
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        "Séries enregistrées (${sets.size})",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Black,
+                                        color = WhiteText
+                                    )
+                                    if (sets.isEmpty()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = CreamSurface,
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("Fin")
+                                            Text(
+                                                "Aucune série ajoutée pour l'instant.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = InkBlack,
+                                                modifier = Modifier.padding(12.dp)
+                                            )
+                                        }
+                                    } else {
+                                        sets.forEachIndexed { idx, item ->
+                                            val pauseTxt = item.restSeconds?.let { " • pause ${it}s" } ?: ""
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = CreamSurface,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg à ${item.timeStr}$pauseTxt",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = InkBlack,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
 
-                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        "Séries enregistrées (${sets.size})",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    if (sets.isEmpty()) {
-                                        Text(
-                                            "Aucune série ajoutée pour l'instant.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    } else {
-                                        sets.forEachIndexed { idx, item ->
-                                            val pauseTxt = item.restSeconds?.let { " • pause ${it}s" } ?: ""
-                                            Text(
-                                                "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg à ${item.timeStr}$pauseTxt",
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                             Spacer(modifier = Modifier.height(16.dp))
                         }
                     }
@@ -1715,10 +1953,15 @@ private fun ProfileScreen(
         Text(
             "Profil & Calories",
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Black,
+            color = WhiteText
         )
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = CrimsonCard
+        ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1737,11 +1980,14 @@ private fun ProfileScreen(
                         Text(
                             "Photo & Prénom",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold,
+                            color = WhiteText
                         )
-                        OutlinedButton(onClick = { imagePickerLauncher.launch("image/*") }) {
-                            Text("Importer une photo")
-                        }
+                        CreamSelectorPill(
+                            text = "Importer une photo",
+                            onClick = { imagePickerLauncher.launch("image/*") },
+                            modifier = Modifier.height(38.dp)
+                        )
                     }
                 }
 
@@ -1799,13 +2045,13 @@ private fun ProfileScreen(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(
+            CreamSelectorPill(
+                text = "Annuler",
                 onClick = onCancel,
                 modifier = Modifier.weight(1f)
-            ) {
-                Text("Annuler")
-            }
-            Button(
+            )
+            GoldPillButton(
+                text = "Enregistrer",
                 onClick = {
                     val weight = weightText.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg
                     val height = heightText.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm
@@ -1822,9 +2068,7 @@ private fun ProfileScreen(
                     )
                 },
                 modifier = Modifier.weight(1f)
-            ) {
-                Text("Enregistrer")
-            }
+            )
         }
         Spacer(modifier = Modifier.height(16.dp))
     }
@@ -1878,20 +2122,21 @@ private fun SummaryScreen(
                 Text(
                     sessionName.ifBlank { "Compte rendu de séance" },
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Black,
+                    color = WhiteText
                 )
                 Text(
                     "$sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = CreamSurface
                 )
             }
         }
 
         if (!profileConfigured) {
             Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                color = CreamSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenProfile)
@@ -1904,21 +2149,26 @@ private fun SummaryScreen(
                     Text(
                         text = "Profil non renseigné : complète poids, taille et âge pour une meilleure comptabilité des calories.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        fontWeight = FontWeight.Bold,
+                        color = InkBlack,
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Profil",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        fontWeight = FontWeight.Black,
+                        color = CrimsonInner
                     )
                 }
             }
         }
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = CreamSurface
+        ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1931,25 +2181,31 @@ private fun SummaryScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Date & heures : $sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}", style = MaterialTheme.typography.bodyMedium)
-                Text("Séries : ${sets.size}  •  Répétitions : $totalReps", style = MaterialTheme.typography.bodyMedium)
+                Text("Date & heures : $sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
+                Text("Séries : ${sets.size}  •  Répétitions : $totalReps", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
                 Text(
                     "Poids / Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)} kg",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Black,
+                    color = InkBlack
                 )
                 Text(
                     "Calories estimées : $estimatedCalories kcal",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Black,
+                    color = InkBlack
                 )
-                Text("Temps complet : ${formatDurationHms(totalTimeSec)}", style = MaterialTheme.typography.bodyMedium)
-                Text("Temps de travail : ${formatDurationHms(workTimeSec)}", style = MaterialTheme.typography.bodyMedium)
-                Text("Temps de pauses : ${formatDurationHms(pauseTimeSec)}", style = MaterialTheme.typography.bodyMedium)
+                Text("Temps complet : ${formatDurationHms(totalTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
+                Text("Temps de travail : ${formatDurationHms(workTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
+                Text("Temps de pauses : ${formatDurationHms(pauseTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
             }
         }
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = CrimsonCard
+        ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1957,12 +2213,13 @@ private fun SummaryScreen(
                 Text(
                     "Partager l'image de séance",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold,
+                    color = WhiteText
                 )
                 Text(
                     "Choisis le format puis génère l'image avec photo ronde en haut, bandeau Muscu Tracker et statistiques.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = CreamSurface
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1976,16 +2233,19 @@ private fun SummaryScreen(
                     }
                 }
 
-                Button(
+                GoldPillButton(
+                    text = "Partager (${selectedFormat.label})",
                     onClick = { onShareImageFormat(selectedFormat) },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Partager (${selectedFormat.label})")
-                }
+                )
             }
         }
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = CrimsonCard
+        ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1993,13 +2253,14 @@ private fun SummaryScreen(
                 Text(
                     "Détail des séries",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold,
+                    color = WhiteText
                 )
                 if (sets.isEmpty()) {
                     Text(
                         "Aucune série enregistrée.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = CreamSurface
                     )
                 } else {
                     sets.forEachIndexed { idx, item ->
@@ -2007,14 +2268,19 @@ private fun SummaryScreen(
                         val rest = item.restSeconds?.let { " • pause ${it}s" } ?: ""
                         Text(
                             "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg (${String.format(Locale.FRANCE, "%.0f", vol)} kg) à ${item.timeStr}$rest",
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WhiteText
                         )
                     }
                 }
             }
         }
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = CrimsonCard
+        ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2022,12 +2288,13 @@ private fun SummaryScreen(
                 Text(
                     "Exportation & Garmin Connect (.FIT)",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold,
+                    color = WhiteText
                 )
                 Text(
                     "L'option Garmin enregistre le .FIT dans Téléchargements/MuscuTracker puis ouvre la page d'importation Garmin Connect.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = CreamSurface
                 )
                 OutlinedTextField(
                     value = recipientEmail,
@@ -2037,31 +2304,30 @@ private fun SummaryScreen(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Button(
+                GoldPillButton(
+                    text = "Exporter .FIT (Téléchargements + E-mail)",
                     enabled = sets.isNotEmpty(),
                     onClick = onExportAndSendFit,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Exporter .FIT (Téléchargements + E-mail)")
-                }
-                OutlinedButton(
-                    enabled = sets.isNotEmpty(),
-                    onClick = onExportForGarminAndOpen,
+                )
+                CreamSelectorPill(
+                    text = "Sauvegarder dans MuscuTracker & Ouvrir Garmin",
+                    onClick = {
+                        if (sets.isNotEmpty()) {
+                            onExportForGarminAndOpen()
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Sauvegarder dans MuscuTracker & Ouvrir Garmin")
-                }
+                )
             }
         }
 
-        OutlinedButton(
+        CreamSelectorPill(
+            text = "Retour à la séance",
             onClick = onBackToWorkout,
             modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Retour à la séance")
-        }
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
-``` (e)
