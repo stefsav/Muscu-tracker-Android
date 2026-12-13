@@ -1,5 +1,6 @@
 package com.stefsav.muscutracker
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -439,6 +440,17 @@ private fun ProfileAvatarBadge(
 @Composable
 fun MuscuTrackerApp() {
     val context = LocalContext.current
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     val restored = remember { loadActiveSession(context) }
 
     var showSummaryScreen by remember { mutableStateOf(false) }
