@@ -21,6 +21,12 @@ jobs:
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v3
 
+      - name: Set versionCode from GitHub run number
+        run: |
+          BUILD_FILE="app/build.gradle.kts"
+          sed -i "s/versionCode = [0-9]\+/versionCode = ${{ github.run_number }}/" "$BUILD_FILE"
+          sed -i "s/versionName = \"[^\"]*\"/versionName = \"1.0.${{ github.run_number }}\"/" "$BUILD_FILE"
+
       - name: Generate Gradle wrapper and build debug APK
         run: |
           gradle wrapper --gradle-version 8.9
