@@ -898,10 +898,37 @@ fun MuscuTrackerApp() {
 
             var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
 
+            var liveSessionSec by remember {
+                mutableStateOf(
+                    if (restored?.startMillis != null) {
+                        val endRef = restored.endMillis ?: System.currentTimeMillis()
+                        ((endRef - restored.startMillis) / 1000L).toInt().coerceAtLeast(0)
+                    } else {
+                        0
+                    }
+                )
+            }
+
             LaunchedEffect(pauseRunning, pauseStartMillis) {
                 while (pauseRunning && pauseStartMillis != null) {
                     elapsedPauseSec = ((System.currentTimeMillis() - (pauseStartMillis ?: 0L)) / 1000L).toInt()
                     delay(500L)
+                }
+            }
+
+            LaunchedEffect(startMillis, endMillis) {
+                while (startMillis != null && endMillis == null) {
+                    liveSessionSec = ((System.currentTimeMillis() - (startMillis ?: 0L)) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
+                    delay(500L)
+                }
+                if (startMillis == null) {
+                    liveSessionSec = 0
+                } else if (endMillis != null) {
+                    liveSessionSec = (((endMillis ?: 0L) - (startMillis ?: 0L)) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
                 }
             }
 
@@ -1279,6 +1306,7 @@ fun MuscuTrackerApp() {
                                                 accumulatedPauseSec = 0
                                                 elapsedPauseSec = 0
                                                 lastCompletedRestSec = null
+                                                liveSessionSec = 0
                                                 sets.clear()
                                                 persistCurrentState()
                                                 WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
@@ -1325,11 +1353,27 @@ fun MuscuTrackerApp() {
                                     modifier = Modifier.padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        "Exercices",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "Exercices",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = formatDurationHms(liveSessionSec),
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (startMillis != null && endMillis == null) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                    }
 
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         OutlinedButton(
