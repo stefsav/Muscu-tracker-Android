@@ -909,6 +909,18 @@ fun MuscuTrackerApp() {
                 }
             }
 
+            // Copie figée de la séance venant d'être terminée pour l'écran Compte rendu & Partage
+            var summarySessionName by remember { mutableStateOf(sessionName) }
+            var summarySessionDateStr by remember { mutableStateOf(sessionDateStr) }
+            var summaryStartTime by remember { mutableStateOf(startTime) }
+            var summaryEndTime by remember { mutableStateOf(endTime) }
+            val summarySets = remember { mutableStateListOf<SetEntry>() }
+            var summaryTotalVolumeKg by remember { mutableStateOf(0.0) }
+            var summaryEstimatedCalories by remember { mutableStateOf(0) }
+            var summaryTotalTimeSec by remember { mutableStateOf(0) }
+            var summaryWorkTimeSec by remember { mutableStateOf(0) }
+            var summaryPauseTimeSec by remember { mutableStateOf(0) }
+
             var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
 
             fun computeExercisesTimerSec(): Int {
@@ -941,6 +953,26 @@ fun MuscuTrackerApp() {
             }
 
             var liveSessionSec by remember { mutableStateOf(computeExercisesTimerSec()) }
+
+            fun resetSessionForNextWorkout(startImmediately: Boolean = false) {
+                val now = System.currentTimeMillis()
+                sessionDateStr = currentDateShortString()
+                startTime = if (startImmediately) currentTimeString() else null
+                startMillis = if (startImmediately) now else null
+                endTime = if (startImmediately) "En cours" else null
+                endMillis = null
+                lastSetMillis = null
+                pauseRunning = false
+                pauseStartMillis = null
+                accumulatedPauseSec = 0
+                elapsedPauseSec = 0
+                lastCompletedRestSec = null
+                accumulatedActiveWorkSec = 0
+                activeSegmentStartMillis = if (startImmediately) now else null
+                sessionTimerRunning = startImmediately
+                liveSessionSec = 0
+                sets.clear()
+            }
 
             LaunchedEffect(pauseRunning, pauseStartMillis) {
                 while (pauseRunning && pauseStartMillis != null) {
@@ -1109,17 +1141,17 @@ fun MuscuTrackerApp() {
                             profile = profile,
                             profileConfigured = profileConfigured,
                             onOpenProfile = { currentScreen = "profile" },
-                            sessionName = sessionName,
-                            onSessionNameChange = { sessionName = it },
-                            sessionDateStr = sessionDateStr,
-                            startTime = startTime,
-                            endTime = endTime,
-                            sets = sets,
-                            totalVolumeKg = totalVolume,
-                            estimatedCalories = estimatedCalories,
-                            totalTimeSec = totalSessionSec,
-                            workTimeSec = workTimeSec,
-                            pauseTimeSec = totalPauseSec,
+                            sessionName = summarySessionName,
+                            onSessionNameChange = { summarySessionName = it },
+                            sessionDateStr = summarySessionDateStr,
+                            startTime = summaryStartTime,
+                            endTime = summaryEndTime,
+                            sets = summarySets,
+                            totalVolumeKg = summaryTotalVolumeKg,
+                            estimatedCalories = summaryEstimatedCalories,
+                            totalTimeSec = summaryTotalTimeSec,
+                            workTimeSec = summaryWorkTimeSec,
+                            pauseTimeSec = summaryPauseTimeSec,
                             recipientEmail = recipientEmail,
                             onEmailChange = {
                                 recipientEmail = it
@@ -1129,16 +1161,16 @@ fun MuscuTrackerApp() {
                                 val bmp = createWorkoutShareBitmap(
                                     context = context,
                                     format = format,
-                                    sessionName = sessionName,
-                                    sessionDateStr = sessionDateStr,
-                                    startTime = startTime,
-                                    endTime = endTime,
-                                    sets = sets,
-                                    totalVolumeKg = totalVolume,
-                                    estimatedCalories = estimatedCalories,
-                                    totalTimeSec = totalSessionSec,
-                                    workTimeSec = workTimeSec,
-                                    pauseTimeSec = totalPauseSec,
+                                    sessionName = summarySessionName,
+                                    sessionDateStr = summarySessionDateStr,
+                                    startTime = summaryStartTime,
+                                    endTime = summaryEndTime,
+                                    sets = summarySets,
+                                    totalVolumeKg = summaryTotalVolumeKg,
+                                    estimatedCalories = summaryEstimatedCalories,
+                                    totalTimeSec = summaryTotalTimeSec,
+                                    workTimeSec = summaryWorkTimeSec,
+                                    pauseTimeSec = summaryPauseTimeSec,
                                     avatarPath = profile.avatarPath
                                 )
                                 val suffix = if (format == ShareFormat.STORY) "story" else "feed"
@@ -1149,28 +1181,28 @@ fun MuscuTrackerApp() {
                                 )
                             },
                             onExportAndSendFit = {
-                                if (sets.isEmpty()) {
+                                if (summarySets.isEmpty()) {
                                     Toast.makeText(context, "Aucune série à exporter", Toast.LENGTH_SHORT).show()
                                     return@SummaryScreen
                                 }
                                 try {
-                                    val fitBytes = buildWorkoutFit(context, sets, profile)
+                                    val fitBytes = buildWorkoutFit(context, summarySets, profile)
                                     val stamp = currentFileStamp()
                                     val fileName = "muscu_$stamp.fit"
                                     val summary = buildString {
-                                        appendLine(sessionName.ifBlank { "Séance Muscu Tracker" })
+                                        appendLine(summarySessionName.ifBlank { "Séance Muscu Tracker" })
                                         if (profile.firstName.isNotBlank()) {
                                             appendLine("Athlète : ${profile.firstName}")
                                         }
-                                        appendLine("Date : $sessionDateStr")
-                                        appendLine("Début : ${startTime ?: "—"}")
-                                        appendLine("Fin : ${endTime ?: "—"}")
-                                        appendLine("Séries : ${sets.size}")
-                                        appendLine("Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolume)} kg")
-                                        appendLine("Dépense calorique estimée : $estimatedCalories kcal")
-                                        appendLine("Temps complet : ${formatDurationHms(totalSessionSec)}")
-                                        appendLine("Temps de travail : ${formatDurationHms(workTimeSec)}")
-                                        appendLine("Temps de pauses : ${formatDurationHms(totalPauseSec)}")
+                                        appendLine("Date : $summarySessionDateStr")
+                                        appendLine("Début : ${summaryStartTime ?: "—"}")
+                                        appendLine("Fin : ${summaryEndTime ?: "—"}")
+                                        appendLine("Séries : ${summarySets.size}")
+                                        appendLine("Volume total : ${String.format(Locale.FRANCE, "%.1f", summaryTotalVolumeKg)} kg")
+                                        appendLine("Dépense calorique estimée : $summaryEstimatedCalories kcal")
+                                        appendLine("Temps complet : ${formatDurationHms(summaryTotalTimeSec)}")
+                                        appendLine("Temps de travail : ${formatDurationHms(summaryWorkTimeSec)}")
+                                        appendLine("Temps de pauses : ${formatDurationHms(summaryPauseTimeSec)}")
                                         appendLine("Fichier joint : $fileName")
                                     }
                                     saveFitToDownloadsAndSendEmail(
@@ -1185,12 +1217,12 @@ fun MuscuTrackerApp() {
                                 }
                             },
                             onExportForGarminAndOpen = {
-                                if (sets.isEmpty()) {
+                                if (summarySets.isEmpty()) {
                                     Toast.makeText(context, "Aucune série à exporter", Toast.LENGTH_SHORT).show()
                                     return@SummaryScreen
                                 }
                                 try {
-                                    val fitBytes = buildWorkoutFit(context, sets, profile)
+                                    val fitBytes = buildWorkoutFit(context, summarySets, profile)
                                     val fileName = "muscu_${currentFileStamp()}.fit"
                                     saveFitToAppFolderAndOpenGarminImport(
                                         context = context,
@@ -1322,23 +1354,7 @@ fun MuscuTrackerApp() {
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Button(
                                             onClick = {
-                                                val now = System.currentTimeMillis()
-                                                sessionDateStr = currentDateShortString()
-                                                startTime = currentTimeString()
-                                                startMillis = now
-                                                endTime = "En cours"
-                                                endMillis = null
-                                                lastSetMillis = null
-                                                pauseRunning = false
-                                                pauseStartMillis = null
-                                                accumulatedPauseSec = 0
-                                                elapsedPauseSec = 0
-                                                lastCompletedRestSec = null
-                                                accumulatedActiveWorkSec = 0
-                                                activeSegmentStartMillis = now
-                                                sessionTimerRunning = true
-                                                liveSessionSec = 0
-                                                sets.clear()
+                                                resetSessionForNextWorkout(startImmediately = true)
                                                 persistCurrentState()
                                                 WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
                                             },
@@ -1351,24 +1367,40 @@ fun MuscuTrackerApp() {
                                             onClick = {
                                                 val now = System.currentTimeMillis()
                                                 val completedDate = LocalDate.now()
-                                                if (startTime == null) {
-                                                    startTime = currentTimeString()
-                                                    startMillis = now
-                                                }
+                                                val effectiveStartTime = startTime ?: currentTimeString()
+                                                val effectiveStartMillis = startMillis ?: now
+
                                                 pauseExercisesTimer(now)
-                                                if (pauseRunning && pauseStartMillis != null) {
+                                                val finalWorkSec = computeExercisesTimerSec()
+
+                                                val finalPauseSec = if (pauseRunning && pauseStartMillis != null) {
                                                     val sec = ((now - (pauseStartMillis ?: now)) / 1000L)
                                                         .toInt()
                                                         .coerceAtLeast(1)
-                                                    accumulatedPauseSec += sec
-                                                    lastCompletedRestSec = sec
-                                                    pauseRunning = false
-                                                    pauseStartMillis = null
+                                                    accumulatedPauseSec + sec
+                                                } else {
+                                                    accumulatedPauseSec
                                                 }
-                                                liveSessionSec = computeExercisesTimerSec()
-                                                sessionName = finalizeSessionName(sessionName, completedDate)
-                                                endTime = currentTimeString()
-                                                endMillis = now
+
+                                                val finalTotalSec = ((now - effectiveStartMillis) / 1000L)
+                                                    .toInt()
+                                                    .coerceAtLeast(0)
+                                                val finalName = finalizeSessionName(sessionName, completedDate)
+                                                val finalEndTime = currentTimeString()
+
+                                                summarySessionName = finalName
+                                                summarySessionDateStr = sessionDateStr
+                                                summaryStartTime = effectiveStartTime
+                                                summaryEndTime = finalEndTime
+                                                summarySets.clear()
+                                                summarySets.addAll(sets)
+                                                summaryTotalVolumeKg = totalVolume
+                                                summaryEstimatedCalories = estimatedCalories
+                                                summaryTotalTimeSec = finalTotalSec
+                                                summaryWorkTimeSec = finalWorkSec
+                                                summaryPauseTimeSec = finalPauseSec
+
+                                                resetSessionForNextWorkout(startImmediately = false)
                                                 clearActiveSession(context)
                                                 WorkoutForegroundService.stop(context)
                                                 currentScreen = "summary"
@@ -2032,4 +2064,4 @@ private fun SummaryScreen(
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
-
+``` (e)
