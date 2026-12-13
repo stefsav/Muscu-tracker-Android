@@ -34,9 +34,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.delay
@@ -142,25 +144,32 @@ private fun saveBoldText(context: Context, enabled: Boolean) {
         .apply()
 }
 
-private fun applyBoldTypography(base: Typography, bold: Boolean): Typography {
+private fun applyBoldArialTypography(base: Typography, bold: Boolean): Typography {
     if (!bold) return base
-    fun TextStyle.makeBold(): TextStyle = copy(fontWeight = FontWeight.Bold)
+    fun TextStyle.makeArialBoldLarger(): TextStyle {
+        val currentSize = if (fontSize.isSp) fontSize.value else 14f
+        return copy(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Bold,
+            fontSize = (currentSize * 1.15f).sp
+        )
+    }
     return base.copy(
-        displayLarge = base.displayLarge.makeBold(),
-        displayMedium = base.displayMedium.makeBold(),
-        displaySmall = base.displaySmall.makeBold(),
-        headlineLarge = base.headlineLarge.makeBold(),
-        headlineMedium = base.headlineMedium.makeBold(),
-        headlineSmall = base.headlineSmall.makeBold(),
-        titleLarge = base.titleLarge.makeBold(),
-        titleMedium = base.titleMedium.makeBold(),
-        titleSmall = base.titleSmall.makeBold(),
-        bodyLarge = base.bodyLarge.makeBold(),
-        bodyMedium = base.bodyMedium.makeBold(),
-        bodySmall = base.bodySmall.makeBold(),
-        labelLarge = base.labelLarge.makeBold(),
-        labelMedium = base.labelMedium.makeBold(),
-        labelSmall = base.labelSmall.makeBold()
+        displayLarge = base.displayLarge.makeArialBoldLarger(),
+        displayMedium = base.displayMedium.makeArialBoldLarger(),
+        displaySmall = base.displaySmall.makeArialBoldLarger(),
+        headlineLarge = base.headlineLarge.makeArialBoldLarger(),
+        headlineMedium = base.headlineMedium.makeArialBoldLarger(),
+        headlineSmall = base.headlineSmall.makeArialBoldLarger(),
+        titleLarge = base.titleLarge.makeArialBoldLarger(),
+        titleMedium = base.titleMedium.makeArialBoldLarger(),
+        titleSmall = base.titleSmall.makeArialBoldLarger(),
+        bodyLarge = base.bodyLarge.makeArialBoldLarger(),
+        bodyMedium = base.bodyMedium.makeArialBoldLarger(),
+        bodySmall = base.bodySmall.makeArialBoldLarger(),
+        labelLarge = base.labelLarge.makeArialBoldLarger(),
+        labelMedium = base.labelMedium.makeArialBoldLarger(),
+        labelSmall = base.labelSmall.makeArialBoldLarger()
     )
 }
 
@@ -487,7 +496,7 @@ fun MuscuTrackerApp() {
 
     val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
     val typography = remember(boldText) {
-        applyBoldTypography(Typography(), boldText)
+        applyBoldArialTypography(Typography(), boldText)
     }
 
     MaterialTheme(
@@ -656,7 +665,7 @@ fun MuscuTrackerApp() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "Caractères gras",
+                                    "Arial gras (+ taille)",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Switch(
