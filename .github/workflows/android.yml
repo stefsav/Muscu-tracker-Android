@@ -27,11 +27,11 @@ jobs:
           sed -i "s/versionCode = [0-9]\+/versionCode = ${{ github.run_number }}/" "$BUILD_FILE"
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"1.0.${{ github.run_number }}\"/" "$BUILD_FILE"
 
-        - name: Decode signing keystore
-           run: |
-          printf '%s' "${{ secrets.KEYSTORE_BASE64 }}" | tr -d '[:space:]' | base64 -d > app/muscu-signing.jks
-          ls -lh app/muscu-signing.jks
-
+      - name: Decode signing keystore
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            printf '%s' "${{ secrets.KEYSTORE_BASE64 }}" | tr -d '[:space:]' | base64 -d > app/muscu-signing.jks
+            ls -lh app/muscu-signing.jks
           fi
 
       - name: Build signed APK
