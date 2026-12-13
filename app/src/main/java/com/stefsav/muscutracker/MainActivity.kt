@@ -105,6 +105,9 @@ data class PersistedSession(
     val pauseRunning: Boolean,
     val accumulatedPauseSec: Int,
     val lastCompletedRestSec: Int?,
+    val accumulatedActiveWorkSec: Int = 0,
+    val activeSegmentStartMillis: Long? = null,
+    val sessionTimerRunning: Boolean = false,
     val sets: List<SetEntry>
 )
 
@@ -252,6 +255,9 @@ private fun saveActiveSession(context: Context, session: PersistedSession) {
             put("pauseRunning", session.pauseRunning)
             put("accumulatedPauseSec", session.accumulatedPauseSec)
             put("lastCompletedRestSec", session.lastCompletedRestSec ?: JSONObject.NULL)
+            put("accumulatedActiveWorkSec", session.accumulatedActiveWorkSec)
+            put("activeSegmentStartMillis", session.activeSegmentStartMillis ?: JSONObject.NULL)
+            put("sessionTimerRunning", session.sessionTimerRunning)
             put("sets", setsArr)
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -295,6 +301,9 @@ private fun loadActiveSession(context: Context): PersistedSession? {
             pauseRunning = root.optBoolean("pauseRunning", false),
             accumulatedPauseSec = root.optInt("accumulatedPauseSec", 0),
             lastCompletedRestSec = if (root.isNull("lastCompletedRestSec")) null else root.optInt("lastCompletedRestSec"),
+            accumulatedActiveWorkSec = root.optInt("accumulatedActiveWorkSec", 0),
+            activeSegmentStartMillis = if (root.isNull("activeSegmentStartMillis")) null else root.optLong("activeSegmentStartMillis"),
+            sessionTimerRunning = root.optBoolean("sessionTimerRunning", false),
             sets = loadedSets
         )
     } catch (_: Exception) {
@@ -863,6 +872,10 @@ fun MuscuTrackerApp() {
             var endMillis by remember { mutableStateOf(restored?.endMillis) }
             var lastSetMillis by remember { mutableStateOf(restored?.lastSetMillis) }
 
+            var accumulatedActiveWorkSec by remember { mutableStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
+            var activeSegmentStartMillis by remember { mutableStateOf(restored?.activeSegmentStartMillis) }
+            var sessionTimerRunning by remember { mutableStateOf(restored?.sessionTimerRunning ?: false) }
+
             var selectedMuscle by remember { mutableStateOf(muscles.first()) }
             var muscleMenuOpen by remember { mutableStateOf(false) }
             val muscleExercises = remember(selectedMuscle) {
@@ -898,16 +911,36 @@ fun MuscuTrackerApp() {
 
             var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
 
-            var liveSessionSec by remember {
-                mutableStateOf(
-                    if (restored?.startMillis != null) {
-                        val endRef = restored.endMillis ?: System.currentTimeMillis()
-                        ((endRef - restored.startMillis) / 1000L).toInt().coerceAtLeast(0)
-                    } else {
-                        0
-                    }
-                )
+            fun computeExercisesTimerSec(): Int {
+                val liveSegmentSec = if (sessionTimerRunning && activeSegmentStartMillis != null) {
+                    ((System.currentTimeMillis() - (activeSegmentStartMillis ?: 0L)) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
+                } else {
+                    0
+                }
+                return (accumulatedActiveWorkSec + liveSegmentSec).coerceAtLeast(0)
             }
+
+            fun pauseExercisesTimer(now: Long) {
+                if (sessionTimerRunning && activeSegmentStartMillis != null) {
+                    val delta = ((now - (activeSegmentStartMillis ?: now)) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
+                    accumulatedActiveWorkSec += delta
+                }
+                activeSegmentStartMillis = null
+                sessionTimerRunning = false
+            }
+
+            fun resumeExercisesTimer(now: Long) {
+                if (!sessionTimerRunning) {
+                    activeSegmentStartMillis = now
+                    sessionTimerRunning = true
+                }
+            }
+
+            var liveSessionSec by remember { mutableStateOf(computeExercisesTimerSec()) }
 
             LaunchedEffect(pauseRunning, pauseStartMillis) {
                 while (pauseRunning && pauseStartMillis != null) {
@@ -916,19 +949,11 @@ fun MuscuTrackerApp() {
                 }
             }
 
-            LaunchedEffect(startMillis, endMillis) {
-                while (startMillis != null && endMillis == null) {
-                    liveSessionSec = ((System.currentTimeMillis() - (startMillis ?: 0L)) / 1000L)
-                        .toInt()
-                        .coerceAtLeast(0)
+            LaunchedEffect(sessionTimerRunning, activeSegmentStartMillis, accumulatedActiveWorkSec) {
+                liveSessionSec = computeExercisesTimerSec()
+                while (sessionTimerRunning && activeSegmentStartMillis != null) {
+                    liveSessionSec = computeExercisesTimerSec()
                     delay(500L)
-                }
-                if (startMillis == null) {
-                    liveSessionSec = 0
-                } else if (endMillis != null) {
-                    liveSessionSec = (((endMillis ?: 0L) - (startMillis ?: 0L)) / 1000L)
-                        .toInt()
-                        .coerceAtLeast(0)
                 }
             }
 
@@ -949,7 +974,7 @@ fun MuscuTrackerApp() {
             } else {
                 0
             }
-            val workTimeSec = (totalSessionSec - totalPauseSec).coerceAtLeast(0)
+            val workTimeSec = if (liveSessionSec > 0) liveSessionSec else (totalSessionSec - totalPauseSec).coerceAtLeast(0)
 
             fun persistCurrentState() {
                 saveActiveSession(
@@ -966,6 +991,9 @@ fun MuscuTrackerApp() {
                         pauseRunning = pauseRunning,
                         accumulatedPauseSec = accumulatedPauseSec,
                         lastCompletedRestSec = lastCompletedRestSec,
+                        accumulatedActiveWorkSec = accumulatedActiveWorkSec,
+                        activeSegmentStartMillis = activeSegmentStartMillis,
+                        sessionTimerRunning = sessionTimerRunning,
                         sets = sets.toList()
                     )
                 )
@@ -1306,6 +1334,9 @@ fun MuscuTrackerApp() {
                                                 accumulatedPauseSec = 0
                                                 elapsedPauseSec = 0
                                                 lastCompletedRestSec = null
+                                                accumulatedActiveWorkSec = 0
+                                                activeSegmentStartMillis = now
+                                                sessionTimerRunning = true
                                                 liveSessionSec = 0
                                                 sets.clear()
                                                 persistCurrentState()
@@ -1324,6 +1355,7 @@ fun MuscuTrackerApp() {
                                                     startTime = currentTimeString()
                                                     startMillis = now
                                                 }
+                                                pauseExercisesTimer(now)
                                                 if (pauseRunning && pauseStartMillis != null) {
                                                     val sec = ((now - (pauseStartMillis ?: now)) / 1000L)
                                                         .toInt()
@@ -1333,6 +1365,7 @@ fun MuscuTrackerApp() {
                                                     pauseRunning = false
                                                     pauseStartMillis = null
                                                 }
+                                                liveSessionSec = computeExercisesTimerSec()
                                                 sessionName = finalizeSessionName(sessionName, completedDate)
                                                 endTime = currentTimeString()
                                                 endMillis = now
@@ -1367,7 +1400,7 @@ fun MuscuTrackerApp() {
                                             text = formatDurationHms(liveSessionSec),
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (startMillis != null && endMillis == null) {
+                                            color = if (sessionTimerRunning) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
                                                 MaterialTheme.colorScheme.onSurface
@@ -1481,6 +1514,9 @@ fun MuscuTrackerApp() {
                                                     )
                                                 )
 
+                                                // Fin de série : arrête le chrono de série et démarre la pause libre
+                                                pauseExercisesTimer(nowMillis)
+                                                liveSessionSec = computeExercisesTimerSec()
                                                 pauseStartMillis = nowMillis
                                                 elapsedPauseSec = 0
                                                 pauseRunning = true
@@ -1530,7 +1566,8 @@ fun MuscuTrackerApp() {
                                         Button(
                                             enabled = !pauseRunning,
                                             onClick = {
-                                                pauseStartMillis = System.currentTimeMillis()
+                                                val now = System.currentTimeMillis()
+                                                pauseStartMillis = now
                                                 elapsedPauseSec = 0
                                                 pauseRunning = true
                                                 persistCurrentState()
@@ -1543,8 +1580,9 @@ fun MuscuTrackerApp() {
                                         OutlinedButton(
                                             enabled = pauseRunning,
                                             onClick = {
-                                                val start = pauseStartMillis ?: System.currentTimeMillis()
-                                                val durationSec = ((System.currentTimeMillis() - start) / 1000L)
+                                                val now = System.currentTimeMillis()
+                                                val start = pauseStartMillis ?: now
+                                                val durationSec = ((now - start) / 1000L)
                                                     .toInt()
                                                     .coerceAtLeast(1)
                                                 accumulatedPauseSec += durationSec
@@ -1552,6 +1590,8 @@ fun MuscuTrackerApp() {
                                                 lastCompletedRestSec = durationSec
                                                 pauseRunning = false
                                                 pauseStartMillis = null
+                                                // Fin de pause : le timing de série reprend
+                                                resumeExercisesTimer(now)
                                                 persistCurrentState()
                                             },
                                             modifier = Modifier.weight(1f)
@@ -1992,3 +2032,4 @@ private fun SummaryScreen(
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
+``` (e)
