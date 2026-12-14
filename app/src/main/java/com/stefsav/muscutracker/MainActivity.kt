@@ -86,7 +86,6 @@ private const val KEY_AVATAR_PATH = "profile_avatar_path"
 private const val KEY_PROFILE_CONFIGURED = "profile_configured"
 private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_BLUE_THEME = "pref_blue_theme"
-private const val KEY_BOLD_TEXT = "pref_bold_text"
 
 private val VaselineFontFamily = FontFamily(
     Font(R.font.vaseline_extra, FontWeight.Normal),
@@ -250,31 +249,14 @@ private fun saveBlueTheme(context: Context, enabled: Boolean) {
         .apply()
 }
 
-private fun loadBoldText(context: Context): Boolean =
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .getBoolean(KEY_BOLD_TEXT, false)
-
-private fun saveBoldText(context: Context, enabled: Boolean) {
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .edit()
-        .putBoolean(KEY_BOLD_TEXT, enabled)
-        .apply()
-}
-
-private fun buildAppTypography(base: Typography, boldArial: Boolean): Typography {
+private fun buildAppTypography(base: Typography): Typography {
+    val scale = 1.12f
     fun TextStyle.styled(): TextStyle {
         val currentSize = if (fontSize.isSp) fontSize.value else 14f
-        return if (boldArial) {
-            copy(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Bold,
-                fontSize = (currentSize * 1.15f).sp
-            )
-        } else {
-            copy(
-                fontFamily = VaselineFontFamily
-            )
-        }
+        return copy(
+            fontFamily = VaselineFontFamily,
+            fontSize = (currentSize * scale).sp
+        )
     }
     return base.copy(
         displayLarge = base.displayLarge.styled(),
@@ -694,11 +676,11 @@ private fun createDiplomaStoryBitmap(
     val diplomaTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = inkColor
         typeface = vaselineTf
-        textSize = 70f
+        textSize = 74f
         textAlign = Paint.Align.CENTER
         letterSpacing = 0.04f
     }
-    canvas.drawText("DIPLÔME", w / 2f, 156f, diplomaTitlePaint)
+    canvas.drawText("DIPLÔME", w / 2f, 158f, diplomaTitlePaint)
 
     val sessionRibbonRect = RectF(100f, 206f, w - 100f, 306f)
     canvas.drawRoundRect(
@@ -721,11 +703,11 @@ private fun createDiplomaStoryBitmap(
     val sessionLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.WHITE
         typeface = vaselineTf
-        textSize = 42f
+        textSize = 44f
         textAlign = Paint.Align.CENTER
     }
     val upperSessionName = sessionName.trim().ifEmpty { "SÉANCE MUSCU" }.uppercase(Locale.FRANCE)
-    canvas.drawText(upperSessionName, w / 2f, 270f, sessionLabelPaint)
+    canvas.drawText(upperSessionName, w / 2f, 271f, sessionLabelPaint)
 
     val medalCx = w / 2f
     val medalCy = 418f
@@ -778,10 +760,10 @@ private fun createDiplomaStoryBitmap(
         val initialPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = goldRibbon
             typeface = vaselineTf
-            textSize = 72f
+            textSize = 76f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(initial, medalCx, medalCy + 24f, initialPaint)
+        canvas.drawText(initial, medalCx, medalCy + 26f, initialPaint)
     }
     canvas.drawCircle(
         medalCx,
@@ -814,7 +796,7 @@ private fun createDiplomaStoryBitmap(
     val validTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = goldRibbon
         typeface = vaselineTf
-        textSize = 24f
+        textSize = 25f
         textAlign = Paint.Align.CENTER
     }
     canvas.drawText("VALIDÉ • PERFORMANCE", medalCx, badgeSubRect.centerY() + 8f, validTextPaint)
@@ -822,7 +804,7 @@ private fun createDiplomaStoryBitmap(
     val certTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = frameDark
         typeface = vaselineTf
-        textSize = 48f
+        textSize = 50f
         textAlign = Paint.Align.CENTER
     }
     canvas.drawText("CERTIFICAT DE RÉUSSITE", w / 2f, 618f, certTitlePaint)
@@ -830,7 +812,7 @@ private fun createDiplomaStoryBitmap(
     val subMsgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = inkColor
         typeface = vaselineTf
-        textSize = 28f
+        textSize = 29f
         textAlign = Paint.Align.CENTER
     }
     canvas.drawText("Nous certifions la réussite de la séance de musculation", w / 2f, 670f, subMsgPaint)
@@ -838,7 +820,7 @@ private fun createDiplomaStoryBitmap(
     val congratsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = framePrimary
         typeface = vaselineTf
-        textSize = 31f
+        textSize = 32f
         textAlign = Paint.Align.CENTER
     }
     canvas.drawText("FÉLICITATIONS ! SÉANCE COMPLÉTÉE", w / 2f, 718f, congratsPaint)
@@ -864,10 +846,10 @@ private fun createDiplomaStoryBitmap(
     val summaryHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = inkColor
         typeface = vaselineTf
-        textSize = 34f
+        textSize = 36f
         textAlign = Paint.Align.CENTER
     }
-    canvas.drawText("RÉSUMÉ DE LA SÉANCE", w / 2f, 839f, summaryHeaderPaint)
+    canvas.drawText("RÉSUMÉ DE LA SÉANCE", w / 2f, 840f, summaryHeaderPaint)
 
     val statsBoxRect = RectF(92f, 880f, w - 92f, 1364f)
     canvas.drawRoundRect(
@@ -900,7 +882,7 @@ private fun createDiplomaStoryBitmap(
     val statTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = inkColor
         typeface = vaselineTf
-        textSize = 28f
+        textSize = 29f
     }
     val bulletDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = framePrimary
@@ -928,13 +910,13 @@ private fun createDiplomaStoryBitmap(
     val boxTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = inkColor
         typeface = vaselineTf
-        textSize = 27f
+        textSize = 28f
         textAlign = Paint.Align.CENTER
     }
     val smallMetaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = inkColor
         typeface = vaselineTf
-        textSize = 20f
+        textSize = 21f
         textAlign = Paint.Align.CENTER
     }
 
@@ -958,7 +940,7 @@ private fun createDiplomaStoryBitmap(
         val sigNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = frameDark
             typeface = vaselineTf
-            textSize = 36f
+            textSize = 38f
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText("Arnold Schwarzy", leftSigRect.centerX(), 1492f, sigNamePaint)
@@ -975,7 +957,7 @@ private fun createDiplomaStoryBitmap(
     val dateBigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = frameDark
         typeface = vaselineTf
-        textSize = 36f
+        textSize = 38f
         textAlign = Paint.Align.CENTER
     }
 
@@ -1005,13 +987,13 @@ private fun createDiplomaStoryBitmap(
     val bottomTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = goldRibbon
         typeface = vaselineTf
-        textSize = 27f
+        textSize = 28f
         textAlign = Paint.Align.CENTER
     }
     val bottomSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.WHITE
         typeface = vaselineTf
-        textSize = 29f
+        textSize = 30f
         textAlign = Paint.Align.CENTER
     }
 
@@ -1021,7 +1003,7 @@ private fun createDiplomaStoryBitmap(
     val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = inkColor
         typeface = vaselineTf
-        textSize = 22f
+        textSize = 23f
         textAlign = Paint.Align.CENTER
     }
     canvas.drawText("Ce diplôme atteste de votre performance et engagement.", w / 2f, 1784f, footerPaint)
@@ -1427,7 +1409,6 @@ private fun MaquetteStatBox(
     onValueChange: (String) -> Unit,
     keyboardType: KeyboardType,
     innerColor: Color,
-    activeFontFamily: FontFamily,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1469,9 +1450,9 @@ private fun MaquetteStatBox(
                         onValueChange = onValueChange,
                         singleLine = true,
                         textStyle = TextStyle(
-                            fontFamily = activeFontFamily,
+                            fontFamily = VaselineFontFamily,
                             fontWeight = FontWeight.Black,
-                            fontSize = 28.sp,
+                            fontSize = 31.sp,
                             color = GoldPill,
                             textAlign = TextAlign.Center
                         ),
@@ -1491,10 +1472,8 @@ fun MuscuTrackerApp() {
     val scope = rememberCoroutineScope()
 
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
-    var boldText by remember { mutableStateOf(loadBoldText(context)) }
 
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
-    val activeFontFamily = if (boldText) FontFamily.SansSerif else VaselineFontFamily
 
     val colorScheme = lightColorScheme(
         primary = GoldPill,
@@ -1513,8 +1492,8 @@ fun MuscuTrackerApp() {
         onSurfaceVariant = InkBlack
     )
 
-    val typography = remember(boldText) {
-        buildAppTypography(Typography(), boldText)
+    val typography = remember {
+        buildAppTypography(Typography())
     }
 
     MaterialTheme(
@@ -1789,26 +1768,6 @@ fun MuscuTrackerApp() {
                                     }
                                 )
                             }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "Arial gras (+ taille)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = InkBlack
-                                )
-                                Switch(
-                                    checked = boldText,
-                                    onCheckedChange = { checked ->
-                                        boldText = checked
-                                        saveBoldText(context, checked)
-                                    }
-                                )
-                            }
                         }
                     }
                 }
@@ -2028,9 +1987,9 @@ fun MuscuTrackerApp() {
                                             },
                                             singleLine = true,
                                             textStyle = TextStyle(
-                                                fontFamily = activeFontFamily,
+                                                fontFamily = VaselineFontFamily,
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 16.sp,
+                                                fontSize = 18.sp,
                                                 color = InkBlack
                                             ),
                                             cursorBrush = SolidColor(InkBlack),
@@ -2220,7 +2179,6 @@ fun MuscuTrackerApp() {
                                             onValueChange = { repsText = it },
                                             keyboardType = KeyboardType.Number,
                                             innerColor = palette.innerSurface,
-                                            activeFontFamily = activeFontFamily,
                                             modifier = Modifier.weight(1f)
                                         )
                                         MaquetteStatBox(
@@ -2229,7 +2187,6 @@ fun MuscuTrackerApp() {
                                             onValueChange = { weightText = it },
                                             keyboardType = KeyboardType.Decimal,
                                             innerColor = palette.innerSurface,
-                                            activeFontFamily = activeFontFamily,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
