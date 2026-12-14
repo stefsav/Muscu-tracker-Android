@@ -1,9 +1,16 @@
 package com.stefsav.muscutracker
 
 import android.Manifest
+import android.app.DownloadManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -56,15 +63,22 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -74,6 +88,14 @@ import kotlin.math.max
 
 private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"
 private const val GARMIN_SUBFOLDER = "MuscuTracker"
+
+// Liens directs Google Drive pour les mises à jour
+private const val DRIVE_VERSION_JSON_URL = "https://drive.google.com/uc?export=download&id=16_qpSGXCEKxEdaXNZzx36fh0c3tLZRc9"
+private const val DRIVE_DEFAULT_APK_URL = "https://drive.google.com/uc?export=download&id=16VqUlgME6aWwTxWogRO-Slz9UtSYV3tp"
+
+private const val UPDATE_CHANNEL_ID = "muscu_tracker_updates_channel"
+private const val UPDATE_NOTIF_ID = 4042
+private const val KEY_LAST_NOTIFIED_VERSION_CODE = "last_notified_version_code"
 
 private const val PREFS_NAME = "muscu_tracker_prefs"
 private const val KEY_EMAIL = "default_export_email"
@@ -118,6 +140,13 @@ private data class AppPalette(
     val cardSurface: Color,
     val innerSurface: Color,
     val accentText: Color
+)
+
+private data class AppUpdateInfo(
+    val versionCode: Long,
+    val versionName: String,
+    val apkUrl: String,
+    val notes: String
 )
 
 private fun paletteFor(blueTheme: Boolean): AppPalette = if (blueTheme) {
@@ -247,6 +276,232 @@ private fun saveBlueTheme(context: Context, enabled: Boolean) {
         .edit()
         .putBoolean(KEY_BLUE_THEME, enabled)
         .apply()
+}
+
+private fun getInstalledAppVersionCode(context: Context): Long {
+    return try {
+        val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            pInfo.versionCode.toLong()
+        }
+    } catch (_: Exception) {
+        1L
+    }
+}
+
+private fun getInstalledAppVersionName(context: Context): String {
+    return try {
+        val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        pInfo.versionName ?: "1.0"
+    } catch (_: Exception) {
+        "1.0"
+    }
+}
+
+private fun normalizeDriveDownloadUrl(rawUrl: String): String {
+    val trimmed = rawUrl.trim()
+    val idRegex = Regex("""/d/([a-zA-Z0-9_-]+)""")
+    val match = idRegex.find(trimmed)
+    return if (match != null) {
+        "https://drive.google.com/uc?export=download&id=${match.groupValues[1]}"
+    } else {
+        trimmed
+    }
+}
+
+private suspend fun fetchAvailableAppUpdate(context: Context): AppUpdateInfo? {
+    return withContext(Dispatchers.IO) {
+        try {
+            val url = URL(DRIVE_VERSION_JSON_URL)
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "MuscuTracker-Android")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) return@withContext null
+
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+
+            val json = JSONObject(body)
+            val remoteCode = json.optLong("versionCode", 0L)
+            val remoteName = json.optString("versionName", "").ifBlank { remoteCode.toString() }
+            val rawApkUrl = json.optString("apkUrl", DRIVE_DEFAULT_APK_URL)
+            val resolvedApkUrl = if (rawApkUrl.contains("REMPLACER_PAR_ID")) {
+                DRIVE_DEFAULT_APK_URL
+            } else {
+                normalizeDriveDownloadUrl(rawApkUrl)
+            }
+            val notes = json.optString("notes", "")
+
+            val localCode = getInstalledAppVersionCode(context)
+            if (remoteCode > localCode) {
+                AppUpdateInfo(
+                    versionCode = remoteCode,
+                    versionName = remoteName,
+                    apkUrl = resolvedApkUrl,
+                    notes = notes
+                )
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+private fun showUpdateAvailableNotification(context: Context, update: AppUpdateInfo) {
+    try {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastNotified = prefs.getLong(KEY_LAST_NOTIFIED_VERSION_CODE, -1L)
+        if (lastNotified >= update.versionCode) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                UPDATE_CHANNEL_ID,
+                "Mises à jour Muscu Tracker",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Alerte lorsqu'une nouvelle version est disponible"
+            }
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(channel)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val contentText = if (update.notes.isNotBlank()) {
+            "Version ${update.versionName} disponible : ${update.notes}"
+        } else {
+            "La version ${update.versionName} est prête à être téléchargée depuis le Menu."
+        }
+
+        val notif = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Mise à jour Muscu Tracker (${update.versionName})")
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(UPDATE_NOTIF_ID, notif)
+        prefs.edit().putLong(KEY_LAST_NOTIFIED_VERSION_CODE, update.versionCode).apply()
+    } catch (_: Exception) {
+    }
+}
+
+private fun downloadAndInstallApkUpdate(context: Context, update: AppUpdateInfo) {
+    try {
+        val fileName = "MuscuTracker_v${update.versionName}.apk"
+        val request = DownloadManager.Request(Uri.parse(update.apkUrl)).apply {
+            setTitle("Mise à jour Muscu Tracker v${update.versionName}")
+            setDescription("Téléchargement de la nouvelle version...")
+            setMimeType("application/vnd.android.package-archive")
+            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            setAllowedOverMetered(true)
+            setAllowedOverRoaming(true)
+        }
+
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val downloadId = dm.enqueue(request)
+
+        val onCompleteReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val id = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
+                if (id == downloadId) {
+                    try {
+                        context.unregisterReceiver(this)
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        val apkUri = dm.getUriForDownloadedFile(downloadId)
+                        if (apkUri != null) {
+                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(installIntent)
+                        }
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            context,
+                            "APK téléchargé dans Téléchargements ($fileName). Ouvre-le pour installer.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(
+                onCompleteReceiver,
+                IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                Context.RECEIVER_EXPORTED
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(
+                onCompleteReceiver,
+                IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+            )
+        }
+
+        Toast.makeText(
+            context,
+            "Téléchargement de la v${update.versionName} lancé...",
+            Toast.LENGTH_SHORT
+        ).show()
+    } catch (e: Exception) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.apkUrl)))
+        } catch (_: Exception) {
+            Toast.makeText(context, "Erreur téléchargement : ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
 }
 
 private fun buildAppTypography(base: Typography): Typography {
@@ -1472,8 +1727,13 @@ fun MuscuTrackerApp() {
     val scope = rememberCoroutineScope()
 
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
-
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
+
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember {
+        mutableStateOf("Version actuelle : v${getInstalledAppVersionName(context)}")
+    }
 
     val colorScheme = lightColorScheme(
         primary = GoldPill,
@@ -1516,6 +1776,16 @@ fun MuscuTrackerApp() {
             LaunchedEffect(Unit) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                checkingUpdate = true
+                val found = fetchAvailableAppUpdate(context)
+                checkingUpdate = false
+                if (found != null) {
+                    availableUpdate = found
+                    updateStatusText = "Nouvelle version v${found.versionName} disponible !"
+                    showUpdateAvailableNotification(context, found)
+                } else {
+                    updateStatusText = "À jour (v${getInstalledAppVersionName(context)})"
                 }
             }
 
@@ -1768,6 +2038,67 @@ fun MuscuTrackerApp() {
                                     }
                                 )
                             }
+
+                            HorizontalDivider(color = InkBlack.copy(alpha = 0.2f))
+                            Text(
+                                "Mises à jour",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = InkBlack
+                            )
+
+                            Text(
+                                text = updateStatusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = InkBlack
+                            )
+
+                            val pendingUpdate = availableUpdate
+                            if (pendingUpdate != null) {
+                                if (pendingUpdate.notes.isNotBlank()) {
+                                    Text(
+                                        text = pendingUpdate.notes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkBlack.copy(alpha = 0.8f)
+                                    )
+                                }
+                                GoldPillButton(
+                                    text = "Télécharger la v${pendingUpdate.versionName}",
+                                    onClick = {
+                                        downloadAndInstallApkUpdate(context, pendingUpdate)
+                                        scope.launch { drawerState.close() }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            OutlinedButton(
+                                enabled = !checkingUpdate,
+                                onClick = {
+                                    scope.launch {
+                                        checkingUpdate = true
+                                        updateStatusText = "Vérification sur Drive..."
+                                        val found = fetchAvailableAppUpdate(context)
+                                        checkingUpdate = false
+                                        if (found != null) {
+                                            availableUpdate = found
+                                            updateStatusText = "Nouvelle version v${found.versionName} disponible !"
+                                            showUpdateAvailableNotification(context, found)
+                                        } else {
+                                            availableUpdate = null
+                                            updateStatusText = "À jour (v${getInstalledAppVersionName(context)})"
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (checkingUpdate) "Recherche..." else "Vérifier les mises à jour",
+                                    color = InkBlack,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -1918,7 +2249,7 @@ fun MuscuTrackerApp() {
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         CreamSelectorPill(
-                                            text = "Menu",
+                                            text = if (availableUpdate != null) "Menu • MAJ" else "Menu",
                                             onClick = { scope.launch { drawerState.open() } },
                                             modifier = Modifier.height(38.dp)
                                         )
