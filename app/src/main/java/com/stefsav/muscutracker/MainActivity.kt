@@ -90,7 +90,7 @@ private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-dat
 private const val GARMIN_SUBFOLDER = "MuscuTracker"
 
 // Liens directs Google Drive pour les mises à jour
-private const val DRIVE_VERSION_JSON_URL = "https://drive.google.com/uc?export=download&id=16_qpSGXCEKxEdaXNZzx36fh0c3tLZRc9"
+private const val DRIVE_VERSION_JSON_URL = "https://drive.google.com/uc?export=download&id=1zvZLAP2tjKPWNj4V3MwTyY1l1YQFSWBU"
 private const val DRIVE_DEFAULT_APK_URL = "https://drive.google.com/uc?export=download&id=16VqUlgME6aWwTxWogRO-Slz9UtSYV3tp"
 
 private const val UPDATE_CHANNEL_ID = "muscu_tracker_updates_channel"
