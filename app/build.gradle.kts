@@ -61,4 +61,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("com.garmin:fit:21.188.0")
+    implementation("androidx.glance:glance-appwidget:1.1.1")
 }
