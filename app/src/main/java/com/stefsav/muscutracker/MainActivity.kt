@@ -1,8 +1,5 @@
 package com.stefsav.muscutracker
 
-import com.stefsav.muscutracker.widget.FinishedSession
-import com.stefsav.muscutracker.widget.SessionLog
-import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
 import android.Manifest
 import android.app.DownloadManager
 import android.app.NotificationChannel
@@ -72,6 +69,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
+import com.stefsav.muscutracker.widget.FinishedSession
+import com.stefsav.muscutracker.widget.SessionLog
+import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -2038,6 +2038,7 @@ fun MuscuTrackerApp() {
                                     onCheckedChange = { checked ->
                                         blueTheme = checked
                                         saveBlueTheme(context, checked)
+                                        TodaySessionsWidgetUpdater.refresh(context)
                                     }
                                 )
                             }
@@ -2421,7 +2422,7 @@ fun MuscuTrackerApp() {
                                             summaryTotalTimeSec = finalTotalSec
                                             summaryWorkTimeSec = finalWorkSec
                                             summaryPauseTimeSec = finalPauseSec
-                                            
+
                                             if (summarySets.isNotEmpty()) {
                                                 SessionLog.add(
                                                     context,
@@ -2436,8 +2437,8 @@ fun MuscuTrackerApp() {
                                                         kcal = estimatedCalories,
                                                         totalSec = finalTotalSec
                                                     )
-                                                 )
-                                              }
+                                                )
+                                            }
 
                                             resetSessionForNextWorkout(startImmediately = false)
                                             clearActiveSession(context)
@@ -2594,6 +2595,7 @@ fun MuscuTrackerApp() {
                                                 persistCurrentState()
                                                 val newVol = sets.sumOf { it.reps * it.weightKg }
                                                 WorkoutForegroundService.startOrUpdate(context, sets.size, newVol)
+                                                TodaySessionsWidgetUpdater.refresh(context)
                                             } else {
                                                 Toast.makeText(
                                                     context,
@@ -3156,3 +3158,4 @@ private fun SummaryScreen(
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
+``` (e)
