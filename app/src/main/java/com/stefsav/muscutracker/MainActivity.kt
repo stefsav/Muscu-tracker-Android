@@ -1136,7 +1136,7 @@ private fun createDiplomaStoryBitmap(
         "Séries & Répétitions : ${sets.size} séries • $totalReps répétitions",
         "Poids & Calories : ${String.format(Locale.FRANCE, "%.0f", totalVolumeKg)} kg • $estimatedCalories kcal",
         "Temps de travail : ${formatDurationHms(workTimeSec)}",
-        "Temps de pauses : ${formatDurationHms(pauseTimeSec)}"
+        "Temps de repos : ${formatDurationHms(pauseTimeSec)}"
     )
 
     val statTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1487,7 +1487,7 @@ private fun createWorkoutShareBitmap(
     val times = listOf(
         formatDurationHms(totalTimeSec) to "Temps complet",
         formatDurationHms(workTimeSec) to "Temps de travail",
-        formatDurationHms(pauseTimeSec) to "Temps de pauses"
+        formatDurationHms(pauseTimeSec) to "Temps de repos"
     )
     times.forEachIndexed { i, (valStr, lblStr) ->
         val xPos = 64f + i * col3Width
@@ -2070,6 +2070,14 @@ fun MuscuTrackerApp() {
                                     scope.launch { drawerState.close() }
                                 }
                             )
+                            NavigationDrawerItem(
+                                label = { Text("Mode d'emploi", fontWeight = FontWeight.Bold, color = InkBlack) },
+                                selected = currentScreen == "guide",
+                                onClick = {
+                                    currentScreen = "guide"
+                                    scope.launch { drawerState.close() }
+                                }
+                            )
 
                             HorizontalDivider(color = InkBlack.copy(alpha = 0.2f))
                             Text(
@@ -2250,7 +2258,7 @@ fun MuscuTrackerApp() {
                                         appendLine("Dépense calorique estimée : $summaryEstimatedCalories kcal")
                                         appendLine("Temps complet : ${formatDurationHms(summaryTotalTimeSec)}")
                                         appendLine("Temps de travail : ${formatDurationHms(summaryWorkTimeSec)}")
-                                        appendLine("Temps de pauses : ${formatDurationHms(summaryPauseTimeSec)}")
+                                        appendLine("Temps de repos : ${formatDurationHms(summaryPauseTimeSec)}")
                                         appendLine("Fichier joint : $fileName")
                                     }
                                     saveFitToDownloadsAndSendEmail(
@@ -2281,6 +2289,13 @@ fun MuscuTrackerApp() {
                                     Toast.makeText(context, "Erreur génération .FIT : ${e.message}", Toast.LENGTH_LONG).show()
                                 }
                             },
+                            onBackToWorkout = { currentScreen = "workout" }
+                        )
+                    }
+
+                    "guide" -> {
+                        GuideScreen(
+                            palette = palette,
                             onBackToWorkout = { currentScreen = "workout" }
                         )
                     }
@@ -2771,6 +2786,112 @@ fun MuscuTrackerApp() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GuideScreen(
+    palette: AppPalette,
+    onBackToWorkout: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            "Mode d'emploi",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Black,
+            color = WhiteText
+        )
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = CreamSurface
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Déroulement d'une séance",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = InkBlack
+                )
+                Text(
+                    "1. Vert — Démarrer la séance : initialise le chrono global et active le suivi.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = InkBlack
+                )
+                Text(
+                    "2. Vert — Démarrer la série : lance le chrono de travail de la série et met fin au décompte de repos.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = InkBlack
+                )
+                Text(
+                    "3. Rouge — Stop la série : saisit répétitions et poids, enregistre la série, arrête le chrono de travail et démarre le repos.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = InkBlack
+                )
+                Text(
+                    "4. Rouge — Terminer la séance : clôture la séance, met à jour le widget et ouvre le compte rendu.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = InkBlack
+                )
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = palette.cardSurface
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Widget & Fonctions clés",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = WhiteText
+                )
+                Text(
+                    "• Widget « Séances du jour » : affiche la séance en cours et jusqu'à 3 séances terminées du jour, avec adaptation au thème rouge ou bleu.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CreamSurface
+                )
+                Text(
+                    "• Profil : renseigne poids, taille, âge et photo pour affiner l'estimation calorique et l'image partagée.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CreamSurface
+                )
+                Text(
+                    "• Compte rendu : partage l'image (Story 9:16 ou Fil 1:1) et exporte le fichier .FIT vers Téléchargements, e-mail ou Garmin Connect.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CreamSurface
+                )
+            }
+        }
+
+        CreamSelectorPill(
+            text = "Retour à la séance",
+            onClick = onBackToWorkout,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
