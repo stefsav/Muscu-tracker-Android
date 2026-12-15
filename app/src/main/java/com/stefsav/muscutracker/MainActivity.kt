@@ -133,6 +133,8 @@ private val BlueInner = Color(0xFF132F4C)
 private val CreamSurface = Color(0xFFF6EAD1)
 private val CreamMuted = Color(0xFFEBD9B7)
 private val GoldPill = Color(0xFFF7B500)
+private val ActionGreen = Color(0xFF16A34A)
+private val ActionRed = Color(0xFFDC2626)
 private val DisabledGreyPill = Color(0xFF9C9A96)
 private val InkBlack = Color(0xFF121212)
 private val WhiteText = Color(0xFFFFFFFF)
@@ -1608,8 +1610,10 @@ private fun ProfileAvatarBadge(
 }
 
 @Composable
-private fun GoldPillButton(
+private fun PillActionButton(
     text: String,
+    containerColor: Color,
+    contentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
@@ -1620,18 +1624,71 @@ private fun GoldPillButton(
             .clip(RoundedCornerShape(999.dp))
             .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(999.dp),
-        color = if (enabled) GoldPill else DisabledGreyPill,
+        color = if (enabled) containerColor else DisabledGreyPill,
         border = BorderStroke(2.5.dp, InkBlack)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Black,
-                color = InkBlack
+                color = if (enabled) contentColor else InkBlack,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
+}
+
+@Composable
+private fun GoldPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    PillActionButton(
+        text = text,
+        containerColor = GoldPill,
+        contentColor = InkBlack,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled
+    )
+}
+
+@Composable
+private fun GreenPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    PillActionButton(
+        text = text,
+        containerColor = ActionGreen,
+        contentColor = WhiteText,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled
+    )
+}
+
+@Composable
+private fun RedPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    PillActionButton(
+        text = text,
+        containerColor = ActionRed,
+        contentColor = WhiteText,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled
+    )
 }
 
 @Composable
@@ -2374,8 +2431,8 @@ fun MuscuTrackerApp() {
                                 }
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    GoldPillButton(
-                                        text = "Démarrer",
+                                    GreenPillButton(
+                                        text = "Démarrer la séance",
                                         onClick = {
                                             resetSessionForNextWorkout(startImmediately = true)
                                             persistCurrentState()
@@ -2385,8 +2442,8 @@ fun MuscuTrackerApp() {
                                         modifier = Modifier.weight(1f)
                                     )
 
-                                    GoldPillButton(
-                                        text = "Terminer",
+                                    RedPillButton(
+                                        text = "Terminer la séance",
                                         onClick = {
                                             val now = System.currentTimeMillis()
                                             val completedDate = LocalDate.now()
@@ -2466,7 +2523,7 @@ fun MuscuTrackerApp() {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            "Exercices",
+                                            "Série en cours",
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Black,
                                             color = WhiteText
@@ -2545,131 +2602,115 @@ fun MuscuTrackerApp() {
                                         )
                                     }
 
-                                    GoldPillButton(
-                                        text = "Fin de série",
-                                        onClick = {
-                                            val reps = repsText.toIntOrNull()
-                                            val weight = weightText.replace(",", ".").toDoubleOrNull()
-                                            if (reps != null && reps > 0 && weight != null && weight >= 0.0) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        GreenPillButton(
+                                            text = "Démarrer la série",
+                                            enabled = !sessionTimerRunning,
+                                            onClick = {
                                                 val nowMillis = System.currentTimeMillis()
                                                 if (startTime == null) {
                                                     startTime = currentTimeString()
                                                     startMillis = nowMillis
                                                     endTime = "En cours"
                                                 }
-
-                                                val restBeforeThisSet = if (pauseRunning && pauseStartMillis != null) {
-                                                    val sec = ((nowMillis - (pauseStartMillis ?: nowMillis)) / 1000L)
+                                                if (pauseRunning && pauseStartMillis != null) {
+                                                    val restSec = ((nowMillis - (pauseStartMillis ?: nowMillis)) / 1000L)
                                                         .toInt()
                                                         .coerceAtLeast(1)
-                                                    accumulatedPauseSec += sec
-                                                    sec
-                                                } else {
-                                                    lastCompletedRestSec
-                                                        ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+                                                    accumulatedPauseSec += restSec
+                                                    lastCompletedRestSec = restSec
                                                 }
-
-                                                lastSetMillis = nowMillis
-                                                lastCompletedRestSec = null
-
-                                                sets.add(
-                                                    SetEntry(
-                                                        muscle = selectedMuscle,
-                                                        exercise = selectedExercise.ifBlank {
-                                                            muscleExercises.firstOrNull() ?: "Exercice"
-                                                        },
-                                                        reps = reps,
-                                                        weightKg = weight,
-                                                        restSeconds = restBeforeThisSet,
-                                                        timeStr = currentShortTimeString(),
-                                                        timeMillis = nowMillis
-                                                    )
-                                                )
-
-                                                pauseExercisesTimer(nowMillis)
-                                                liveSessionSec = computeExercisesTimerSec()
-                                                pauseStartMillis = nowMillis
+                                                pauseRunning = false
+                                                pauseStartMillis = null
                                                 elapsedPauseSec = 0
-                                                pauseRunning = true
-
+                                                resumeExercisesTimer(nowMillis)
+                                                liveSessionSec = computeExercisesTimerSec()
                                                 persistCurrentState()
-                                                val newVol = sets.sumOf { it.reps * it.weightKg }
-                                                WorkoutForegroundService.startOrUpdate(context, sets.size, newVol)
                                                 TodaySessionsWidgetUpdater.refresh(context)
-                                            } else {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Saisis un nombre de répétitions et un poids valides",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                color = CreamSurface
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            "Pause libre",
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Black,
-                                            color = InkBlack
+                                            },
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        Text(
-                                            text = formatSeconds(elapsedPauseSec),
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            fontWeight = FontWeight.Black,
-                                            color = InkBlack
+
+                                        RedPillButton(
+                                            text = "Stop la série",
+                                            onClick = {
+                                                val reps = repsText.toIntOrNull()
+                                                val weight = weightText.replace(",", ".").toDoubleOrNull()
+                                                if (reps != null && reps > 0 && weight != null && weight >= 0.0) {
+                                                    val nowMillis = System.currentTimeMillis()
+                                                    if (startTime == null) {
+                                                        startTime = currentTimeString()
+                                                        startMillis = nowMillis
+                                                        endTime = "En cours"
+                                                    }
+
+                                                    val restBeforeThisSet = lastCompletedRestSec
+                                                        ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+
+                                                    lastSetMillis = nowMillis
+                                                    lastCompletedRestSec = null
+
+                                                    sets.add(
+                                                        SetEntry(
+                                                            muscle = selectedMuscle,
+                                                            exercise = selectedExercise.ifBlank {
+                                                                muscleExercises.firstOrNull() ?: "Exercice"
+                                                            },
+                                                            reps = reps,
+                                                            weightKg = weight,
+                                                            restSeconds = restBeforeThisSet,
+                                                            timeStr = currentShortTimeString(),
+                                                            timeMillis = nowMillis
+                                                        )
+                                                    )
+
+                                                    pauseExercisesTimer(nowMillis)
+                                                    liveSessionSec = computeExercisesTimerSec()
+                                                    pauseStartMillis = nowMillis
+                                                    elapsedPauseSec = 0
+                                                    pauseRunning = true
+
+                                                    persistCurrentState()
+                                                    val newVol = sets.sumOf { it.reps * it.weightKg }
+                                                    WorkoutForegroundService.startOrUpdate(context, sets.size, newVol)
+                                                    TodaySessionsWidgetUpdater.refresh(context)
+                                                } else {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Saisis un nombre de répétitions et un poids valides",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        GoldPillButton(
-                                            text = "Début",
-                                            enabled = !pauseRunning,
-                                            onClick = {
-                                                val now = System.currentTimeMillis()
-                                                pauseStartMillis = now
-                                                elapsedPauseSec = 0
-                                                pauseRunning = true
-                                                persistCurrentState()
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
-
-                                        GoldPillButton(
-                                            text = "Fin",
-                                            enabled = pauseRunning,
-                                            onClick = {
-                                                val now = System.currentTimeMillis()
-                                                val start = pauseStartMillis ?: now
-                                                val durationSec = ((now - start) / 1000L)
-                                                    .toInt()
-                                                    .coerceAtLeast(1)
-                                                accumulatedPauseSec += durationSec
-                                                elapsedPauseSec = durationSec
-                                                lastCompletedRestSec = durationSec
-                                                pauseRunning = false
-                                                pauseStartMillis = null
-                                                resumeExercisesTimer(now)
-                                                persistCurrentState()
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = CreamSurface
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                if (pauseRunning) "Repos en cours" else "Temps de repos",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Black,
+                                                color = InkBlack
+                                            )
+                                            Text(
+                                                text = formatSeconds(elapsedPauseSec),
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontWeight = FontWeight.Black,
+                                                color = if (pauseRunning) ActionRed else InkBlack
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2705,7 +2746,7 @@ fun MuscuTrackerApp() {
                                         }
                                     } else {
                                         sets.forEachIndexed { idx, item ->
-                                            val pauseTxt = item.restSeconds?.let { " • pause ${it}s" } ?: ""
+                                            val pauseTxt = item.restSeconds?.let { " • repos ${it}s" } ?: ""
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = CreamSurface,
@@ -3024,7 +3065,7 @@ private fun SummaryScreen(
                 )
                 Text("Temps complet : ${formatDurationHms(totalTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
                 Text("Temps de travail : ${formatDurationHms(workTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
-                Text("Temps de pauses : ${formatDurationHms(pauseTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
+                Text("Temps de repos : ${formatDurationHms(pauseTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
             }
         }
 
@@ -3092,7 +3133,7 @@ private fun SummaryScreen(
                 } else {
                     sets.forEachIndexed { idx, item ->
                         val vol = item.reps * item.weightKg
-                        val rest = item.restSeconds?.let { " • pause ${it}s" } ?: ""
+                        val rest = item.restSeconds?.let { " • repos ${it}s" } ?: ""
                         Text(
                             "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg (${String.format(Locale.FRANCE, "%.0f", vol)} kg) à ${item.timeStr}$rest",
                             style = MaterialTheme.typography.bodyMedium,
