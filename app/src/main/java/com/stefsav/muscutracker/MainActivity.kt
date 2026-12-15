@@ -1,5 +1,8 @@
 package com.stefsav.muscutracker
 
+import com.stefsav.muscutracker.widget.FinishedSession
+import com.stefsav.muscutracker.widget.SessionLog
+import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
 import android.Manifest
 import android.app.DownloadManager
 import android.app.NotificationChannel
@@ -2376,6 +2379,7 @@ fun MuscuTrackerApp() {
                                             resetSessionForNextWorkout(startImmediately = true)
                                             persistCurrentState()
                                             WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
+                                            TodaySessionsWidgetUpdater.refresh(context)
                                         },
                                         modifier = Modifier.weight(1f)
                                     )
@@ -2417,10 +2421,28 @@ fun MuscuTrackerApp() {
                                             summaryTotalTimeSec = finalTotalSec
                                             summaryWorkTimeSec = finalWorkSec
                                             summaryPauseTimeSec = finalPauseSec
+                                            
+                                            if (summarySets.isNotEmpty()) {
+                                                SessionLog.add(
+                                                    context,
+                                                    FinishedSession(
+                                                        dateIso = completedDate.toString(),
+                                                        name = finalName,
+                                                        startTime = effectiveStartTime,
+                                                        endTime = finalEndTime,
+                                                        sets = summarySets.size,
+                                                        reps = summarySets.sumOf { it.reps },
+                                                        volumeKg = totalVolume,
+                                                        kcal = estimatedCalories,
+                                                        totalSec = finalTotalSec
+                                                    )
+                                                 )
+                                              }
 
                                             resetSessionForNextWorkout(startImmediately = false)
                                             clearActiveSession(context)
                                             WorkoutForegroundService.stop(context)
+                                            TodaySessionsWidgetUpdater.refresh(context)
                                             currentScreen = "summary"
                                         },
                                         modifier = Modifier.weight(1f)
