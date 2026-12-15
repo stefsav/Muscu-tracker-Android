@@ -86,7 +86,14 @@ private fun WidgetContent(
     active: ActiveSession?,
     finished: List<FinishedSession>
 ) {
-    val openApp = actionStartActivity<MainActivity>()
+    val openIntent = android.content.Intent(
+        androidx.glance.LocalContext.current,
+        MainActivity::class.java
+    ).apply {
+        flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val openApp = androidx.glance.appwidget.action.actionStartActivity(openIntent)
+
 
     fun style(color: Color, size: Int, bold: Boolean = false) = TextStyle(
         color = ColorProvider(color),
