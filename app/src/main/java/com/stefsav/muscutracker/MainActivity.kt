@@ -1805,14 +1805,17 @@ private fun RepsDropdownBox(
                 DropdownMenu(
                     expanded = expanded,
                     onDismissRequest = { onExpandChange(false) },
-                    containerColor = CreamSurface
+                    containerColor = CreamSurface,
+                    modifier = Modifier.heightIn(max = 260.dp)
                 ) {
                     options.forEach { option ->
                         DropdownMenuItem(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                             text = {
                                 Text(
                                     text = option,
                                     fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
                                     color = InkBlack
                                 )
                             },
@@ -1891,14 +1894,17 @@ private fun WeightDropdownPlusBox(
                     DropdownMenu(
                         expanded = expanded,
                         onDismissRequest = { onExpandChange(false) },
-                        containerColor = CreamSurface
+                        containerColor = CreamSurface,
+                        modifier = Modifier.heightIn(max = 260.dp)
                     ) {
                         options.forEach { option ->
                             DropdownMenuItem(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                 text = {
                                     Text(
                                         text = "$option kg",
                                         fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
                                         color = InkBlack
                                     )
                                 },
@@ -2837,11 +2843,20 @@ fun MuscuTrackerApp(
                                         DropdownMenu(
                                             expanded = muscleMenuOpen,
                                             onDismissRequest = { muscleMenuOpen = false },
-                                            containerColor = CreamSurface
+                                            containerColor = CreamSurface,
+                                            modifier = Modifier.heightIn(max = 280.dp)
                                         ) {
                                             muscles.forEach { muscle ->
                                                 DropdownMenuItem(
-                                                    text = { Text(muscle, fontWeight = FontWeight.Bold, color = InkBlack) },
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                    text = {
+                                                        Text(
+                                                            text = muscle,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 20.sp,
+                                                            color = InkBlack
+                                                        )
+                                                    },
                                                     onClick = {
                                                         selectedMuscle = muscle
                                                         selectedExercise = exercisesByMuscle[muscle].orEmpty().firstOrNull() ?: ""
@@ -2861,11 +2876,20 @@ fun MuscuTrackerApp(
                                         DropdownMenu(
                                             expanded = exerciseMenuOpen,
                                             onDismissRequest = { exerciseMenuOpen = false },
-                                            containerColor = CreamSurface
+                                            containerColor = CreamSurface,
+                                            modifier = Modifier.heightIn(max = 280.dp)
                                         ) {
                                             muscleExercises.forEach { exercise ->
                                                 DropdownMenuItem(
-                                                    text = { Text(exercise, fontWeight = FontWeight.Bold, color = InkBlack) },
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                    text = {
+                                                        Text(
+                                                            text = exercise,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 20.sp,
+                                                            color = InkBlack
+                                                        )
+                                                    },
                                                     onClick = {
                                                         selectedExercise = exercise
                                                         exerciseMenuOpen = false
