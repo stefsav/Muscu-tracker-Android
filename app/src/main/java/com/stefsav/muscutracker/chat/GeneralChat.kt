@@ -41,10 +41,13 @@ data class ChatMessage(
     val timestampMs: Long
 )
 
-interface GeneralChatRepository {
-    suspend fun fetchMessages(): List<ChatMessage>
-    suspend fun sendMessage(message: ChatMessage): Result<Unit>
-    fun observeMessages(): Flow<List<ChatMessage>>? = null
+class FirebaseGeneralChatRepository(
+    private val roomPath: String = "general_chat_messages",
+    private val databaseUrl: String = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
+) : GeneralChatRepository {
+
+    private val dbRef = FirebaseDatabase.getInstance(databaseUrl).getReference(roomPath)
+
 }
 
 private const val CHAT_PREFS_NAME = "muscu_tracker_chat_prefs"
