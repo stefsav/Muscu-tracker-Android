@@ -1,0 +1,83 @@
+name: Notify Chat via FCM
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/5 * * * *"
+  push:
+    paths:
+      - ".github/workflows/fcm-notify.yml"
+
+jobs:
+  send-latest-chat-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Send FCM for latest chat message
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_DB_URL: "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
+        run: |
+          npm install --no-save firebase-admin
+          node -e '
+            const admin = require("firebase-admin");
+            const serviceAccount = JSON.parse(process.env.SERVICE_ACCOUNT_JSON);
+            const dbUrl = process.env.FIREBASE_DB_URL;
+
+            admin.initializeApp({
+              credential: admin.credential.cert(serviceAccount),
+              databaseURL: dbUrl
+            });
+
+            (async () => {
+              const db = admin.database();
+              const snap = await db.ref("/general_chat_messages").orderByKey().limitToLast(1).get();
+              if (!snap.exists()) {
+                console.log("Aucun message dans /general_chat_messages");
+                return;
+              }
+              let lastMsg = null;
+              snap.forEach((child) => { lastMsg = child.val(); });
+              if (!lastMsg || !lastMsg.text) return;
+
+              const tokensSnap = await db.ref("/fcm_tokens").get();
+              if (!tokensSnap.exists()) {
+                console.log("Aucun token dans /fcm_tokens");
+                return;
+              }
+
+              const tokens = [];
+              tokensSnap.forEach((c) => {
+                const val = c.val();
+                const t = typeof val === "string" ? val : val && val.token;
+                if (t && c.key !== lastMsg.senderId) tokens.push(t);
+              });
+
+              if (tokens.length === 0) {
+                console.log("Aucun token cible (hors expéditeur)");
+                return;
+              }
+
+              const res = await admin.messaging().sendEachForMulticast({
+                tokens,
+                data: {
+                  senderId: String(lastMsg.senderId || ""),
+                  author: String(lastMsg.author || "Membre"),
+                  text: String(lastMsg.text || "")
+                },
+                android: { priority: "high" }
+              });
+              console.log("Envoyé:", res.successCount, "Échecs:", res.failureCount);
+            })().catch((err) => {
+              console.error(err);
+              process.exit(1);
+            });
+          '
+        shell: bash
