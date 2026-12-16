@@ -3349,4 +3349,70 @@ private fun SummaryScreen(
                     )
                 } else {
                     sets.forEachIndexed { idx, item ->
-                        val vol
+                        val vol = item.reps * item.weightKg
+                        val rest = item.restSeconds?.let { " • repos ${it}s" } ?: ""
+                        Text(
+                            "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg (${String.format(Locale.FRANCE, "%.0f", vol)} kg) à ${item.timeStr}$rest",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WhiteText
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = palette.cardSurface
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Exportation & Garmin Connect (.FIT)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = WhiteText
+                )
+                Text(
+                    "L'option Garmin enregistre le .FIT dans Téléchargements/MuscuTracker puis ouvre la page d'importation Garmin Connect.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CreamSurface
+                )
+                OutlinedTextField(
+                    value = recipientEmail,
+                    onValueChange = onEmailChange,
+                    label = { Text("Adresse e-mail destinataire") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                GoldPillButton(
+                    text = "Exporter .FIT (Téléchargements + E-mail)",
+                    enabled = sets.isNotEmpty(),
+                    onClick = onExportAndSendFit,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                CreamSelectorPill(
+                    text = "Sauvegarder dans MuscuTracker & Ouvrir Garmin",
+                    onClick = {
+                        if (sets.isNotEmpty()) {
+                            onExportForGarminAndOpen()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        CreamSelectorPill(
+            text = "Retour à la séance",
+            onClick = onBackToWorkout,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
