@@ -289,9 +289,19 @@ fun GeneralChatScreen(
     }
     val senderId = remember(context) { getOrCreateChatSenderId(context) }
 
-    var authorName by remember(defaultAuthorName) {
+    var authorName by remember {
         mutableStateOf(defaultAuthorName.trim().ifBlank { "Athlète" })
     }
+
+    LaunchedEffect(defaultAuthorName) {
+        val cleanProfileName = defaultAuthorName.trim()
+        if (cleanProfileName.isNotBlank()) {
+            authorName = cleanProfileName
+        } else if (authorName.isBlank()) {
+            authorName = "Athlète"
+        }
+    }
+
     var draftText by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var isSending by remember { mutableStateOf(false) }
@@ -442,3 +452,121 @@ fun GeneralChatScreen(
                         fontWeight = FontWeight.Bold,
                         color = creamSurfaceColor
                     )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(messages, key = { it.id }) { msg ->
+                        val isMine = msg.senderId == senderId
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isMine) goldPillColor else creamSurfaceColor,
+                                border = BorderStroke(1.5.dp, inkBlackColor),
+                                modifier = Modifier.widthIn(max = 310.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = msg.author.ifBlank { "Athlète" },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Black,
+                                            color = inkBlackColor
+                                        )
+                                        Text(
+                                            text = formatChatTime(msg.timestampMs),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = inkBlackColor.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = inkBlackColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = creamSurfaceColor
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { draftText = it.take(400) },
+                    placeholder = { Text("Écrire un message...") },
+                    maxLines = 3,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (draftText.isNotBlank() && !isSending) Color(0xFF16A34A) else Color(0xFF9C9A96),
+                    border = BorderStroke(2.dp, inkBlackColor),
+                    enabled = draftText.isNotBlank() && !isSending,
+                    onClick = {
+                        val cleanBody = draftText.trim()
+                        if (cleanBody.isEmpty()) return@Surface
+                        val cleanAuthor = authorName.trim().ifBlank { "Athlète" }
+                        isSending = true
+                        errorBanner = null
+                        val newMsg = ChatMessage(
+                            id = UUID.randomUUID().toString(),
+                            senderId = senderId,
+                            author = cleanAuthor,
+                            text = cleanBody,
+                            timestampMs = System.currentTimeMillis()
+                        )
+                        scope.launch {
+                            val result = repo.sendMessage(newMsg)
+                            isSending = false
+                            if (result.isSuccess) {
+                                draftText = ""
+                                if (repo.observeMessages() == null) {
+                                    loadMessagesNow()
+                                }
+                            } else {
+                                errorBanner = "Envoi impossible : ${result.exceptionOrNull()?.message ?: "erreur"}"
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (isSending) "..." else "Envoyer",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Black,
+                        color = whiteTextColor,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
