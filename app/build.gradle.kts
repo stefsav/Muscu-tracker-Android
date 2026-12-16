@@ -17,9 +17,31 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        val keystoreFile = System.getenv("MUSCU_KEYSTORE_PATH")?.let { path ->
+            val f = file(path)
+            if (f.exists()) f else file("app/$path")
+        }
+        val storePass = System.getenv("MUSCU_KEYSTORE_PASSWORD")
+        val keyAliasEnv = System.getenv("MUSCU_KEY_ALIAS")
+        val keyPass = System.getenv("MUSCU_KEY_PASSWORD")
+
+        if (keystoreFile != null && keystoreFile.exists() && !storePass.isNullOrBlank() && !keyAliasEnv.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = storePass
+                keyAlias = keyAliasEnv
+                keyPassword = keyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let {
+                signingConfig = it
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
