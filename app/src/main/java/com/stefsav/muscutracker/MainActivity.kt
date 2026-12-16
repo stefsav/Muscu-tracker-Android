@@ -1872,12 +1872,13 @@ fun MuscuTrackerApp(
                     onConsumeRequestedScreen()
                 }
             }
-
-            LaunchedEffect(Unit) {
+             LaunchedEffect(Unit) {
+                registerCurrentFcmToken(context)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 checkingUpdate = true
+
                 val found = fetchAvailableAppUpdate(context)
                 checkingUpdate = false
                 if (found != null) {
