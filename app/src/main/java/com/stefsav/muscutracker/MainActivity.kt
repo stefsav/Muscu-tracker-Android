@@ -2442,6 +2442,14 @@ fun MuscuTrackerApp(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = CreamSurface
                                             )
+                                            if (gymStatus.isAtGym) {
+                                                Text(
+                                                    text = "À la salle • Fitness Park Diderot",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = GoldPill
+                                                )
+                                            }
                                         }
                                     }
 
