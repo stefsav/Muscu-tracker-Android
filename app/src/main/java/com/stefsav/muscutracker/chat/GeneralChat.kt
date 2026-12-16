@@ -1,6 +1,13 @@
 package com.stefsav.muscutracker.chat
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +22,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
@@ -50,6 +60,9 @@ interface GeneralChatRepository {
 private const val CHAT_PREFS_NAME = "muscu_tracker_chat_prefs"
 private const val KEY_DEVICE_SENDER_ID = "chat_device_sender_id"
 private const val KEY_LOCAL_CHAT_JSON = "local_general_chat_messages"
+
+private const val CHAT_NOTIF_CHANNEL_ID = "muscu_tracker_chat_channel"
+private const val KEY_LAST_NOTIFIED_CHAT_TS = "last_notified_chat_timestamp_ms"
 
 fun getOrCreateChatSenderId(context: Context): String {
     val prefs = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
@@ -195,6 +208,67 @@ private fun formatChatTime(timestampMs: Long): String {
     return Instant.ofEpochMilli(timestampMs)
         .atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("HH:mm", Locale.FRANCE))
+}
+
+fun notifyIncomingChatMessage(
+    context: Context,
+    message: ChatMessage,
+    mySenderId: String,
+    mainActivityClass: Class<*>
+) {
+    if (message.senderId == mySenderId || message.text.isBlank()) return
+
+    try {
+        val prefs = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        val lastNotifiedTs = prefs.getLong(KEY_LAST_NOTIFIED_CHAT_TS, 0L)
+        if (message.timestampMs <= lastNotifiedTs) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                CHAT_NOTIF_CHANNEL_ID,
+                "Messages Tchat général",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Notifications lors de la réception d'un message dans le tchat"
+            }
+            nm.createNotificationChannel(channel)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val openIntent = Intent(context, mainActivityClass).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_screen", "chat")
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            message.id.hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val authorLabel = message.author.ifBlank { "Athlète" }
+        val notif = NotificationCompat.Builder(context, CHAT_NOTIF_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("Tchat • $authorLabel")
+            .setContentText(message.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message.text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(message.id.hashCode(), notif)
+        prefs.edit().putLong(KEY_LAST_NOTIFIED_CHAT_TS, message.timestampMs).apply()
+    } catch (_: Exception) {
+    }
 }
 
 @Composable
@@ -368,121 +442,3 @@ fun GeneralChatScreen(
                         fontWeight = FontWeight.Bold,
                         color = creamSurfaceColor
                     )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(messages, key = { it.id }) { msg ->
-                        val isMine = msg.senderId == senderId
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isMine) goldPillColor else creamSurfaceColor,
-                                border = BorderStroke(1.5.dp, inkBlackColor),
-                                modifier = Modifier.widthIn(max = 310.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = msg.author.ifBlank { "Athlète" },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Black,
-                                            color = inkBlackColor
-                                        )
-                                        Text(
-                                            text = formatChatTime(msg.timestampMs),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = inkBlackColor.copy(alpha = 0.7f)
-                                        )
-                                    }
-                                    Text(
-                                        text = msg.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = inkBlackColor
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = creamSurfaceColor
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = draftText,
-                    onValueChange = { draftText = it.take(400) },
-                    placeholder = { Text("Écrire un message...") },
-                    maxLines = 3,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (draftText.isNotBlank() && !isSending) Color(0xFF16A34A) else Color(0xFF9C9A96),
-                    border = BorderStroke(2.dp, inkBlackColor),
-                    enabled = draftText.isNotBlank() && !isSending,
-                    onClick = {
-                        val cleanBody = draftText.trim()
-                        if (cleanBody.isEmpty()) return@Surface
-                        val cleanAuthor = authorName.trim().ifBlank { "Athlète" }
-                        isSending = true
-                        errorBanner = null
-                        val newMsg = ChatMessage(
-                            id = UUID.randomUUID().toString(),
-                            senderId = senderId,
-                            author = cleanAuthor,
-                            text = cleanBody,
-                            timestampMs = System.currentTimeMillis()
-                        )
-                        scope.launch {
-                            val result = repo.sendMessage(newMsg)
-                            isSending = false
-                            if (result.isSuccess) {
-                                draftText = ""
-                                if (repo.observeMessages() == null) {
-                                    loadMessagesNow()
-                                }
-                            } else {
-                                errorBanner = "Envoi impossible : ${result.exceptionOrNull()?.message ?: "erreur"}"
-                            }
-                        }
-                    }
-                ) {
-                    Text(
-                        text = if (isSending) "..." else "Envoyer",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Black,
-                        color = whiteTextColor,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
-                }
-            }
-        }
-    }
-}
