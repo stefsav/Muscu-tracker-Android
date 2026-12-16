@@ -11,14 +11,25 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ServerValue
+import com.google.firebase.database.ValueEventListener
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.stefsav.muscutracker.MainActivity
 
-
 private const val FCM_TOKENS_NODE = "fcm_tokens"
+private const val PRESENCE_NODE = "presence"
+
+data class OnlineUser(
+    val senderId: String,
+    val author: String,
+    val online: Boolean,
+    val lastSeen: Long
+)
 
 fun registerCurrentFcmToken(context: Context) {
     val senderId = getOrCreateChatSenderId(context)
@@ -42,6 +53,81 @@ private fun saveFcmTokenToDatabase(senderId: String, token: String) {
             .setValue(payload)
     } catch (_: Exception) {
     }
+}
+
+fun registerUserPresence(context: Context, author: String) {
+    try {
+        val senderId = getOrCreateChatSenderId(context)
+        val cleanAuthor = author.trim().ifBlank { "Membre" }
+        val userRef = FirebaseDatabase.getInstance()
+            .getReference(PRESENCE_NODE)
+            .child(senderId)
+
+        val onlinePayload = mapOf(
+            "author" to cleanAuthor,
+            "online" to true,
+            "lastSeen" to ServerValue.TIMESTAMP
+        )
+
+        val offlinePayload = mapOf(
+            "author" to cleanAuthor,
+            "online" to false,
+            "lastSeen" to ServerValue.TIMESTAMP
+        )
+
+        userRef.onDisconnect().setValue(offlinePayload)
+        userRef.setValue(onlinePayload)
+    } catch (_: Exception) {
+    }
+}
+
+fun observeOnlineUsers(
+    maxInactiveMillis: Long = 2 * 60 * 1000L,
+    onUsersChanged: (List<OnlineUser>) -> Unit
+): ValueEventListener {
+    val ref = FirebaseDatabase.getInstance().getReference(PRESENCE_NODE)
+    val listener = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+            val now = System.currentTimeMillis()
+            val list = mutableListOf<OnlineUser>()
+
+            for (child in snapshot.children) {
+                val id = child.key.orEmpty()
+                if (id.isBlank()) continue
+
+                val author = child.child("author").getValue(String::class.java)
+                    ?.trim()
+                    ?.ifBlank { "Membre" }
+                    ?: "Membre"
+                val onlineFlag = child.child("online").getValue(Boolean::class.java) ?: false
+                val lastSeen = child.child("lastSeen").getValue(Long::class.java) ?: 0L
+
+                val isActuallyOnline = onlineFlag && (lastSeen == 0L || (now - lastSeen) <= maxInactiveMillis)
+                if (isActuallyOnline) {
+                    list.add(
+                        OnlineUser(
+                            senderId = id,
+                            author = author,
+                            online = true,
+                            lastSeen = lastSeen
+                        )
+                    )
+                }
+            }
+
+            onUsersChanged(list.sortedBy { it.author.lowercase() })
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+        }
+    }
+
+    ref.addValueEventListener(listener)
+    return listener
+}
+
+fun removeOnlineUsersListener(listener: ValueEventListener) {
+    FirebaseDatabase.getInstance().getReference(PRESENCE_NODE).removeEventListener(listener)
 }
 
 class ChatFirebaseMessagingService : FirebaseMessagingService() {
