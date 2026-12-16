@@ -71,8 +71,11 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
 import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
 import com.stefsav.muscutracker.chat.GeneralChatScreen
+import com.stefsav.muscutracker.chat.OnlineUsersBanner
 import com.stefsav.muscutracker.chat.getOrCreateChatSenderId
 import com.stefsav.muscutracker.chat.notifyIncomingChatMessage
+import com.stefsav.muscutracker.chat.registerCurrentFcmToken
+import com.stefsav.muscutracker.chat.registerUserPresence
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
@@ -93,8 +96,6 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
-import com.stefsav.muscutracker.chat.registerCurrentFcmToken
-
 
 private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"
 private const val GARMIN_SUBFOLDER = "MuscuTracker"
@@ -1868,14 +1869,19 @@ fun MuscuTrackerApp(
             var initialChatBaselineDone by remember { mutableStateOf(false) }
             var gymStatus by remember { mutableStateOf(GymPresenceStatus(isAtGym = false)) }
 
+            var profile by remember { mutableStateOf(loadUserProfile(context)) }
+            var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
+
             LaunchedEffect(requestedScreen) {
                 if (!requestedScreen.isNullOrBlank()) {
                     currentScreen = requestedScreen
                     onConsumeRequestedScreen()
                 }
             }
-             LaunchedEffect(Unit) {
+
+            LaunchedEffect(Unit) {
                 registerCurrentFcmToken(context)
+                registerUserPresence(context, profile.firstName)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
@@ -1931,9 +1937,6 @@ fun MuscuTrackerApp(
                     }
                 }
             }
-
-            var profile by remember { mutableStateOf(loadUserProfile(context)) }
-            var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
 
             var sessionName by remember { mutableStateOf(restored?.sessionName ?: "Séance Muscu") }
             var sessionDateStr by remember { mutableStateOf(restored?.sessionDateStr ?: currentDateShortString()) }
@@ -2267,6 +2270,7 @@ fun MuscuTrackerApp(
                                 saveUserProfile(context, updated)
                                 profile = updated
                                 profileConfigured = true
+                                registerUserPresence(context, updated.firstName)
                                 currentScreen = "workout"
                                 Toast.makeText(context, "Profil enregistré", Toast.LENGTH_SHORT).show()
                             },
@@ -2380,16 +2384,32 @@ fun MuscuTrackerApp(
                     }
 
                     "chat" -> {
-                        GeneralChatScreen(
-                            defaultAuthorName = profile.firstName,
-                            cardSurfaceColor = palette.cardSurface,
-                            creamSurfaceColor = CreamSurface,
-                            goldPillColor = GoldPill,
-                            inkBlackColor = InkBlack,
-                            whiteTextColor = WhiteText,
-                            onBackToWorkout = { currentScreen = "workout" },
-                            repository = chatRepository
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = CreamSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                OnlineUsersBanner()
+                            }
+                            GeneralChatScreen(
+                                defaultAuthorName = profile.firstName,
+                                cardSurfaceColor = palette.cardSurface,
+                                creamSurfaceColor = CreamSurface,
+                                goldPillColor = GoldPill,
+                                inkBlackColor = InkBlack,
+                                whiteTextColor = WhiteText,
+                                onBackToWorkout = { currentScreen = "workout" },
+                                repository = chatRepository
+                            )
+                        }
                     }
 
                     "guide" -> {
@@ -2479,6 +2499,16 @@ fun MuscuTrackerApp(
                                             )
                                         }
                                     }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = CreamSurface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { currentScreen = "chat" }
+                                ) {
+                                    OnlineUsersBanner()
                                 }
 
                                 Surface(
