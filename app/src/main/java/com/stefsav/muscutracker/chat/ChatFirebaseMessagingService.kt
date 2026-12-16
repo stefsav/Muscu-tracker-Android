@@ -11,15 +11,45 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.stefsav.muscutracker.MainActivity
+
+private const val FCM_TOKENS_NODE = "fcm_tokens"
+
+fun registerCurrentFcmToken(context: Context) {
+    val senderId = getOrCreateChatSenderId(context)
+    FirebaseMessaging.getInstance().token
+        .addOnSuccessListener { token ->
+            if (!token.isNullOrBlank()) {
+                saveFcmTokenToDatabase(senderId, token)
+            }
+        }
+}
+
+private fun saveFcmTokenToDatabase(senderId: String, token: String) {
+    try {
+        val payload = mapOf(
+            "token" to token,
+            "updatedAt" to System.currentTimeMillis()
+        )
+        FirebaseDatabase.getInstance()
+            .getReference(FCM_TOKENS_NODE)
+            .child(senderId)
+            .setValue(payload)
+    } catch (_: Exception) {
+    }
+}
 
 class ChatFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        // On enregistrera ce token côté Firebase à l'étape suivante
+        if (token.isNotBlank()) {
+            saveFcmTokenToDatabase(getOrCreateChatSenderId(this), token)
+        }
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -29,7 +59,6 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
         val mySenderId = getOrCreateChatSenderId(this)
         val senderId = data["senderId"].orEmpty()
 
-        // Ne pas notifier si le message vient de cet appareil
         if (senderId.isNotBlank() && senderId == mySenderId) return
 
         val title = data["author"]?.takeIf { it.isNotBlank() }
