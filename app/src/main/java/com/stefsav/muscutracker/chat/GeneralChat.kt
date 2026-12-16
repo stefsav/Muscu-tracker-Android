@@ -41,13 +41,10 @@ data class ChatMessage(
     val timestampMs: Long
 )
 
-class FirebaseGeneralChatRepository(
-    private val roomPath: String = "general_chat_messages",
-    private val databaseUrl: String = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
-) : GeneralChatRepository {
-
-    private val dbRef = FirebaseDatabase.getInstance(databaseUrl).getReference(roomPath)
-
+interface GeneralChatRepository {
+    suspend fun fetchMessages(): List<ChatMessage>
+    suspend fun sendMessage(message: ChatMessage): Result<Unit>
+    fun observeMessages(): Flow<List<ChatMessage>>? = null
 }
 
 private const val CHAT_PREFS_NAME = "muscu_tracker_chat_prefs"
@@ -117,10 +114,11 @@ class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepo
 }
 
 class FirebaseGeneralChatRepository(
-    private val roomPath: String = "general_chat_messages"
+    private val roomPath: String = "general_chat_messages",
+    private val databaseUrl: String = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
 ) : GeneralChatRepository {
 
-    private val dbRef = FirebaseDatabase.getInstance().getReference(roomPath)
+    private val dbRef = FirebaseDatabase.getInstance(databaseUrl).getReference(roomPath)
 
     override suspend fun fetchMessages(): List<ChatMessage> {
         return try {
@@ -212,7 +210,7 @@ fun GeneralChatScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val repo = remember(context, repository) {
+    val repo: GeneralChatRepository = remember(context, repository) {
         repository ?: LocalGeneralChatRepository(context)
     }
     val senderId = remember(context) { getOrCreateChatSenderId(context) }
@@ -226,17 +224,22 @@ fun GeneralChatScreen(
     var errorBanner by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
+    suspend fun loadMessagesNow() {
+        try {
+            val fetched = repo.fetchMessages()
+            messages = fetched
+            errorBanner = null
+            if (fetched.isNotEmpty()) {
+                listState.animateScrollToItem(fetched.lastIndex)
+            }
+        } catch (e: Exception) {
+            errorBanner = "Lecture impossible : ${e.message ?: "erreur réseau"}"
+        }
+    }
+
     fun reloadMessages() {
         scope.launch {
-            try {
-                messages = repo.fetchMessages()
-                errorBanner = null
-                if (messages.isNotEmpty()) {
-                    listState.animateScrollToItem(messages.lastIndex)
-                }
-            } catch (e: Exception) {
-                errorBanner = "Lecture impossible : ${e.message ?: "erreur réseau"}"
-            }
+            loadMessagesNow()
         }
     }
 
@@ -255,10 +258,10 @@ fun GeneralChatScreen(
                 }
             } catch (e: Exception) {
                 errorBanner = "Connexion temps réel interrompue : ${e.message ?: "erreur"}"
-                reloadMessages()
+                loadMessagesNow()
             }
         } else {
-            reloadMessages()
+            loadMessagesNow()
         }
     }
 
@@ -463,7 +466,7 @@ fun GeneralChatScreen(
                             if (result.isSuccess) {
                                 draftText = ""
                                 if (repo.observeMessages() == null) {
-                                    reloadMessages()
+                                    loadMessagesNow()
                                 }
                             } else {
                                 errorBanner = "Envoi impossible : ${result.exceptionOrNull()?.message ?: "erreur"}"
