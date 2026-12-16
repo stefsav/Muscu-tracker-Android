@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1009645668113",
+    "project_id": "muscu-tracker-4ba18",
+    "storage_bucket": "muscu-tracker-4ba18.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1009645668113:android:85de7f52c131f56608eeb0",
+        "android_client_info": {
+          "package_name": "com.stefsav.muscutracker"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBK-tXKJfXZHbJPYaagf8Qgs1EWSXLEn3g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
