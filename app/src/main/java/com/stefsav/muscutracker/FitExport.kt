@@ -23,6 +23,7 @@ import java.util.Date
 import com.garmin.fit.File as FitFileType
 
 private const val MS_PER_REP = 3000L
+private const val ACTIVE_SEC_PER_REP = 3.5
 
 data class UserProfile(
     val firstName: String = "",
@@ -48,14 +49,27 @@ fun estimateWorkoutCalories(
     val bmrPerDay = (10.0 * weight) + (6.25 * height) - (5.0 * age) + sexOffset
     val bmrPerHour = (bmrPerDay / 24.0).coerceAtLeast(45.0)
 
-    // Durée active estimée + légère modulation selon l'intensité/volume des séries
-    val totalActiveSeconds = sets.sumOf { (it.reps * MS_PER_REP) / 1000.0 }
-    val activeHours = totalActiveSeconds / 3600.0
+    val totalReps = sets.sumOf { it.reps }
     val totalVolume = sets.sumOf { it.reps * it.weightKg }
-    val intensityFactor = (4.2 + (totalVolume / 10000.0).coerceAtMost(1.8)) / 1.5
 
-    val kcal = bmrPerHour * activeHours * intensityFactor
-    return kcal.toInt().coerceAtLeast(1)
+    // 1. Dépense sur le temps actif estimé (MET musculation ~ 4.2 à 5.8)
+    val activeHours = (totalReps * ACTIVE_SEC_PER_REP) / 3600.0
+    val volumeBonusMet = (totalVolume / 8000.0).coerceAtMost(1.6)
+    val liftingMet = 4.2 + volumeBonusMet // équivalent ~4.2 à 5.8 METs
+    val activeKcal = bmrPerHour * activeHours * (liftingMet / 1.0)
+
+    // 2. Récupération active / effort global sur la fenêtre de séance (plafonnée à 2h30)
+    val firstMillis = sets.first().timeMillis
+    val lastMillis = sets.last().timeMillis
+    val spanHours = ((lastMillis - firstMillis).coerceAtLeast(0L) / 3_600_000.0).coerceAtMost(2.5)
+    val recoveryHours = (spanHours - activeHours).coerceAtLeast(0.0)
+    val recoveryKcal = bmrPerHour * recoveryHours * 0.45
+
+    // 3. Petit terme lié au travail mécanique (volume déplacé en kg)
+    val mechanicalWorkKcal = (totalVolume / 1000.0) * 3.5
+
+    val totalKcal = activeKcal + recoveryKcal + mechanicalWorkKcal
+    return totalKcal.toInt().coerceAtLeast(1)
 }
 
 private fun fitCategory(exercise: String): Int = when (exercise) {
