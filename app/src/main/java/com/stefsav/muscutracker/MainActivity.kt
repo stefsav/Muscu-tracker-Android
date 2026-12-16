@@ -69,6 +69,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
+import com.stefsav.muscutracker.chat.GeneralChatScreen
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
@@ -2071,6 +2072,14 @@ fun MuscuTrackerApp() {
                                 }
                             )
                             NavigationDrawerItem(
+                                label = { Text("Tchat général", fontWeight = FontWeight.Bold, color = InkBlack) },
+                                selected = currentScreen == "chat",
+                                onClick = {
+                                    currentScreen = "chat"
+                                    scope.launch { drawerState.close() }
+                                }
+                            )
+                            NavigationDrawerItem(
                                 label = { Text("Mode d'emploi", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "guide",
                                 onClick = {
@@ -2289,6 +2298,18 @@ fun MuscuTrackerApp() {
                                     Toast.makeText(context, "Erreur génération .FIT : ${e.message}", Toast.LENGTH_LONG).show()
                                 }
                             },
+                            onBackToWorkout = { currentScreen = "workout" }
+                        )
+                    }
+
+                    "chat" -> {
+                        GeneralChatScreen(
+                            defaultAuthorName = profile.firstName,
+                            cardSurfaceColor = palette.cardSurface,
+                            creamSurfaceColor = CreamSurface,
+                            goldPillColor = GoldPill,
+                            inkBlackColor = InkBlack,
+                            whiteTextColor = WhiteText,
                             onBackToWorkout = { currentScreen = "workout" }
                         )
                     }
