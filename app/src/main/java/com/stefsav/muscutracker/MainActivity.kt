@@ -69,6 +69,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
+import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
 import com.stefsav.muscutracker.chat.GeneralChatScreen
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
@@ -1789,6 +1790,7 @@ fun MuscuTrackerApp() {
 
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
+    val chatRepository = remember { FirebaseGeneralChatRepository() }
 
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -2310,7 +2312,8 @@ fun MuscuTrackerApp() {
                             goldPillColor = GoldPill,
                             inkBlackColor = InkBlack,
                             whiteTextColor = WhiteText,
-                            onBackToWorkout = { currentScreen = "workout" }
+                            onBackToWorkout = { currentScreen = "workout" },
+                            repository = chatRepository
                         )
                     }
 
@@ -3084,260 +3087,4 @@ private fun ProfileScreen(
 }
 
 @Composable
-private fun SummaryScreen(
-    profile: UserProfile,
-    profileConfigured: Boolean,
-    palette: AppPalette,
-    onOpenProfile: () -> Unit,
-    sessionName: String,
-    onSessionNameChange: (String) -> Unit,
-    sessionDateStr: String,
-    startTime: String?,
-    endTime: String?,
-    sets: List<SetEntry>,
-    totalVolumeKg: Double,
-    estimatedCalories: Int,
-    totalTimeSec: Int,
-    workTimeSec: Int,
-    pauseTimeSec: Int,
-    recipientEmail: String,
-    onEmailChange: (String) -> Unit,
-    onShareImageFormat: (ShareFormat) -> Unit,
-    onExportAndSendFit: () -> Unit,
-    onExportForGarminAndOpen: () -> Unit,
-    onBackToWorkout: () -> Unit
-) {
-    var selectedFormat by remember { mutableStateOf(ShareFormat.STORY) }
-    val totalReps = sets.sumOf { it.reps }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ProfileAvatarBadge(
-                firstName = profile.firstName,
-                avatarPath = profile.avatarPath,
-                onClick = {}
-            )
-            Column {
-                Text(
-                    sessionName.ifBlank { "Compte rendu de séance" },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Black,
-                    color = WhiteText
-                )
-                Text(
-                    "$sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CreamSurface
-                )
-            }
-        }
-
-        if (!profileConfigured) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = CreamSurface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenProfile)
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Profil non renseigné : complète poids, taille et âge pour une meilleure comptabilité des calories.",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = InkBlack,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Profil",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Black,
-                        color = palette.accentText
-                    )
-                }
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = CreamSurface
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                OutlinedTextField(
-                    value = sessionName,
-                    onValueChange = onSessionNameChange,
-                    label = { Text("Nom de la séance") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Date & heures : $sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
-                Text("Séries : ${sets.size}  •  Répétitions : $totalReps", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
-                Text(
-                    "Poids / Volume total : ${String.format(Locale.FRANCE, "%.1f", totalVolumeKg)} kg",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
-                    color = InkBlack
-                )
-                Text(
-                    "Calories estimées : $estimatedCalories kcal",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
-                    color = InkBlack
-                )
-                Text("Temps complet : ${formatDurationHms(totalTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
-                Text("Temps de travail : ${formatDurationHms(workTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
-                Text("Temps de repos : ${formatDurationHms(pauseTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = palette.cardSurface
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "Partager l'image de séance",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WhiteText
-                )
-                Text(
-                    "Choisis le format puis génère l'image avec photo ronde en haut, bandeau Muscu Tracker et statistiques.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CreamSurface
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShareFormat.entries.forEach { fmt ->
-                        FilterChip(
-                            selected = selectedFormat == fmt,
-                            onClick = { selectedFormat = fmt },
-                            label = { Text(fmt.label) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                GoldPillButton(
-                    text = "Partager (${selectedFormat.label})",
-                    onClick = { onShareImageFormat(selectedFormat) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = palette.cardSurface
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    "Détail des séries",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WhiteText
-                )
-                if (sets.isEmpty()) {
-                    Text(
-                        "Aucune série enregistrée.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = CreamSurface
-                    )
-                } else {
-                    sets.forEachIndexed { idx, item ->
-                        val vol = item.reps * item.weightKg
-                        val rest = item.restSeconds?.let { " • repos ${it}s" } ?: ""
-                        Text(
-                            "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg (${String.format(Locale.FRANCE, "%.0f", vol)} kg) à ${item.timeStr}$rest",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WhiteText
-                        )
-                    }
-                }
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = palette.cardSurface
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "Exportation & Garmin Connect (.FIT)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WhiteText
-                )
-                Text(
-                    "L'option Garmin enregistre le .FIT dans Téléchargements/MuscuTracker puis ouvre la page d'importation Garmin Connect.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CreamSurface
-                )
-                OutlinedTextField(
-                    value = recipientEmail,
-                    onValueChange = onEmailChange,
-                    label = { Text("Adresse e-mail destinataire") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                GoldPillButton(
-                    text = "Exporter .FIT (Téléchargements + E-mail)",
-                    enabled = sets.isNotEmpty(),
-                    onClick = onExportAndSendFit,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                CreamSelectorPill(
-                    text = "Sauvegarder dans MuscuTracker & Ouvrir Garmin",
-                    onClick = {
-                        if (sets.isNotEmpty()) {
-                            onExportForGarminAndOpen()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        CreamSelectorPill(
-            text = "Retour à la séance",
-            onClick = onBackToWorkout,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-    }
-}
+private fun Summary
