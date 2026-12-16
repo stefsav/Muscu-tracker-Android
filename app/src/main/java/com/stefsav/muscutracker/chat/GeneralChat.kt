@@ -15,7 +15,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -35,6 +44,7 @@ data class ChatMessage(
 interface GeneralChatRepository {
     suspend fun fetchMessages(): List<ChatMessage>
     suspend fun sendMessage(message: ChatMessage): Result<Unit>
+    fun observeMessages(): Flow<List<ChatMessage>>? = null
 }
 
 private const val CHAT_PREFS_NAME = "muscu_tracker_chat_prefs"
@@ -103,6 +113,82 @@ class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepo
     }
 }
 
+class FirebaseGeneralChatRepository(
+    private val roomPath: String = "general_chat_messages"
+) : GeneralChatRepository {
+
+    private val dbRef = FirebaseDatabase.getInstance().getReference(roomPath)
+
+    override suspend fun fetchMessages(): List<ChatMessage> {
+        return try {
+            val snapshot = dbRef.orderByChild("timestampMs").limitToLast(100).get().await()
+            parseMessagesSnapshot(snapshot)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override suspend fun sendMessage(message: ChatMessage): Result<Unit> {
+        return try {
+            val cleanText = message.text.trim().take(400)
+            if (cleanText.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Message vide"))
+            }
+            val payload = mapOf(
+                "id" to message.id,
+                "senderId" to message.senderId,
+                "author" to message.author.trim().ifBlank { "Athlète" }.take(28),
+                "text" to cleanText,
+                "timestampMs" to message.timestampMs
+            )
+            dbRef.child(message.id).setValue(payload).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override fun observeMessages(): Flow<List<ChatMessage>> = callbackFlow {
+        val query = dbRef.orderByChild("timestampMs").limitToLast(100)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                trySend(parseMessagesSnapshot(snapshot))
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                close(error.toException())
+            }
+        }
+        query.addValueEventListener(listener)
+        awaitClose { query.removeEventListener(listener) }
+    }
+
+    private fun parseMessagesSnapshot(snapshot: DataSnapshot): List<ChatMessage> {
+        val list = mutableListOf<ChatMessage>()
+        for (child in snapshot.children) {
+            val id = child.child("id").getValue(String::class.java) ?: child.key ?: continue
+            val senderId = child.child("senderId").getValue(String::class.java).orEmpty()
+            val author = child.child("author").getValue(String::class.java)
+                .orEmpty()
+                .ifBlank { "Athlète" }
+            val text = child.child("text").getValue(String::class.java).orEmpty()
+            val ts = child.child("timestampMs").getValue(Long::class.java) ?: 0L
+            if (text.isNotBlank()) {
+                list.add(
+                    ChatMessage(
+                        id = id,
+                        senderId = senderId,
+                        author = author,
+                        text = text,
+                        timestampMs = ts
+                    )
+                )
+            }
+        }
+        return list.sortedBy { it.timestampMs }
+    }
+}
+
 private fun formatChatTime(timestampMs: Long): String {
     if (timestampMs <= 0L) return ""
     return Instant.ofEpochMilli(timestampMs)
@@ -139,15 +225,38 @@ fun GeneralChatScreen(
 
     fun reloadMessages() {
         scope.launch {
-            messages = repo.fetchMessages()
-            if (messages.isNotEmpty()) {
-                listState.animateScrollToItem(messages.lastIndex)
+            try {
+                messages = repo.fetchMessages()
+                errorBanner = null
+                if (messages.isNotEmpty()) {
+                    listState.animateScrollToItem(messages.lastIndex)
+                }
+            } catch (e: Exception) {
+                errorBanner = "Lecture impossible : ${e.message ?: "erreur réseau"}"
             }
         }
     }
 
     LaunchedEffect(repo) {
-        reloadMessages()
+        val liveFlow = repo.observeMessages()
+        if (liveFlow != null) {
+            try {
+                liveFlow.collectLatest { updated ->
+                    val hadNewMessage = updated.size > messages.size ||
+                        updated.lastOrNull()?.id != messages.lastOrNull()?.id
+                    messages = updated
+                    errorBanner = null
+                    if (hadNewMessage && updated.isNotEmpty()) {
+                        listState.animateScrollToItem(updated.lastIndex)
+                    }
+                }
+            } catch (e: Exception) {
+                errorBanner = "Connexion temps réel interrompue : ${e.message ?: "erreur"}"
+                reloadMessages()
+            }
+        } else {
+            reloadMessages()
+        }
     }
 
     Column(
@@ -350,7 +459,9 @@ fun GeneralChatScreen(
                             isSending = false
                             if (result.isSuccess) {
                                 draftText = ""
-                                reloadMessages()
+                                if (repo.observeMessages() == null) {
+                                    reloadMessages()
+                                }
                             } else {
                                 errorBanner = "Envoi impossible : ${result.exceptionOrNull()?.message ?: "erreur"}"
                             }
