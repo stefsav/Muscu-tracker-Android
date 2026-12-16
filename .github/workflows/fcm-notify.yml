@@ -67,12 +67,21 @@ jobs:
 
               const res = await admin.messaging().sendEachForMulticast({
                 tokens,
+                notification: {
+                  title: `Tchat • ${String(lastMsg.author || "Membre")}`,
+                  body: String(lastMsg.text || "")
+                },
                 data: {
                   senderId: String(lastMsg.senderId || ""),
                   author: String(lastMsg.author || "Membre"),
                   text: String(lastMsg.text || "")
                 },
-                android: { priority: "high" }
+                android: {
+                  priority: "high",
+                  notification: {
+                    channelId: "muscu_tracker_chat_channel"
+                  }
+                }
               });
               console.log("Envoyé:", res.successCount, "Échecs:", res.failureCount);
             })().catch((err) => {
