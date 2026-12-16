@@ -21,8 +21,11 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.stefsav.muscutracker.MainActivity
 
+private const val FIREBASE_DB_URL = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
 private const val FCM_TOKENS_NODE = "fcm_tokens"
 private const val PRESENCE_NODE = "presence"
+
+private fun dbInstance(): FirebaseDatabase = FirebaseDatabase.getInstance(FIREBASE_DB_URL)
 
 data class OnlineUser(
     val senderId: String,
@@ -47,7 +50,7 @@ private fun saveFcmTokenToDatabase(senderId: String, token: String) {
             "token" to token,
             "updatedAt" to System.currentTimeMillis()
         )
-        FirebaseDatabase.getInstance()
+        dbInstance()
             .getReference(FCM_TOKENS_NODE)
             .child(senderId)
             .setValue(payload)
@@ -59,7 +62,7 @@ fun registerUserPresence(context: Context, author: String) {
     try {
         val senderId = getOrCreateChatSenderId(context)
         val cleanAuthor = author.trim().ifBlank { "Membre" }
-        val userRef = FirebaseDatabase.getInstance()
+        val userRef = dbInstance()
             .getReference(PRESENCE_NODE)
             .child(senderId)
 
@@ -85,7 +88,7 @@ fun observeOnlineUsers(
     maxInactiveMillis: Long = 2 * 60 * 1000L,
     onUsersChanged: (List<OnlineUser>) -> Unit
 ): ValueEventListener {
-    val ref = FirebaseDatabase.getInstance().getReference(PRESENCE_NODE)
+    val ref = dbInstance().getReference(PRESENCE_NODE)
     val listener = object : ValueEventListener {
         override fun onDataChange(snapshot: DataSnapshot) {
             val now = System.currentTimeMillis()
@@ -127,7 +130,7 @@ fun observeOnlineUsers(
 }
 
 fun removeOnlineUsersListener(listener: ValueEventListener) {
-    FirebaseDatabase.getInstance().getReference(PRESENCE_NODE).removeEventListener(listener)
+    dbInstance().getReference(PRESENCE_NODE).removeEventListener(listener)
 }
 
 class ChatFirebaseMessagingService : FirebaseMessagingService() {
