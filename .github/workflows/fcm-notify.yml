@@ -1,4 +1,4 @@
-Name: Notify Chat via FCM
+name: Notify Chat via FCM
 
 on:
   workflow_dispatch:
