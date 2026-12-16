@@ -17,6 +17,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.stefsav.muscutracker.MainActivity
 
+
 private const val FCM_TOKENS_NODE = "fcm_tokens"
 
 fun registerCurrentFcmToken(context: Context) {
