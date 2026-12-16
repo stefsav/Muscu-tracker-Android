@@ -2903,10 +2903,9 @@ fun MuscuTrackerApp(
                                         )
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    if (!sessionTimerRunning) {
                                         GreenPillButton(
                                             text = "Démarrer la série",
-                                            enabled = !sessionTimerRunning,
                                             onClick = {
                                                 val nowMillis = System.currentTimeMillis()
                                                 if (startTime == null) {
@@ -2929,11 +2928,11 @@ fun MuscuTrackerApp(
                                                 persistCurrentState()
                                                 TodaySessionsWidgetUpdater.refresh(context)
                                             },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth()
                                         )
-
+                                    } else {
                                         RedPillButton(
-                                            text = "Stop la série",
+                                            text = "Terminer la série",
                                             onClick = {
                                                 val reps = repsText.toIntOrNull()
                                                 val weight = weightText.replace(",", ".").toDoubleOrNull()
@@ -2983,7 +2982,7 @@ fun MuscuTrackerApp(
                                                     ).show()
                                                 }
                                             },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     }
 
@@ -3124,7 +3123,7 @@ private fun GuideScreen(
                     color = InkBlack
                 )
                 Text(
-                    "3. Rouge — Stop la série : saisit répétitions et poids, enregistre la série, arrête le chrono de travail et démarre le repos.",
+                    "3. Rouge — Terminer la série : saisit répétitions et poids, enregistre la série, arrête le chrono de travail et démarre le repos.",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = InkBlack
