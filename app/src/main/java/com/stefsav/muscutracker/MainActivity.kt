@@ -248,6 +248,18 @@ private val exercisesByMuscle: Map<String, List<String>> = mapOf(
 )
 
 private val muscles = exercisesByMuscle.keys.toList()
+private val repOptions = (1..30).map { it.toString() }
+private val weightOptions = (0..100 step 5).map { it.toString() }
+
+private fun formatWeightDisplay(weightText: String): String {
+    if (weightText.isBlank()) return "—"
+    val parsed = weightText.replace(",", ".").toDoubleOrNull() ?: return weightText
+    return if (parsed % 1.0 == 0.0) {
+        parsed.toInt().toString()
+    } else {
+        String.format(Locale.FRANCE, "%.1f", parsed)
+    }
+}
 
 private val jjMmAaFormatter = DateTimeFormatter.ofPattern("dd MM yy", Locale.FRANCE)
 
@@ -1738,11 +1750,13 @@ private fun CreamSelectorPill(
 }
 
 @Composable
-private fun MaquetteStatBox(
+private fun RepsDropdownBox(
     label: String,
     value: String,
-    onValueChange: (String) -> Unit,
-    keyboardType: KeyboardType,
+    options: List<String>,
+    expanded: Boolean,
+    onExpandChange: (Boolean) -> Unit,
+    onSelect: (String) -> Unit,
     innerColor: Color,
     modifier: Modifier = Modifier
 ) {
@@ -1762,39 +1776,162 @@ private fun MaquetteStatBox(
                 fontWeight = FontWeight.Bold,
                 color = InkBlack
             )
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = innerColor
-            ) {
-                Box(
-                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onExpandChange(true) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = innerColor
                 ) {
-                    if (value.isEmpty()) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val display = value.ifBlank { "—" }
                         Text(
-                            text = "0",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Black,
-                            color = GoldPill.copy(alpha = 0.45f),
-                            textAlign = TextAlign.Center
+                            text = display,
+                            style = TextStyle(
+                                fontFamily = VaselineFontFamily,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 31.sp,
+                                color = if (value.isBlank()) GoldPill.copy(alpha = 0.45f) else GoldPill,
+                                textAlign = TextAlign.Center
+                            )
                         )
                     }
-                    BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = VaselineFontFamily,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 31.sp,
-                            color = GoldPill,
-                            textAlign = TextAlign.Center
-                        ),
-                        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                        cursorBrush = SolidColor(GoldPill),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                }
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { onExpandChange(false) },
+                    containerColor = CreamSurface
+                ) {
+                    options.forEach { option ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = option,
+                                    fontWeight = FontWeight.Bold,
+                                    color = InkBlack
+                                )
+                            },
+                            onClick = {
+                                onSelect(option)
+                                onExpandChange(false)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeightDropdownPlusBox(
+    label: String,
+    value: String,
+    options: List<String>,
+    expanded: Boolean,
+    onExpandChange: (Boolean) -> Unit,
+    onSelect: (String) -> Unit,
+    onAddHalfStep: () -> Unit,
+    innerColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = CreamSurface
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = InkBlack
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onExpandChange(true) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = innerColor
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = formatWeightDisplay(value),
+                                style = TextStyle(
+                                    fontFamily = VaselineFontFamily,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 31.sp,
+                                    color = if (value.isBlank()) GoldPill.copy(alpha = 0.45f) else GoldPill,
+                                    textAlign = TextAlign.Center
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { onExpandChange(false) },
+                        containerColor = CreamSurface
+                    ) {
+                        options.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "$option kg",
+                                        fontWeight = FontWeight.Bold,
+                                        color = InkBlack
+                                    )
+                                },
+                                onClick = {
+                                    onSelect(option)
+                                    onExpandChange(false)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .size(width = 46.dp, height = 52.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onAddHalfStep),
+                    shape = RoundedCornerShape(10.dp),
+                    color = GoldPill,
+                    border = BorderStroke(2.dp, InkBlack)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "+",
+                            style = TextStyle(
+                                fontFamily = VaselineFontFamily,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 28.sp,
+                                color = InkBlack,
+                                textAlign = TextAlign.Center
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -1962,7 +2099,9 @@ fun MuscuTrackerApp(
             var exerciseMenuOpen by remember { mutableStateOf(false) }
 
             var repsText by remember { mutableStateOf("") }
+            var repsMenuOpen by remember { mutableStateOf(false) }
             var weightText by remember { mutableStateOf("") }
+            var weightMenuOpen by remember { mutableStateOf(false) }
 
             var pauseStartMillis by remember { mutableStateOf(restored?.pauseStartMillis) }
             var pauseRunning by remember { mutableStateOf(restored?.pauseRunning ?: false) }
@@ -2737,19 +2876,28 @@ fun MuscuTrackerApp(
                                     }
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        MaquetteStatBox(
+                                        RepsDropdownBox(
                                             label = "Répétitions",
                                             value = repsText,
-                                            onValueChange = { repsText = it },
-                                            keyboardType = KeyboardType.Number,
+                                            options = repOptions,
+                                            expanded = repsMenuOpen,
+                                            onExpandChange = { repsMenuOpen = it },
+                                            onSelect = { repsText = it },
                                             innerColor = palette.innerSurface,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        MaquetteStatBox(
+                                        WeightDropdownPlusBox(
                                             label = "Poids (kg)",
                                             value = weightText,
-                                            onValueChange = { weightText = it },
-                                            keyboardType = KeyboardType.Decimal,
+                                            options = weightOptions,
+                                            expanded = weightMenuOpen,
+                                            onExpandChange = { weightMenuOpen = it },
+                                            onSelect = { weightText = it },
+                                            onAddHalfStep = {
+                                                val current = weightText.replace(",", ".").toDoubleOrNull() ?: 0.0
+                                                val next = current + 2.5
+                                                weightText = String.format(Locale.US, "%.1f", next)
+                                            },
                                             innerColor = palette.innerSurface,
                                             modifier = Modifier.weight(1f)
                                         )
