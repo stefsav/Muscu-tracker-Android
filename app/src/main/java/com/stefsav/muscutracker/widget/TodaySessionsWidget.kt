@@ -55,8 +55,9 @@ class TodaySessionsWidget : GlanceAppWidget() {
         val colors = WidgetColors(SessionLog.isBlueTheme(context))
         val active = SessionLog.active(context)
         val finished = SessionLog.today(context)
+        val message: String? = null
         provideContent {
-            WidgetContent(colors, active, finished)
+            WidgetContent(colors, active, finished, message)
         }
     }
 }
@@ -84,7 +85,8 @@ object TodaySessionsWidgetUpdater {
 private fun WidgetContent(
     c: WidgetColors,
     active: ActiveSession?,
-    finished: List<FinishedSession>
+    finished: List<FinishedSession>,
+    message: String? = null
 ) {
     val openIntent = android.content.Intent(
         androidx.glance.LocalContext.current,
@@ -93,7 +95,6 @@ private fun WidgetContent(
         flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
     val openApp = androidx.glance.appwidget.action.actionStartActivity(openIntent)
-
 
     fun style(color: Color, size: Int, bold: Boolean = false) = TextStyle(
         color = ColorProvider(color),
@@ -122,6 +123,23 @@ private fun WidgetContent(
                 text = LocalDate.now().format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.FRANCE)),
                 style = style(c.cream, 12)
             )
+        }
+
+        if (!message.isNullOrBlank()) {
+            Spacer(modifier = GlanceModifier.height(6.dp))
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(ColorProvider(c.card))
+                    .cornerRadius(10.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = message,
+                    style = style(c.gold, 12, bold = true),
+                    maxLines = 2
+                )
+            }
         }
 
         Spacer(modifier = GlanceModifier.height(8.dp))
