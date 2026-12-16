@@ -52,7 +52,7 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.glance:glance-appwidget:1.1.1")
 
-    // Inclut les archives .jar locales (ex. SDK FIT Garmin dans app/libs ou libs)
+    implementation("com.garmin:fit:21.214.0")
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
     implementation(fileTree(mapOf("dir" to "../libs", "include" to listOf("*.jar"))))
 
