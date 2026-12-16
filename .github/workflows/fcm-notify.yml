@@ -1,4 +1,4 @@
-name: Notify Chat via FCM
+Name: Notify Chat via FCM
 
 on:
   workflow_dispatch:
@@ -41,16 +41,19 @@ jobs:
               const snap = await db.ref("/general_chat_messages").orderByKey().limitToLast(1).get();
               if (!snap.exists()) {
                 console.log("Aucun message dans /general_chat_messages");
-                return;
+                process.exit(0);
               }
               let lastMsg = null;
               snap.forEach((child) => { lastMsg = child.val(); });
-              if (!lastMsg || !lastMsg.text) return;
+              if (!lastMsg || !lastMsg.text) {
+                console.log("Dernier message vide ou sans texte");
+                process.exit(0);
+              }
 
               const tokensSnap = await db.ref("/fcm_tokens").get();
               if (!tokensSnap.exists()) {
                 console.log("Aucun token dans /fcm_tokens");
-                return;
+                process.exit(0);
               }
 
               const tokens = [];
@@ -61,8 +64,8 @@ jobs:
               });
 
               if (tokens.length === 0) {
-                console.log("Aucun token cible (hors expéditeur)");
-                return;
+                console.log("Aucun token cible (hors expéditeur):", lastMsg.senderId);
+                process.exit(0);
               }
 
               const res = await admin.messaging().sendEachForMulticast({
@@ -83,7 +86,12 @@ jobs:
                   }
                 }
               });
+
               console.log("Envoyé:", res.successCount, "Échecs:", res.failureCount);
+              res.responses.forEach((r, idx) => {
+                if (!r.success) console.error("Erreur token #" + idx, r.error);
+              });
+              process.exit(0);
             })().catch((err) => {
               console.error(err);
               process.exit(1);
