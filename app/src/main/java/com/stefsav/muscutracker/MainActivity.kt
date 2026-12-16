@@ -2582,7 +2582,8 @@ fun MuscuTrackerApp(
                                     }
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val isSessionStarted = startTime != null
+                                if (!isSessionStarted) {
                                     GreenPillButton(
                                         text = "Démarrer la séance",
                                         onClick = {
@@ -2591,9 +2592,9 @@ fun MuscuTrackerApp(
                                             WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
                                             TodaySessionsWidgetUpdater.refresh(context)
                                         },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.fillMaxWidth()
                                     )
-
+                                } else {
                                     RedPillButton(
                                         text = "Terminer la séance",
                                         onClick = {
@@ -2655,7 +2656,7 @@ fun MuscuTrackerApp(
                                             TodaySessionsWidgetUpdater.refresh(context)
                                             currentScreen = "summary"
                                         },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
