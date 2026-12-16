@@ -71,11 +71,14 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
 import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
 import com.stefsav.muscutracker.chat.GeneralChatScreen
+import com.stefsav.muscutracker.chat.getOrCreateChatSenderId
+import com.stefsav.muscutracker.chat.notifyIncomingChatMessage
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -90,9 +93,6 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
-import com.stefsav.muscutracker.chat.getOrCreateChatSenderId
-import com.stefsav.muscutracker.chat.notifyIncomingChatMessage
-
 
 private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"
 private const val GARMIN_SUBFOLDER = "MuscuTracker"
@@ -211,11 +211,23 @@ data class PersistedSession(
 )
 
 class MainActivity : ComponentActivity() {
+    private val requestedScreenState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedScreenState.value = intent?.getStringExtra("open_screen")
         setContent {
-            MuscuTrackerApp()
+            MuscuTrackerApp(
+                requestedScreen = requestedScreenState.value,
+                onConsumeRequestedScreen = { requestedScreenState.value = null }
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        requestedScreenState.value = intent.getStringExtra("open_screen")
     }
 }
 
@@ -1787,13 +1799,17 @@ private fun MaquetteStatBox(
 }
 
 @Composable
-fun MuscuTrackerApp() {
+fun MuscuTrackerApp(
+    requestedScreen: String? = null,
+    onConsumeRequestedScreen: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
     val chatRepository = remember { FirebaseGeneralChatRepository() }
+    val myChatSenderId = remember(context) { getOrCreateChatSenderId(context) }
 
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -1839,6 +1855,19 @@ fun MuscuTrackerApp() {
                 contract = ActivityResultContracts.RequestPermission()
             ) { }
 
+            val restored = remember { loadActiveSession(context) }
+            val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+
+            var currentScreen by remember { mutableStateOf("workout") }
+            var initialChatBaselineDone by remember { mutableStateOf(false) }
+
+            LaunchedEffect(requestedScreen) {
+                if (!requestedScreen.isNullOrBlank()) {
+                    currentScreen = requestedScreen
+                    onConsumeRequestedScreen()
+                }
+            }
+
             LaunchedEffect(Unit) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -1855,10 +1884,31 @@ fun MuscuTrackerApp() {
                 }
             }
 
-            val restored = remember { loadActiveSession(context) }
-            val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-
-            var currentScreen by remember { mutableStateOf("workout") }
+            LaunchedEffect(chatRepository) {
+                chatRepository.observeMessages().collectLatest { latestList ->
+                    if (latestList.isEmpty()) return@collectLatest
+                    val prefs = context.getSharedPreferences("muscu_tracker_chat_prefs", Context.MODE_PRIVATE)
+                    if (!initialChatBaselineDone) {
+                        val newestTs = latestList.maxOf { it.timestampMs }
+                        if (prefs.getLong("last_notified_chat_timestamp_ms", 0L) == 0L) {
+                            prefs.edit().putLong("last_notified_chat_timestamp_ms", newestTs).apply()
+                        }
+                        initialChatBaselineDone = true
+                        return@collectLatest
+                    }
+                    val newestMsg = latestList.maxByOrNull { it.timestampMs } ?: return@collectLatest
+                    if (currentScreen != "chat") {
+                        notifyIncomingChatMessage(
+                            context = context,
+                            message = newestMsg,
+                            mySenderId = myChatSenderId,
+                            mainActivityClass = MainActivity::class.java
+                        )
+                    } else {
+                        prefs.edit().putLong("last_notified_chat_timestamp_ms", newestMsg.timestampMs).apply()
+                    }
+                }
+            }
 
             var profile by remember { mutableStateOf(loadUserProfile(context)) }
             var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
@@ -3347,4 +3397,3 @@ private fun SummaryScreen(
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
-
