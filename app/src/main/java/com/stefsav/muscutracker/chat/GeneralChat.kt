@@ -9,8 +9,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,18 +22,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -79,6 +85,8 @@ private const val KEY_LOCAL_CHAT_JSON = "local_general_chat_messages"
 
 private const val CHAT_NOTIF_CHANNEL_ID = "muscu_tracker_chat_channel"
 private const val KEY_LAST_NOTIFIED_CHAT_TS = "last_notified_chat_timestamp_ms"
+
+private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 
 fun getOrCreateChatSenderId(context: Context): String {
     val prefs = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
@@ -136,6 +144,65 @@ private fun decodeAvatarBase64ToBitmap(base64Str: String?): ImageBitmap? {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
     } catch (_: Exception) {
         null
+    }
+}
+
+private fun extractUrls(text: String): List<String> {
+    return URL_REGEX.findAll(text)
+        .map { match ->
+            match.value.trimEnd('.', ',', ';', ')', ']', '!')
+        }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .toList()
+}
+
+private fun openExternalUrl(context: Context, rawUrl: String) {
+    try {
+        val cleanUrl = rawUrl.trim()
+        val uri = Uri.parse(cleanUrl)
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Impossible d'ouvrir ce lien", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun buildLinkAnnotatedText(text: String, inkBlackColor: Color): AnnotatedString {
+    return buildAnnotatedString {
+        append(text)
+        URL_REGEX.findAll(text).forEach { match ->
+            val rawMatch = match.value
+            val cleanUrl = rawMatch.trimEnd('.', ',', ';', ')', ']', '!')
+            val endOffset = match.range.first + cleanUrl.length
+            if (endOffset > match.range.first) {
+                addStyle(
+                    style = SpanStyle(
+                        color = Color(0xFF1D4ED8),
+                        fontWeight = FontWeight.Bold,
+                        textDecoration = TextDecoration.Underline
+                    ),
+                    start = match.range.first,
+                    end = endOffset
+                )
+                addStringAnnotation(
+                    tag = "URL",
+                    annotation = cleanUrl,
+                    start = match.range.first,
+                    end = endOffset
+                )
+            }
+        }
+        if (length == 0) {
+            append(text)
+        }
+        addStyle(
+            style = SpanStyle(color = inkBlackColor),
+            start = 0,
+            end = 0
+        )
     }
 }
 
@@ -211,7 +278,7 @@ class FirebaseGeneralChatRepository(
 
     override suspend fun sendMessage(message: ChatMessage): Result<Unit> {
         return try {
-            val cleanText = message.text.trim().take(400)
+            val cleanText = message.text.trim().take(600)
             if (cleanText.isEmpty()) {
                 return Result.failure(IllegalArgumentException("Message vide"))
             }
@@ -631,6 +698,10 @@ fun GeneralChatScreen(
                         val displayAuthor = msg.author.ifBlank { "Athlète" }
                         val effectiveAvatarB64 = msg.authorAvatarBase64
                             ?: if (isMine) encodedAvatarBase64 else null
+                        val detectedUrls = remember(msg.text) { extractUrls(msg.text) }
+                        val annotatedMsg = remember(msg.text, inkBlackColor) {
+                            buildLinkAnnotatedText(msg.text, inkBlackColor)
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -655,7 +726,7 @@ fun GeneralChatScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -673,12 +744,43 @@ fun GeneralChatScreen(
                                             color = inkBlackColor.copy(alpha = 0.7f)
                                         )
                                     }
-                                    Text(
-                                        text = msg.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = inkBlackColor
+
+                                    @Suppress("DEPRECATION")
+                                    ClickableText(
+                                        text = annotatedMsg,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = inkBlackColor
+                                        ),
+                                        onClick = { offset ->
+                                            val hit = annotatedMsg.getStringAnnotations("URL", offset, offset)
+                                                .firstOrNull()
+                                            if (hit != null) {
+                                                openExternalUrl(context, hit.item)
+                                            } else if (detectedUrls.size == 1) {
+                                                openExternalUrl(context, detectedUrls.first())
+                                            }
+                                        }
                                     )
+
+                                    detectedUrls.forEach { url ->
+                                        val isApkLink = url.contains(".apk", ignoreCase = true) ||
+                                            url.contains("drive.google.com", ignoreCase = true)
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isMine) creamSurfaceColor else goldPillColor,
+                                            border = BorderStroke(1.5.dp, inkBlackColor),
+                                            onClick = { openExternalUrl(context, url) }
+                                        ) {
+                                            Text(
+                                                text = if (isApkLink) "Ouvrir / Télécharger la version" else "Ouvrir le lien",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Black,
+                                                color = inkBlackColor,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -711,8 +813,8 @@ fun GeneralChatScreen(
             ) {
                 OutlinedTextField(
                     value = draftText,
-                    onValueChange = { draftText = it.take(400) },
-                    placeholder = { Text("Écrire un message...") },
+                    onValueChange = { draftText = it.take(600) },
+                    placeholder = { Text("Écrire un message ou coller un lien...") },
                     maxLines = 3,
                     modifier = Modifier.weight(1f)
                 )
