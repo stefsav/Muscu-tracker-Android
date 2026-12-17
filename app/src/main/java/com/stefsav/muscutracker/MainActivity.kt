@@ -27,6 +27,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -107,6 +109,7 @@ private const val DRIVE_DEFAULT_APK_URL = "https://drive.google.com/uc?export=do
 private const val UPDATE_CHANNEL_ID = "muscu_tracker_updates_channel"
 private const val UPDATE_NOTIF_ID = 4042
 private const val KEY_LAST_NOTIFIED_VERSION_CODE = "last_notified_version_code"
+private const val APK_DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000L
 
 private const val PREFS_NAME = "muscu_tracker_prefs"
 private const val KEY_EMAIL = "default_export_email"
@@ -121,6 +124,10 @@ private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_BLUE_THEME = "pref_blue_theme"
 private const val KEY_WIDGET_CHAT = "widget_recent_chat_json"
 private const val KEY_EXERCISE_RECORDS = "exercise_max_records_json"
+
+private var activeApkReceiver: BroadcastReceiver? = null
+private var activeApkTimeoutRunnable: Runnable? = null
+private val apkMainHandler = Handler(Looper.getMainLooper())
 
 private val VaselineFontFamily = FontFamily(
     Font(R.font.vaseline_extra, FontWeight.Normal),
@@ -611,7 +618,46 @@ private fun showUpdateAvailableNotification(context: Context, update: AppUpdateI
     }
 }
 
+private fun safeUnregisterReceiver(context: Context, receiver: BroadcastReceiver?) {
+    if (receiver == null) return
+    try {
+        context.unregisterReceiver(receiver)
+    } catch (_: IllegalArgumentException) {
+    } catch (_: Exception) {
+    }
+}
+
+private fun cleanupApkDownloadWatcher(context: Context) {
+    activeApkTimeoutRunnable?.let { apkMainHandler.removeCallbacks(it) }
+    activeApkTimeoutRunnable = null
+    safeUnregisterReceiver(context, activeApkReceiver)
+    activeApkReceiver = null
+}
+
+private data class DownloadStatusSnapshot(
+    val status: Int,
+    val reason: Int
+)
+
+private fun queryDownloadStatus(dm: DownloadManager, downloadId: Long): DownloadStatusSnapshot? {
+    return try {
+        dm.query(DownloadManager.Query().setFilterById(downloadId))?.use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+            val reasonIdx = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
+            val status = if (statusIdx >= 0) cursor.getInt(statusIdx) else -1
+            val reason = if (reasonIdx >= 0) cursor.getInt(reasonIdx) else 0
+            DownloadStatusSnapshot(status = status, reason = reason)
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 private fun downloadAndInstallApkUpdate(context: Context, update: AppUpdateInfo) {
+    val appCtx = context.applicationContext
+    cleanupApkDownloadWatcher(appCtx)
+
     try {
         val fileName = "MuscuTracker_v${update.versionName}.apk"
         val request = DownloadManager.Request(Uri.parse(update.apkUrl)).apply {
@@ -624,47 +670,88 @@ private fun downloadAndInstallApkUpdate(context: Context, update: AppUpdateInfo)
             setAllowedOverRoaming(true)
         }
 
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val dm = appCtx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val downloadId = dm.enqueue(request)
+
+        val timeoutRunnable = Runnable {
+            val snap = queryDownloadStatus(dm, downloadId)
+            cleanupApkDownloadWatcher(appCtx)
+            if (snap == null || snap.status != DownloadManager.STATUS_SUCCESSFUL) {
+                Toast.makeText(
+                    context,
+                    "Téléchargement interrompu ou expiré. Réessaie depuis le Menu.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+        activeApkTimeoutRunnable = timeoutRunnable
+        apkMainHandler.postDelayed(timeoutRunnable, APK_DOWNLOAD_TIMEOUT_MS)
 
         val onCompleteReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 val id = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
-                if (id == downloadId) {
-                    try {
-                        context.unregisterReceiver(this)
-                    } catch (_: Exception) {
-                    }
-                    try {
-                        val apkUri = dm.getUriForDownloadedFile(downloadId)
-                        if (apkUri != null) {
-                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (id != downloadId) return
+
+                val snap = queryDownloadStatus(dm, downloadId)
+                cleanupApkDownloadWatcher(appCtx)
+
+                when (snap?.status) {
+                    DownloadManager.STATUS_SUCCESSFUL -> {
+                        try {
+                            val apkUri = dm.getUriForDownloadedFile(downloadId)
+                            if (apkUri != null) {
+                                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                appCtx.startActivity(installIntent)
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "APK enregistré dans Téléchargements ($fileName).",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
-                            context.startActivity(installIntent)
+                        } catch (_: Exception) {
+                            Toast.makeText(
+                                context,
+                                "APK téléchargé dans Téléchargements ($fileName). Ouvre-le pour installer.",
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
-                    } catch (_: Exception) {
+                    }
+
+                    DownloadManager.STATUS_FAILED -> {
                         Toast.makeText(
                             context,
-                            "APK téléchargé dans Téléchargements ($fileName). Ouvre-le pour installer.",
+                            "Échec du téléchargement de la v${update.versionName} (code ${snap.reason}).",
                             Toast.LENGTH_LONG
+                        ).show()
+                    }
+
+                    else -> {
+                        Toast.makeText(
+                            context,
+                            "Téléchargement annulé ou incomplet.",
+                            Toast.LENGTH_SHORT
                         ).show()
                     }
                 }
             }
         }
 
+        activeApkReceiver = onCompleteReceiver
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(
+            appCtx.registerReceiver(
                 onCompleteReceiver,
                 IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
                 Context.RECEIVER_EXPORTED
             )
         } else {
             @Suppress("DEPRECATION")
-            context.registerReceiver(
+            appCtx.registerReceiver(
                 onCompleteReceiver,
                 IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
             )
@@ -676,6 +763,7 @@ private fun downloadAndInstallApkUpdate(context: Context, update: AppUpdateInfo)
             Toast.LENGTH_SHORT
         ).show()
     } catch (e: Exception) {
+        cleanupApkDownloadWatcher(appCtx)
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.apkUrl)))
         } catch (_: Exception) {
@@ -2106,6 +2194,12 @@ fun MuscuTrackerApp(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    DisposableEffect(context) {
+        onDispose {
+            cleanupApkDownloadWatcher(context.applicationContext)
+        }
+    }
 
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
