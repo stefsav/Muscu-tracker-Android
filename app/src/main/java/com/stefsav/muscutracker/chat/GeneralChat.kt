@@ -7,18 +7,28 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
+import android.util.Base64
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -30,14 +40,18 @@ import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -49,7 +63,8 @@ data class ChatMessage(
     val senderId: String,
     val author: String,
     val text: String,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val authorAvatarBase64: String? = null
 )
 
 interface GeneralChatRepository {
@@ -74,6 +89,56 @@ fun getOrCreateChatSenderId(context: Context): String {
     return created
 }
 
+suspend fun encodeAvatarBase64FromPath(avatarPath: String?): String? {
+    if (avatarPath.isNullOrBlank()) return null
+    return withContext(Dispatchers.IO) {
+        try {
+            val file = File(avatarPath)
+            if (!file.exists() || !file.isFile) return@withContext null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+            val targetSize = 96
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            var sampleSize = 1
+            while (maxDim / (sampleSize * 2) >= targetSize) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+            }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return@withContext null
+            val scaled = Bitmap.createScaledBitmap(decoded, targetSize, targetSize, true)
+            if (scaled !== decoded) {
+                decoded.recycle()
+            }
+
+            val baos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 68, baos)
+            scaled.recycle()
+
+            val bytes = baos.toByteArray()
+            if (bytes.isEmpty() || bytes.size > 90_000) return@withContext null
+            Base64.encodeToString(bytes, Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+private fun decodeAvatarBase64ToBitmap(base64Str: String?): ImageBitmap? {
+    if (base64Str.isNullOrBlank()) return null
+    return try {
+        val bytes = Base64.decode(base64Str, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    } catch (_: Exception) {
+        null
+    }
+}
+
 class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepository {
     override suspend fun fetchMessages(): List<ChatMessage> {
         val raw = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
@@ -83,13 +148,15 @@ class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepo
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
+                    val avatarRaw = obj.optString("authorAvatarBase64", "")
                     add(
                         ChatMessage(
                             id = obj.optString("id", UUID.randomUUID().toString()),
                             senderId = obj.optString("senderId", ""),
                             author = obj.optString("author", "Athlète"),
                             text = obj.optString("text", ""),
-                            timestampMs = obj.optLong("timestampMs", 0L)
+                            timestampMs = obj.optLong("timestampMs", 0L),
+                            authorAvatarBase64 = avatarRaw.ifBlank { null }
                         )
                     )
                 }
@@ -113,6 +180,9 @@ class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepo
                         put("author", m.author)
                         put("text", m.text)
                         put("timestampMs", m.timestampMs)
+                        if (!m.authorAvatarBase64.isNullOrBlank()) {
+                            put("authorAvatarBase64", m.authorAvatarBase64)
+                        }
                     }
                 )
             }
@@ -145,13 +215,16 @@ class FirebaseGeneralChatRepository(
             if (cleanText.isEmpty()) {
                 return Result.failure(IllegalArgumentException("Message vide"))
             }
-            val payload = mapOf(
+            val payload = mutableMapOf<String, Any>(
                 "id" to message.id,
                 "senderId" to message.senderId,
                 "author" to message.author.trim().ifBlank { "Athlète" }.take(28),
                 "text" to cleanText,
                 "timestampMs" to message.timestampMs
             )
+            if (!message.authorAvatarBase64.isNullOrBlank()) {
+                payload["authorAvatarBase64"] = message.authorAvatarBase64
+            }
             dbRef.child(message.id).setValue(payload).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -188,6 +261,8 @@ class FirebaseGeneralChatRepository(
                 .ifBlank { "Athlète" }
             val text = child.child("text").getValue(String::class.java).orEmpty()
             val ts = child.child("timestampMs").getValue(Long::class.java) ?: 0L
+            val avatarB64 = child.child("authorAvatarBase64").getValue(String::class.java)
+                ?.takeIf { it.isNotBlank() }
             if (text.isNotBlank()) {
                 list.add(
                     ChatMessage(
@@ -195,7 +270,8 @@ class FirebaseGeneralChatRepository(
                         senderId = senderId,
                         author = author,
                         text = text,
-                        timestampMs = ts
+                        timestampMs = ts,
+                        authorAvatarBase64 = avatarB64
                     )
                 )
             }
@@ -209,6 +285,52 @@ private fun formatChatTime(timestampMs: Long): String {
     return Instant.ofEpochMilli(timestampMs)
         .atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("HH:mm", Locale.FRANCE))
+}
+
+@Composable
+private fun ChatAuthorAvatar(
+    author: String,
+    avatarBase64: String?,
+    inkBlackColor: Color,
+    accentSurfaceColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val bitmap = remember(avatarBase64) {
+        decodeAvatarBase64ToBitmap(avatarBase64)
+    }
+    val initial = remember(author) {
+        author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    }
+
+    Surface(
+        modifier = modifier.size(30.dp),
+        shape = CircleShape,
+        color = accentSurfaceColor,
+        border = BorderStroke(1.5.dp, inkBlackColor)
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = "Avatar de $author",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(accentSurfaceColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Black,
+                    color = inkBlackColor
+                )
+            }
+        }
+    }
 }
 
 fun notifyIncomingChatMessage(
@@ -281,7 +403,8 @@ fun GeneralChatScreen(
     inkBlackColor: Color,
     whiteTextColor: Color,
     onBackToWorkout: () -> Unit,
-    repository: GeneralChatRepository? = null
+    repository: GeneralChatRepository? = null,
+    authorAvatarPath: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -289,6 +412,11 @@ fun GeneralChatScreen(
         repository ?: LocalGeneralChatRepository(context)
     }
     val senderId = remember(context) { getOrCreateChatSenderId(context) }
+
+    var encodedAvatarBase64 by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(authorAvatarPath) {
+        encodedAvatarBase64 = encodeAvatarBase64FromPath(authorAvatarPath)
+    }
 
     var authorName by remember {
         mutableStateOf(defaultAuthorName.trim().ifBlank { "Athlète" })
@@ -500,15 +628,30 @@ fun GeneralChatScreen(
                 ) {
                     items(messages, key = { it.id }) { msg ->
                         val isMine = msg.senderId == senderId
+                        val displayAuthor = msg.author.ifBlank { "Athlète" }
+                        val effectiveAvatarB64 = msg.authorAvatarBase64
+                            ?: if (isMine) encodedAvatarBase64 else null
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+                            verticalAlignment = Alignment.Bottom
                         ) {
+                            if (!isMine) {
+                                ChatAuthorAvatar(
+                                    author = displayAuthor,
+                                    avatarBase64 = effectiveAvatarB64,
+                                    inkBlackColor = inkBlackColor,
+                                    accentSurfaceColor = creamSurfaceColor,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                )
+                            }
+
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isMine) goldPillColor else creamSurfaceColor,
                                 border = BorderStroke(1.5.dp, inkBlackColor),
-                                modifier = Modifier.widthIn(max = 310.dp)
+                                modifier = Modifier.widthIn(max = 280.dp)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -519,7 +662,7 @@ fun GeneralChatScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = msg.author.ifBlank { "Athlète" },
+                                            text = displayAuthor,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Black,
                                             color = inkBlackColor
@@ -537,6 +680,16 @@ fun GeneralChatScreen(
                                         color = inkBlackColor
                                     )
                                 }
+                            }
+
+                            if (isMine) {
+                                ChatAuthorAvatar(
+                                    author = displayAuthor,
+                                    avatarBase64 = effectiveAvatarB64,
+                                    inkBlackColor = inkBlackColor,
+                                    accentSurfaceColor = goldPillColor,
+                                    modifier = Modifier.padding(start = 6.dp)
+                                )
                             }
                         }
                     }
@@ -579,7 +732,8 @@ fun GeneralChatScreen(
                             senderId = senderId,
                             author = cleanAuthor,
                             text = cleanBody,
-                            timestampMs = System.currentTimeMillis()
+                            timestampMs = System.currentTimeMillis(),
+                            authorAvatarBase64 = encodedAvatarBase64
                         )
                         scope.launch {
                             val result = repo.sendMessage(newMsg)
