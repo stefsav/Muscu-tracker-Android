@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -93,8 +94,8 @@ class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepo
                     )
                 }
             }.sortedBy { it.timestampMs }
-        } catch (_: Exception) {
-            emptyList()
+        } catch (e: Exception) {
+            throw IllegalStateException("Erreur de lecture du tchat local", e)
         }
     }
 
@@ -134,12 +135,8 @@ class FirebaseGeneralChatRepository(
     private val dbRef = FirebaseDatabase.getInstance(databaseUrl).getReference(roomPath)
 
     override suspend fun fetchMessages(): List<ChatMessage> {
-        return try {
-            val snapshot = dbRef.orderByChild("timestampMs").limitToLast(100).get().await()
-            parseMessagesSnapshot(snapshot)
-        } catch (_: Exception) {
-            emptyList()
-        }
+        val snapshot = dbRef.orderByChild("timestampMs").limitToLast(100).get().await()
+        return parseMessagesSnapshot(snapshot)
     }
 
     override suspend fun sendMessage(message: ChatMessage): Result<Unit> {
@@ -166,7 +163,11 @@ class FirebaseGeneralChatRepository(
         val query = dbRef.orderByChild("timestampMs").limitToLast(100)
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                trySend(parseMessagesSnapshot(snapshot))
+                try {
+                    trySend(parseMessagesSnapshot(snapshot))
+                } catch (e: Exception) {
+                    close(e)
+                }
             }
 
             override fun onCancelled(error: DatabaseError) {
@@ -304,11 +305,13 @@ fun GeneralChatScreen(
 
     var draftText by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
     var isSending by remember { mutableStateOf(false) }
     var errorBanner by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
     suspend fun loadMessagesNow() {
+        isLoading = true
         try {
             val fetched = repo.fetchMessages()
             messages = fetched
@@ -317,7 +320,9 @@ fun GeneralChatScreen(
                 listState.animateScrollToItem(fetched.lastIndex)
             }
         } catch (e: Exception) {
-            errorBanner = "Lecture impossible : ${e.message ?: "erreur réseau"}"
+            errorBanner = "Erreur de chargement Firebase : ${e.message ?: "réseau indisponible"}"
+        } finally {
+            isLoading = false
         }
     }
 
@@ -330,8 +335,10 @@ fun GeneralChatScreen(
     LaunchedEffect(repo) {
         val liveFlow = repo.observeMessages()
         if (liveFlow != null) {
+            isLoading = true
             try {
                 liveFlow.collectLatest { updated ->
+                    isLoading = false
                     val hadNewMessage = updated.size > messages.size ||
                         updated.lastOrNull()?.id != messages.lastOrNull()?.id
                     messages = updated
@@ -341,7 +348,8 @@ fun GeneralChatScreen(
                     }
                 }
             } catch (e: Exception) {
-                errorBanner = "Connexion temps réel interrompue : ${e.message ?: "erreur"}"
+                isLoading = false
+                errorBanner = "Connexion temps réel Firebase interrompue : ${e.message ?: "réseau indisponible"}"
                 loadMessagesNow()
             }
         } else {
@@ -376,7 +384,7 @@ fun GeneralChatScreen(
                     onClick = { reloadMessages() }
                 ) {
                     Text(
-                        text = "Actualiser",
+                        text = if (isLoading) "..." else "Actualiser",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = inkBlackColor,
@@ -420,15 +428,38 @@ fun GeneralChatScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0xFFDC2626)
+                color = Color(0xFFDC2626),
+                border = BorderStroke(1.5.dp, inkBlackColor)
             ) {
-                Text(
-                    text = errorBanner.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Bold,
-                    color = whiteTextColor,
-                    modifier = Modifier.padding(10.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = errorBanner.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = whiteTextColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = creamSurfaceColor,
+                        onClick = { reloadMessages() }
+                    ) {
+                        Text(
+                            text = "Réessayer",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Black,
+                            color = inkBlackColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -446,11 +477,17 @@ fun GeneralChatScreen(
                         .padding(16.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    val emptyText = when {
+                        isLoading -> "Chargement des messages..."
+                        errorBanner != null -> "Impossible de charger les messages pour le moment."
+                        else -> "Aucun message dans le salon général pour l'instant."
+                    }
                     Text(
-                        text = "Aucun message dans le salon général pour l'instant.",
+                        text = emptyText,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
-                        color = creamSurfaceColor
+                        color = creamSurfaceColor,
+                        textAlign = TextAlign.Center
                     )
                 }
             } else {
