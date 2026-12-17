@@ -61,7 +61,7 @@ private fun saveFcmTokenToDatabase(senderId: String, token: String) {
 fun registerUserPresence(context: Context, author: String) {
     try {
         val senderId = getOrCreateChatSenderId(context)
-        val cleanAuthor = author.trim().ifBlank { "Membre" }
+        val cleanAuthor = author.trim().ifBlank { "Membre" }.take(28)
         val userRef = dbInstance()
             .getReference(PRESENCE_NODE)
             .child(senderId)
@@ -78,8 +78,30 @@ fun registerUserPresence(context: Context, author: String) {
             "lastSeen" to ServerValue.TIMESTAMP
         )
 
-        userRef.onDisconnect().setValue(offlinePayload)
-        userRef.setValue(onlinePayload)
+        userRef.onDisconnect().cancel { _, _ ->
+            userRef.onDisconnect().setValue(offlinePayload)
+            userRef.setValue(onlinePayload)
+        }
+    } catch (_: Exception) {
+    }
+}
+
+fun clearUserPresence(context: Context, author: String = "Membre") {
+    try {
+        val senderId = getOrCreateChatSenderId(context)
+        val cleanAuthor = author.trim().ifBlank { "Membre" }.take(28)
+        val userRef = dbInstance()
+            .getReference(PRESENCE_NODE)
+            .child(senderId)
+
+        val offlinePayload = mapOf(
+            "author" to cleanAuthor,
+            "online" to false,
+            "lastSeen" to ServerValue.TIMESTAMP
+        )
+
+        userRef.onDisconnect().cancel()
+        userRef.setValue(offlinePayload)
     } catch (_: Exception) {
     }
 }
