@@ -23,6 +23,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -82,7 +85,9 @@ import com.stefsav.muscutracker.chat.registerUserPresence
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -98,7 +103,10 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.sin
 
 private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"
 private const val GARMIN_SUBFOLDER = "MuscuTracker"
@@ -129,6 +137,90 @@ private const val KEY_EXERCISE_RECORDS = "exercise_max_records_json"
 private var activeApkReceiver: BroadcastReceiver? = null
 private var activeApkTimeoutRunnable: Runnable? = null
 private val apkMainHandler = Handler(Looper.getMainLooper())
+private val gongAudioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+private enum class GongCue {
+    START_SET,
+    END_SET,
+    PLANK_DONE
+}
+
+private fun playGongSound(cue: GongCue) {
+    gongAudioScope.launch {
+        try {
+            val sampleRate = 22050
+            val durationSec = when (cue) {
+                GongCue.START_SET -> 0.85
+                GongCue.END_SET -> 1.05
+                GongCue.PLANK_DONE -> 1.35
+            }
+            val numSamples = (sampleRate * durationSec).toInt().coerceAtLeast(1)
+            val pcm = ShortArray(numSamples)
+
+            val baseFreq = when (cue) {
+                GongCue.START_SET -> 196.0
+                GongCue.END_SET -> 164.81
+                GongCue.PLANK_DONE -> 220.0
+            }
+
+            for (i in 0 until numSamples) {
+                val t = i.toDouble() / sampleRate
+                val attack = (t / 0.012).coerceIn(0.0, 1.0)
+                val decayRate = when (cue) {
+                    GongCue.START_SET -> 4.2
+                    GongCue.END_SET -> 3.6
+                    GongCue.PLANK_DONE -> 2.8
+                }
+                val env = attack * exp(-decayRate * t)
+
+                val f1 = sin(2.0 * PI * baseFreq * t)
+                val f2 = 0.55 * sin(2.0 * PI * (baseFreq * 1.498) * t + 0.3)
+                val f3 = 0.30 * sin(2.0 * PI * (baseFreq * 2.412) * t + 0.8)
+                val shimmer = 0.14 * sin(2.0 * PI * (baseFreq * 3.18) * t) * exp(-7.5 * t)
+
+                val sample = ((f1 + f2 + f3 + shimmer) * 0.42 * env).coerceIn(-1.0, 1.0)
+                pcm[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+            }
+
+            val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+            } else {
+                @Suppress("DEPRECATION")
+                AudioTrack(
+                    android.media.AudioManager.STREAM_MUSIC,
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    pcm.size * 2,
+                    AudioTrack.MODE_STATIC
+                )
+            }
+
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            delay((durationSec * 1000L).toLong() + 120L)
+            track.stop()
+            track.release()
+        } catch (_: Exception) {
+        }
+    }
+}
 
 private val VaselineFontFamily = FontFamily(
     Font(R.font.vaseline_extra, FontWeight.Normal),
@@ -2413,7 +2505,8 @@ fun MuscuTrackerApp(
             var accumulatedActiveWorkSec by remember { mutableStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
             var activeSegmentStartMillis by remember { mutableStateOf(restored?.activeSegmentStartMillis) }
             var sessionTimerRunning by remember { mutableStateOf(restored?.sessionTimerRunning ?: false) }
-            var autoCompletedPlankSegmentMillis by remember { mutableStateOf<Long?>(null) }
+            var currentSetStartSec by remember { mutableStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
+            var plankGongTriggeredForSet by remember { mutableStateOf(false) }
 
             val restoredMode = remember(restored) {
                 try {
@@ -2608,7 +2701,6 @@ fun MuscuTrackerApp(
 
             fun resumeExercisesTimer(now: Long) {
                 if (!sessionTimerRunning) {
-                    autoCompletedPlankSegmentMillis = null
                     activeSegmentStartMillis = now
                     sessionTimerRunning = true
                 }
@@ -2616,74 +2708,24 @@ fun MuscuTrackerApp(
 
             var liveSessionSec by remember { mutableStateOf(computeExercisesTimerSec()) }
 
-            fun completeCurrentSet(showInvalidToast: Boolean = true): Boolean {
-                val metricVal = repsText.toIntOrNull()
-                val weight = weightText.replace(",", ".").toDoubleOrNull()
-                if (metricVal != null && metricVal > 0 && weight != null && weight >= 0.0) {
-                    val nowMillis = System.currentTimeMillis()
-                    if (startTime == null) {
-                        startTime = currentTimeString()
-                        startMillis = nowMillis
-                        endTime = "En cours"
+            LaunchedEffect(sessionTimerRunning, liveSessionSec, selectedExercise, repsText) {
+                if (
+                    sessionTimerRunning &&
+                    !plankGongTriggeredForSet &&
+                    isGainageExercise(selectedExercise)
+                ) {
+                    val targetSec = repsText.toIntOrNull() ?: 0
+                    val activeSetElapsedSec = (liveSessionSec - currentSetStartSec).coerceAtLeast(0)
+                    if (targetSec > 0 && activeSetElapsedSec >= targetSec) {
+                        plankGongTriggeredForSet = true
+                        playGongSound(GongCue.PLANK_DONE)
+                        Toast.makeText(
+                            context,
+                            "Timing gainage (${targetSec}s) terminé !",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
-
-                    val restBeforeThisSet = lastCompletedRestSec
-                        ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
-
-                    lastSetMillis = nowMillis
-                    lastCompletedRestSec = null
-
-                    val exName = selectedExercise.ifBlank {
-                        muscleExercises.firstOrNull() ?: "Exercice"
-                    }
-
-                    sets.add(
-                        SetEntry(
-                            muscle = selectedMuscle,
-                            exercise = exName,
-                            reps = metricVal,
-                            weightKg = weight,
-                            restSeconds = restBeforeThisSet,
-                            timeStr = currentShortTimeString(),
-                            timeMillis = nowMillis
-                        )
-                    )
-
-                    exerciseRecords = updateExerciseRecord(
-                        context = context,
-                        currentMap = exerciseRecords,
-                        exercise = exName,
-                        reps = metricVal,
-                        weightKg = weight
-                    )
-
-                    if (workoutMode != WorkoutMode.FREE) {
-                        setsDoneOnStep += 1
-                        if (setsDoneOnStep >= targetSetsForStep) {
-                            advanceProgramStep()
-                        }
-                    }
-
-                    pauseExercisesTimer(nowMillis)
-                    liveSessionSec = computeExercisesTimerSec()
-                    pauseStartMillis = nowMillis
-                    elapsedPauseSec = 0
-                    pauseRunning = true
-
-                    persistCurrentState()
-                    val newVol = sets.sumOf { it.reps * it.weightKg }
-                    WorkoutForegroundService.startOrUpdate(context, sets.size, newVol)
-                    TodaySessionsWidgetUpdater.refresh(context)
-                    return true
-                } else if (showInvalidToast) {
-                    val msg = if (isGainageExercise(selectedExercise)) {
-                        "Saisis un timing (en secondes) et un poids valides"
-                    } else {
-                        "Saisis un nombre de répétitions et un poids valides"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
-                return false
             }
 
             fun resetSessionForNextWorkout(startImmediately: Boolean = false) {
@@ -2702,7 +2744,8 @@ fun MuscuTrackerApp(
                 accumulatedActiveWorkSec = 0
                 activeSegmentStartMillis = if (startImmediately) now else null
                 sessionTimerRunning = startImmediately
-                autoCompletedPlankSegmentMillis = null
+                currentSetStartSec = 0
+                plankGongTriggeredForSet = false
                 liveSessionSec = 0
                 setsDoneOnStep = 0
                 sets.clear()
@@ -2715,40 +2758,10 @@ fun MuscuTrackerApp(
                 }
             }
 
-            LaunchedEffect(
-                sessionTimerRunning,
-                activeSegmentStartMillis,
-                accumulatedActiveWorkSec,
-                selectedExercise,
-                repsText,
-                weightText
-            ) {
+            LaunchedEffect(sessionTimerRunning, activeSegmentStartMillis, accumulatedActiveWorkSec) {
                 liveSessionSec = computeExercisesTimerSec()
                 while (sessionTimerRunning && activeSegmentStartMillis != null) {
-                    val now = System.currentTimeMillis()
                     liveSessionSec = computeExercisesTimerSec()
-
-                    val segStart = activeSegmentStartMillis
-                    if (
-                        segStart != null &&
-                        isGainageExercise(selectedExercise) &&
-                        autoCompletedPlankSegmentMillis != segStart
-                    ) {
-                        val targetSec = repsText.toIntOrNull() ?: 30
-                        val elapsedSetSec = ((now - segStart) / 1000L).toInt().coerceAtLeast(0)
-                        if (targetSec > 0 && elapsedSetSec >= targetSec) {
-                            autoCompletedPlankSegmentMillis = segStart
-                            val completed = completeCurrentSet(showInvalidToast = false)
-                            if (completed) {
-                                Toast.makeText(
-                                    context,
-                                    "Gainage (${targetSec}s) terminé → Repos lancé",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                            break
-                        }
-                    }
                     delay(250L)
                 }
             }
@@ -3629,8 +3642,11 @@ fun MuscuTrackerApp(
                                                 pauseRunning = false
                                                 pauseStartMillis = null
                                                 elapsedPauseSec = 0
+                                                currentSetStartSec = accumulatedActiveWorkSec
+                                                plankGongTriggeredForSet = false
                                                 resumeExercisesTimer(nowMillis)
                                                 liveSessionSec = computeExercisesTimerSec()
+                                                playGongSound(GongCue.START_SET)
                                                 persistCurrentState()
                                                 TodaySessionsWidgetUpdater.refresh(context)
                                             },
@@ -3639,7 +3655,79 @@ fun MuscuTrackerApp(
                                     } else {
                                         RedPillButton(
                                             text = "Terminer la série",
-                                            onClick = { completeCurrentSet(showInvalidToast = true) },
+                                            onClick = {
+                                                val reps = repsText.toIntOrNull()
+                                                val weight = weightText.replace(",", ".").toDoubleOrNull()
+                                                if (reps != null && reps > 0 && weight != null && weight >= 0.0) {
+                                                    val nowMillis = System.currentTimeMillis()
+                                                    if (startTime == null) {
+                                                        startTime = currentTimeString()
+                                                        startMillis = nowMillis
+                                                        endTime = "En cours"
+                                                    }
+
+                                                    val restBeforeThisSet = lastCompletedRestSec
+                                                        ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+
+                                                    lastSetMillis = nowMillis
+                                                    lastCompletedRestSec = null
+
+                                                    val exName = selectedExercise.ifBlank {
+                                                        muscleExercises.firstOrNull() ?: "Exercice"
+                                                    }
+
+                                                    sets.add(
+                                                        SetEntry(
+                                                            muscle = selectedMuscle,
+                                                            exercise = exName,
+                                                            reps = reps,
+                                                            weightKg = weight,
+                                                            restSeconds = restBeforeThisSet,
+                                                            timeStr = currentShortTimeString(),
+                                                            timeMillis = nowMillis
+                                                        )
+                                                    )
+
+                                                    exerciseRecords = updateExerciseRecord(
+                                                        context = context,
+                                                        currentMap = exerciseRecords,
+                                                        exercise = exName,
+                                                        reps = reps,
+                                                        weightKg = weight
+                                                    )
+
+                                                    if (workoutMode != WorkoutMode.FREE) {
+                                                        setsDoneOnStep += 1
+                                                        if (setsDoneOnStep >= targetSetsForStep) {
+                                                            advanceProgramStep()
+                                                        }
+                                                    }
+
+                                                    pauseExercisesTimer(nowMillis)
+                                                    plankGongTriggeredForSet = false
+                                                    liveSessionSec = computeExercisesTimerSec()
+                                                    pauseStartMillis = nowMillis
+                                                    elapsedPauseSec = 0
+                                                    pauseRunning = true
+                                                    playGongSound(GongCue.END_SET)
+
+                                                    persistCurrentState()
+                                                    val newVol = sets.sumOf { it.reps * it.weightKg }
+                                                    WorkoutForegroundService.startOrUpdate(context, sets.size, newVol)
+                                                    TodaySessionsWidgetUpdater.refresh(context)
+                                                } else {
+                                                    val msg = if (isGainageExercise(selectedExercise)) {
+                                                        "Saisis un timing (en secondes) et un poids valides"
+                                                    } else {
+                                                        "Saisis un nombre de répétitions et un poids valides"
+                                                    }
+                                                    Toast.makeText(
+                                                        context,
+                                                        msg,
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            },
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
@@ -3776,13 +3864,13 @@ private fun GuideScreen(
                     color = InkBlack
                 )
                 Text(
-                    "2. Vert — Démarrer la série : lance le chrono de travail de la série et met fin au décompte de repos.",
+                    "2. Vert — Démarrer la série : lance le chrono de travail de la série, joue un gong et met fin au décompte de repos.",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = InkBlack
                 )
                 Text(
-                    "3. Rouge — Terminer la série : saisit répétitions (ou timing en secondes pour le gainage, qui se termine et passe au repos automatiquement une fois le timing écoulé) et poids, enregistre la série, arrête le chrono de travail et démarre le repos.",
+                    "3. Rouge — Terminer la série : saisit répétitions (ou timing en secondes pour le gainage) et poids, enregistre la série, joue un gong, arrête le chrono de travail et démarre le repos.",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = InkBlack
