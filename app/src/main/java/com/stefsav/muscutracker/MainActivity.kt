@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -2344,8 +2345,8 @@ fun MuscuTrackerApp(
                 }
             }
 
-            LaunchedEffect(chatRepository) {
-                chatRepository.observeMessages().collectLatest { latestList ->
+            LaunchedEffect(chatRepository, blueTheme, palette) {
+                chatRepository.observeMessages()?.collectLatest { latestList ->
                     if (latestList.isEmpty()) return@collectLatest
 
                     try {
@@ -2383,7 +2384,9 @@ fun MuscuTrackerApp(
                             context = context,
                             message = newestMsg,
                             mySenderId = myChatSenderId,
-                            mainActivityClass = MainActivity::class.java
+                            mainActivityClass = MainActivity::class.java,
+                            themeColorInt = palette.bgTop.toArgb(),
+                            isBlueTheme = blueTheme
                         )
                     } else {
                         prefs.edit().putLong("last_notified_chat_timestamp_ms", newestMsg.timestampMs).apply()
@@ -3230,7 +3233,6 @@ fun MuscuTrackerApp(
                                         )
                                     }
 
-                                    // Sélecteur de programme / séance libre
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -3452,7 +3454,7 @@ fun MuscuTrackerApp(
                                     val currentRecord = exerciseRecords[selectedExercise]
                                     if (currentRecord != null && currentRecord.maxWeightKg > 0.0) {
                                         Text(
-                                            text = "Record ${selectedExercise} : ${formatWeightDisplay(currentRecord.maxWeightKg.toString())} kg × ${currentRecord.repsAtMax} rép. (dernière : ${currentRecord.lastReps} rép.)",
+                                            text = "Record $selectedExercise : ${formatWeightDisplay(currentRecord.maxWeightKg.toString())} kg × ${currentRecord.repsAtMax} rép. (dernière : ${currentRecord.lastReps} rép.)",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.Bold,
                                             color = GoldPill
