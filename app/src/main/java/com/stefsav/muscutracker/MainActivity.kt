@@ -119,6 +119,8 @@ private const val KEY_AVATAR_PATH = "profile_avatar_path"
 private const val KEY_PROFILE_CONFIGURED = "profile_configured"
 private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_BLUE_THEME = "pref_blue_theme"
+private const val KEY_WIDGET_CHAT = "widget_recent_chat_json"
+private const val KEY_EXERCISE_RECORDS = "exercise_max_records_json"
 
 private val VaselineFontFamily = FontFamily(
     Font(R.font.vaseline_extra, FontWeight.Normal),
@@ -185,6 +187,23 @@ enum class ShareFormat(val label: String, val width: Int, val height: Int) {
     FEED("Fil d'actualité (1:1)", 1080, 1080)
 }
 
+enum class WorkoutMode(val label: String) {
+    FREE("Séance libre"),
+    UPPER("Haut du corps"),
+    LOWER("Bas du corps")
+}
+
+data class ProgramStep(
+    val muscle: String,
+    val defaultReps: Int
+)
+
+data class ExerciseMaxRecord(
+    val maxWeightKg: Double,
+    val repsAtMax: Int,
+    val lastReps: Int
+)
+
 data class SetEntry(
     val muscle: String,
     val exercise: String,
@@ -247,9 +266,33 @@ private val exercisesByMuscle: Map<String, List<String>> = mapOf(
     "Abdominaux" to listOf("Crunch machine / sol", "Relevé de jambes", "Gainage", "Russian twist")
 )
 
+private val upperBodyProgram: List<ProgramStep> = listOf(
+    ProgramStep("Pectoraux", 10),
+    ProgramStep("Dos", 10),
+    ProgramStep("Épaules", 12),
+    ProgramStep("Biceps", 12),
+    ProgramStep("Triceps", 12),
+    ProgramStep("Abdominaux", 15)
+)
+
+private val lowerBodyProgram: List<ProgramStep> = listOf(
+    ProgramStep("Quadriceps", 10),
+    ProgramStep("Ischio-jambiers", 12),
+    ProgramStep("Fessiers", 12),
+    ProgramStep("Mollets", 15),
+    ProgramStep("Abdominaux", 15)
+)
+
 private val muscles = exercisesByMuscle.keys.toList()
 private val repOptions = (1..30).map { it.toString() }
 private val weightOptions = (0..100 step 5).map { it.toString() }
+
+private fun formatWeightNumber(weightKg: Double): String =
+    if (weightKg % 1.0 == 0.0) {
+        weightKg.toInt().toString()
+    } else {
+        String.format(Locale.US, "%.1f", weightKg)
+    }
 
 private fun formatWeightDisplay(weightText: String): String {
     if (weightText.isBlank()) return "—"
@@ -259,6 +302,80 @@ private fun formatWeightDisplay(weightText: String): String {
     } else {
         String.format(Locale.FRANCE, "%.1f", parsed)
     }
+}
+
+private fun loadExerciseRecords(context: Context): Map<String, ExerciseMaxRecord> {
+    return try {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_EXERCISE_RECORDS, "{}") ?: "{}"
+        val root = JSONObject(raw)
+        val map = mutableMapOf<String, ExerciseMaxRecord>()
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val exName = keys.next()
+            val obj = root.optJSONObject(exName) ?: continue
+            map[exName] = ExerciseMaxRecord(
+                maxWeightKg = obj.optDouble("maxWeightKg", 0.0),
+                repsAtMax = obj.optInt("repsAtMax", 0),
+                lastReps = obj.optInt("lastReps", 0)
+            )
+        }
+        map
+    } catch (_: Exception) {
+        emptyMap()
+    }
+}
+
+private fun saveExerciseRecords(context: Context, records: Map<String, ExerciseMaxRecord>) {
+    try {
+        val root = JSONObject()
+        records.forEach { (exName, rec) ->
+            root.put(
+                exName,
+                JSONObject().apply {
+                    put("maxWeightKg", rec.maxWeightKg)
+                    put("repsAtMax", rec.repsAtMax)
+                    put("lastReps", rec.lastReps)
+                }
+            )
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_EXERCISE_RECORDS, root.toString())
+            .apply()
+    } catch (_: Exception) {
+    }
+}
+
+private fun updateExerciseRecord(
+    context: Context,
+    currentMap: Map<String, ExerciseMaxRecord>,
+    exercise: String,
+    reps: Int,
+    weightKg: Double
+): Map<String, ExerciseMaxRecord> {
+    if (exercise.isBlank()) return currentMap
+    val existing = currentMap[exercise]
+    val updatedRec = if (existing == null || weightKg > existing.maxWeightKg) {
+        ExerciseMaxRecord(
+            maxWeightKg = weightKg,
+            repsAtMax = reps,
+            lastReps = reps
+        )
+    } else if (weightKg == existing.maxWeightKg) {
+        ExerciseMaxRecord(
+            maxWeightKg = existing.maxWeightKg,
+            repsAtMax = max(existing.repsAtMax, reps),
+            lastReps = reps
+        )
+    } else {
+        existing.copy(lastReps = reps)
+    }
+    val nextMap = currentMap.toMutableMap().apply {
+        put(exercise, updatedRec)
+    }
+    saveExerciseRecords(context, nextMap)
+    return nextMap
 }
 
 private val jjMmAaFormatter = DateTimeFormatter.ofPattern("dd MM yy", Locale.FRANCE)
@@ -2014,6 +2131,7 @@ fun MuscuTrackerApp(
 
             var profile by remember { mutableStateOf(loadUserProfile(context)) }
             var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
+            var exerciseRecords by remember { mutableStateOf(loadExerciseRecords(context)) }
 
             LaunchedEffect(requestedScreen) {
                 if (!requestedScreen.isNullOrBlank()) {
@@ -2058,6 +2176,27 @@ fun MuscuTrackerApp(
             LaunchedEffect(chatRepository) {
                 chatRepository.observeMessages().collectLatest { latestList ->
                     if (latestList.isEmpty()) return@collectLatest
+
+                    try {
+                        val topMessages = latestList.sortedByDescending { it.timestampMs }.take(3)
+                        val arr = JSONArray()
+                        topMessages.forEach { m ->
+                            arr.put(
+                                JSONObject().apply {
+                                    put("author", m.authorName.ifBlank { "Membre" })
+                                    put("text", m.text)
+                                    put("ts", m.timestampMs)
+                                }
+                            )
+                        }
+                        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(KEY_WIDGET_CHAT, arr.toString())
+                            .apply()
+                        TodaySessionsWidgetUpdater.refresh(context)
+                    } catch (_: Exception) {
+                    }
+
                     val prefs = context.getSharedPreferences("muscu_tracker_chat_prefs", Context.MODE_PRIVATE)
                     if (!initialChatBaselineDone) {
                         val newestTs = latestList.maxOf { it.timestampMs }
@@ -2094,6 +2233,9 @@ fun MuscuTrackerApp(
             var activeSegmentStartMillis by remember { mutableStateOf(restored?.activeSegmentStartMillis) }
             var sessionTimerRunning by remember { mutableStateOf(restored?.sessionTimerRunning ?: false) }
 
+            var workoutMode by remember { mutableStateOf(WorkoutMode.FREE) }
+            var programStepIndex by remember { mutableStateOf(0) }
+
             var selectedMuscle by remember { mutableStateOf(muscles.first()) }
             var muscleMenuOpen by remember { mutableStateOf(false) }
             val muscleExercises = remember(selectedMuscle) {
@@ -2108,6 +2250,54 @@ fun MuscuTrackerApp(
             var repsMenuOpen by remember { mutableStateOf(false) }
             var weightText by remember { mutableStateOf("") }
             var weightMenuOpen by remember { mutableStateOf(false) }
+
+            fun applyExerciseDefaults(exercise: String, fallbackReps: Int? = null) {
+                val rec = exerciseRecords[exercise]
+                if (rec != null) {
+                    if (rec.maxWeightKg > 0.0) {
+                        weightText = formatWeightNumber(rec.maxWeightKg)
+                    }
+                    val targetReps = fallbackReps ?: if (rec.lastReps > 0) rec.lastReps else rec.repsAtMax
+                    if (targetReps > 0) {
+                        repsText = targetReps.toString()
+                    }
+                } else if (fallbackReps != null) {
+                    repsText = fallbackReps.toString()
+                }
+            }
+
+            fun activateProgramMode(mode: WorkoutMode) {
+                workoutMode = mode
+                val steps = when (mode) {
+                    WorkoutMode.UPPER -> upperBodyProgram
+                    WorkoutMode.LOWER -> lowerBodyProgram
+                    WorkoutMode.FREE -> emptyList()
+                }
+                if (steps.isNotEmpty()) {
+                    programStepIndex = 0
+                    val step = steps[0]
+                    selectedMuscle = step.muscle
+                    val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull() ?: ""
+                    selectedExercise = firstEx
+                    applyExerciseDefaults(firstEx, fallbackReps = step.defaultReps)
+                }
+            }
+
+            fun advanceProgramStep() {
+                val steps = when (workoutMode) {
+                    WorkoutMode.UPPER -> upperBodyProgram
+                    WorkoutMode.LOWER -> lowerBodyProgram
+                    WorkoutMode.FREE -> return
+                }
+                if (steps.isEmpty()) return
+                val nextIdx = (programStepIndex + 1) % steps.size
+                programStepIndex = nextIdx
+                val step = steps[nextIdx]
+                selectedMuscle = step.muscle
+                val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull() ?: ""
+                selectedExercise = firstEx
+                applyExerciseDefaults(firstEx, fallbackReps = step.defaultReps)
+            }
 
             var pauseStartMillis by remember { mutableStateOf(restored?.pauseStartMillis) }
             var pauseRunning by remember { mutableStateOf(restored?.pauseRunning ?: false) }
@@ -2834,6 +3024,79 @@ fun MuscuTrackerApp(
                                         )
                                     }
 
+                                    // Sélecteur de programme / séance libre
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        WorkoutMode.entries.forEach { mode ->
+                                            val selected = workoutMode == mode
+                                            Surface(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(40.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable { activateProgramMode(mode) },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (selected) GoldPill else CreamSurface,
+                                                border = BorderStroke(if (selected) 2.dp else 1.dp, InkBlack)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                                    Text(
+                                                        text = mode.label,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = InkBlack,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (workoutMode != WorkoutMode.FREE) {
+                                        val steps = if (workoutMode == WorkoutMode.UPPER) upperBodyProgram else lowerBodyProgram
+                                        val currentStep = steps[programStepIndex % steps.size]
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = CreamSurface,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${workoutMode.label} (${programStepIndex + 1}/${steps.size}) • ${currentStep.defaultReps} rép.",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = InkBlack,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = GoldPill,
+                                                    border = BorderStroke(1.5.dp, InkBlack),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .clickable { advanceProgramStep() }
+                                                ) {
+                                                    Text(
+                                                        text = "Suivant →",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = InkBlack,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         CreamSelectorPill(
                                             text = "Muscle : $selectedMuscle",
@@ -2859,7 +3122,9 @@ fun MuscuTrackerApp(
                                                     },
                                                     onClick = {
                                                         selectedMuscle = muscle
-                                                        selectedExercise = exercisesByMuscle[muscle].orEmpty().firstOrNull() ?: ""
+                                                        val firstEx = exercisesByMuscle[muscle].orEmpty().firstOrNull() ?: ""
+                                                        selectedExercise = firstEx
+                                                        applyExerciseDefaults(firstEx)
                                                         muscleMenuOpen = false
                                                     }
                                                 )
@@ -2892,11 +3157,22 @@ fun MuscuTrackerApp(
                                                     },
                                                     onClick = {
                                                         selectedExercise = exercise
+                                                        applyExerciseDefaults(exercise)
                                                         exerciseMenuOpen = false
                                                     }
                                                 )
                                             }
                                         }
+                                    }
+
+                                    val currentRecord = exerciseRecords[selectedExercise]
+                                    if (currentRecord != null && currentRecord.maxWeightKg > 0.0) {
+                                        Text(
+                                            text = "Record ${selectedExercise} : ${formatWeightDisplay(currentRecord.maxWeightKg.toString())} kg × ${currentRecord.repsAtMax} rép. (dernière : ${currentRecord.lastReps} rép.)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = GoldPill
+                                        )
                                     }
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2974,12 +3250,14 @@ fun MuscuTrackerApp(
                                                     lastSetMillis = nowMillis
                                                     lastCompletedRestSec = null
 
+                                                    val exName = selectedExercise.ifBlank {
+                                                        muscleExercises.firstOrNull() ?: "Exercice"
+                                                    }
+
                                                     sets.add(
                                                         SetEntry(
                                                             muscle = selectedMuscle,
-                                                            exercise = selectedExercise.ifBlank {
-                                                                muscleExercises.firstOrNull() ?: "Exercice"
-                                                            },
+                                                            exercise = exName,
                                                             reps = reps,
                                                             weightKg = weight,
                                                             restSeconds = restBeforeThisSet,
@@ -2987,6 +3265,18 @@ fun MuscuTrackerApp(
                                                             timeMillis = nowMillis
                                                         )
                                                     )
+
+                                                    exerciseRecords = updateExerciseRecord(
+                                                        context = context,
+                                                        currentMap = exerciseRecords,
+                                                        exercise = exName,
+                                                        reps = reps,
+                                                        weightKg = weight
+                                                    )
+
+                                                    if (workoutMode != WorkoutMode.FREE) {
+                                                        advanceProgramStep()
+                                                    }
 
                                                     pauseExercisesTimer(nowMillis)
                                                     liveSessionSec = computeExercisesTimerSec()
@@ -3177,7 +3467,7 @@ private fun GuideScreen(
                     color = WhiteText
                 )
                 Text(
-                    "• Widget « Séances du jour » : affiche la séance en cours et jusqu'à 3 séances terminées du jour, avec adaptation au thème rouge ou bleu.",
+                    "• Widget « Séances du jour » : affiche la séance en cours, les séances terminées du jour et les derniers messages du tchat, avec adaptation au thème rouge ou bleu.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = CreamSurface
                 )
