@@ -9,6 +9,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
@@ -144,6 +149,27 @@ private fun decodeAvatarBase64ToAndroidBitmap(base64Str: String?): Bitmap? {
     } catch (_: Exception) {
         null
     }
+}
+
+private fun createCircularAvatarBitmap(source: Bitmap): Bitmap {
+    val size = minOf(source.width, source.height).coerceAtLeast(1)
+    val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(output)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val destRect = RectF(0f, 0f, size.toFloat(), size.toFloat())
+    val path = Path().apply { addOval(destRect, Path.Direction.CW) }
+    canvas.clipPath(path)
+
+    val left = ((source.width - size) / 2f).coerceAtLeast(0f)
+    val top = ((source.height - size) / 2f).coerceAtLeast(0f)
+    val srcRect = Rect(
+        left.toInt(),
+        top.toInt(),
+        (left + size).toInt().coerceAtMost(source.width),
+        (top + size).toInt().coerceAtMost(source.height)
+    )
+    canvas.drawBitmap(source, srcRect, destRect, paint)
+    return output
 }
 
 private fun decodeAvatarBase64ToBitmap(base64Str: String?): ImageBitmap? =
@@ -447,7 +473,8 @@ fun notifyIncomingChatMessage(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val authorBitmap = decodeAvatarBase64ToAndroidBitmap(message.authorAvatarBase64)
+        val senderPhotoBitmap = decodeAvatarBase64ToAndroidBitmap(message.authorAvatarBase64)
+            ?.let { createCircularAvatarBitmap(it) }
         val authorLabel = message.author.ifBlank { "Athlète" }
 
         val builder = NotificationCompat.Builder(context, channelId)
@@ -461,8 +488,8 @@ fun notifyIncomingChatMessage(
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
 
-        if (authorBitmap != null) {
-            builder.setLargeIcon(authorBitmap)
+        if (senderPhotoBitmap != null) {
+            builder.setLargeIcon(senderPhotoBitmap)
         }
 
         NotificationManagerCompat.from(context).notify(message.id.hashCode(), builder.build())
