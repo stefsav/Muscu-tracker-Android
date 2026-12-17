@@ -2749,8 +2749,8 @@ fun MuscuTrackerApp(
                 elapsedPauseSec = 0
                 lastCompletedRestSec = null
                 accumulatedActiveWorkSec = 0
-                activeSegmentStartMillis = if (startImmediately) now else null
-                sessionTimerRunning = startImmediately
+                activeSegmentStartMillis = null
+                sessionTimerRunning = false
                 currentSetStartSec = 0
                 plankGongTriggeredForSet = false
                 liveSessionSec = 0
