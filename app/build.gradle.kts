@@ -78,14 +78,11 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
 
     implementation("com.garmin:fit:21.214.0")
-    // Supprime ces deux lignes si les .jar sont déjà couverts par Maven
-    // implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
-    // implementation(fileTree(mapOf("dir" to "../libs", "include" to listOf("*.jar"))))
 
-    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation(platform("com.google.firebase:firebase-bom:33.13.0"))
     implementation("com.google.firebase:firebase-database")
-    implementation("com.google.firebase:firebase-auth")        // nouveau : auth anonyme pour le tchat
-    implementation("com.google.firebase:firebase-messaging")   // version gérée par la BoM
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-messaging")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
 
     implementation("com.google.android.gms:play-services-location:21.2.0")
