@@ -171,6 +171,12 @@ private data class AppUpdateInfo(
     val notes: String
 )
 
+private sealed class UpdateCheckResult {
+    data class UpdateFound(val info: AppUpdateInfo) : UpdateCheckResult()
+    data class UpToDate(val remoteCode: Long, val localCode: Long) : UpdateCheckResult()
+    data class Error(val reason: String) : UpdateCheckResult()
+}
+
 private fun paletteFor(blueTheme: Boolean): AppPalette = if (blueTheme) {
     AppPalette(
         bgTop = BlueBgTop,
@@ -515,7 +521,7 @@ private fun normalizeDriveDownloadUrl(rawUrl: String): String {
     }
 }
 
-private suspend fun fetchAvailableAppUpdate(context: Context): AppUpdateInfo? {
+private suspend fun checkAppUpdateDiagnostic(context: Context): UpdateCheckResult {
     return withContext(Dispatchers.IO) {
         try {
             val url = URL(DRIVE_VERSION_JSON_URL)
@@ -527,13 +533,25 @@ private suspend fun fetchAvailableAppUpdate(context: Context): AppUpdateInfo? {
                 setRequestProperty("User-Agent", "MuscuTracker-Android")
             }
             val code = conn.responseCode
-            if (code !in 200..299) return@withContext null
+            if (code !in 200..299) {
+                conn.disconnect()
+                return@withContext UpdateCheckResult.Error("HTTP $code sur Drive")
+            }
 
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             conn.disconnect()
 
-            val json = JSONObject(body)
+            val trimmed = body.trim()
+            if (!trimmed.startsWith("{")) {
+                return@withContext UpdateCheckResult.Error("Réponse Drive non-JSON (accès privé ou HTML)")
+            }
+
+            val json = JSONObject(trimmed)
             val remoteCode = json.optLong("versionCode", 0L)
+            if (remoteCode <= 0L) {
+                return@withContext UpdateCheckResult.Error("versionCode manquant ou invalide dans JSON")
+            }
+
             val remoteName = json.optString("versionName", "").ifBlank { remoteCode.toString() }
             val rawApkUrl = json.optString("apkUrl", DRIVE_DEFAULT_APK_URL)
             val resolvedApkUrl = if (rawApkUrl.contains("REMPLACER_PAR_ID")) {
@@ -545,17 +563,19 @@ private suspend fun fetchAvailableAppUpdate(context: Context): AppUpdateInfo? {
 
             val localCode = getInstalledAppVersionCode(context)
             if (remoteCode > localCode) {
-                AppUpdateInfo(
-                    versionCode = remoteCode,
-                    versionName = remoteName,
-                    apkUrl = resolvedApkUrl,
-                    notes = notes
+                UpdateCheckResult.UpdateFound(
+                    AppUpdateInfo(
+                        versionCode = remoteCode,
+                        versionName = remoteName,
+                        apkUrl = resolvedApkUrl,
+                        notes = notes
+                    )
                 )
             } else {
-                null
+                UpdateCheckResult.UpToDate(remoteCode = remoteCode, localCode = localCode)
             }
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            UpdateCheckResult.Error(e.javaClass.simpleName + (e.message?.let { ": $it" } ?: ""))
         }
     }
 }
@@ -2212,6 +2232,24 @@ fun MuscuTrackerApp(
         mutableStateOf("Version actuelle : v${getInstalledAppVersionName(context)}")
     }
 
+    suspend fun applyUpdateCheckResult(result: UpdateCheckResult) {
+        when (result) {
+            is UpdateCheckResult.UpdateFound -> {
+                availableUpdate = result.info
+                updateStatusText = "Nouvelle version v${result.info.versionName} disponible !"
+                showUpdateAvailableNotification(context, result.info)
+            }
+            is UpdateCheckResult.UpToDate -> {
+                availableUpdate = null
+                updateStatusText = "À jour (v${getInstalledAppVersionName(context)} • local=${result.localCode}, drive=${result.remoteCode})"
+            }
+            is UpdateCheckResult.Error -> {
+                availableUpdate = null
+                updateStatusText = "Erreur MAJ : ${result.reason}"
+            }
+        }
+    }
+
     val colorScheme = lightColorScheme(
         primary = GoldPill,
         onPrimary = InkBlack,
@@ -2279,16 +2317,9 @@ fun MuscuTrackerApp(
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 checkingUpdate = true
-
-                val found = fetchAvailableAppUpdate(context)
+                val res = checkAppUpdateDiagnostic(context)
                 checkingUpdate = false
-                if (found != null) {
-                    availableUpdate = found
-                    updateStatusText = "Nouvelle version v${found.versionName} disponible !"
-                    showUpdateAvailableNotification(context, found)
-                } else {
-                    updateStatusText = "À jour (v${getInstalledAppVersionName(context)})"
-                }
+                applyUpdateCheckResult(res)
             }
 
             LaunchedEffect(profile.firstName) {
@@ -2753,16 +2784,9 @@ fun MuscuTrackerApp(
                                     scope.launch {
                                         checkingUpdate = true
                                         updateStatusText = "Vérification sur Drive..."
-                                        val found = fetchAvailableAppUpdate(context)
+                                        val res = checkAppUpdateDiagnostic(context)
                                         checkingUpdate = false
-                                        if (found != null) {
-                                            availableUpdate = found
-                                            updateStatusText = "Nouvelle version v${found.versionName} disponible !"
-                                            showUpdateAvailableNotification(context, found)
-                                        } else {
-                                            availableUpdate = null
-                                            updateStatusText = "À jour (v${getInstalledAppVersionName(context)})"
-                                        }
+                                        applyUpdateCheckResult(res)
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth()
