@@ -214,7 +214,8 @@ enum class WorkoutMode(val label: String) {
 
 data class ProgramStep(
     val muscle: String,
-    val defaultReps: Int
+    val defaultReps: Int,
+    val defaultSets: Int = 3
 )
 
 data class ExerciseMaxRecord(
@@ -286,20 +287,20 @@ private val exercisesByMuscle: Map<String, List<String>> = mapOf(
 )
 
 private val upperBodyProgram: List<ProgramStep> = listOf(
-    ProgramStep("Pectoraux", 10),
-    ProgramStep("Dos", 10),
-    ProgramStep("Épaules", 12),
-    ProgramStep("Biceps", 12),
-    ProgramStep("Triceps", 12),
-    ProgramStep("Abdominaux", 15)
+    ProgramStep("Pectoraux", 10, 3),
+    ProgramStep("Dos", 10, 3),
+    ProgramStep("Épaules", 12, 3),
+    ProgramStep("Biceps", 12, 3),
+    ProgramStep("Triceps", 12, 3),
+    ProgramStep("Abdominaux", 15, 3)
 )
 
 private val lowerBodyProgram: List<ProgramStep> = listOf(
-    ProgramStep("Quadriceps", 10),
-    ProgramStep("Ischio-jambiers", 12),
-    ProgramStep("Fessiers", 12),
-    ProgramStep("Mollets", 15),
-    ProgramStep("Abdominaux", 15)
+    ProgramStep("Quadriceps", 10, 3),
+    ProgramStep("Ischio-jambiers", 12, 3),
+    ProgramStep("Fessiers", 12, 3),
+    ProgramStep("Mollets", 15, 3),
+    ProgramStep("Abdominaux", 15, 3)
 )
 
 private val muscles = exercisesByMuscle.keys.toList()
@@ -2254,6 +2255,8 @@ fun MuscuTrackerApp(
 
             var workoutMode by remember { mutableStateOf(WorkoutMode.FREE) }
             var programStepIndex by remember { mutableStateOf(0) }
+            var targetSetsForStep by remember { mutableStateOf(3) }
+            var setsDoneOnStep by remember { mutableStateOf(0) }
 
             var selectedMuscle by remember { mutableStateOf(muscles.first()) }
             var muscleMenuOpen by remember { mutableStateOf(false) }
@@ -2285,37 +2288,34 @@ fun MuscuTrackerApp(
                 }
             }
 
-            fun activateProgramMode(mode: WorkoutMode) {
-                workoutMode = mode
+            fun loadStepAt(index: Int, mode: WorkoutMode) {
                 val steps = when (mode) {
-                    WorkoutMode.UPPER -> upperBodyProgram
-                    WorkoutMode.LOWER -> lowerBodyProgram
-                    WorkoutMode.FREE -> emptyList()
-                }
-                if (steps.isNotEmpty()) {
-                    programStepIndex = 0
-                    val step = steps[0]
-                    selectedMuscle = step.muscle
-                    val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull() ?: ""
-                    selectedExercise = firstEx
-                    applyExerciseDefaults(firstEx, fallbackReps = step.defaultReps)
-                }
-            }
-
-            fun advanceProgramStep() {
-                val steps = when (workoutMode) {
                     WorkoutMode.UPPER -> upperBodyProgram
                     WorkoutMode.LOWER -> lowerBodyProgram
                     WorkoutMode.FREE -> return
                 }
                 if (steps.isEmpty()) return
-                val nextIdx = (programStepIndex + 1) % steps.size
-                programStepIndex = nextIdx
-                val step = steps[nextIdx]
+                val safeIdx = ((index % steps.size) + steps.size) % steps.size
+                programStepIndex = safeIdx
+                val step = steps[safeIdx]
+                targetSetsForStep = step.defaultSets
+                setsDoneOnStep = 0
                 selectedMuscle = step.muscle
                 val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull() ?: ""
                 selectedExercise = firstEx
                 applyExerciseDefaults(firstEx, fallbackReps = step.defaultReps)
+            }
+
+            fun activateProgramMode(mode: WorkoutMode) {
+                workoutMode = mode
+                if (mode != WorkoutMode.FREE) {
+                    loadStepAt(0, mode)
+                }
+            }
+
+            fun advanceProgramStep() {
+                if (workoutMode == WorkoutMode.FREE) return
+                loadStepAt(programStepIndex + 1, workoutMode)
             }
 
             var pauseStartMillis by remember { mutableStateOf(restored?.pauseStartMillis) }
@@ -2399,6 +2399,7 @@ fun MuscuTrackerApp(
                 activeSegmentStartMillis = if (startImmediately) now else null
                 sessionTimerRunning = startImmediately
                 liveSessionSec = 0
+                setsDoneOnStep = 0
                 sets.clear()
             }
 
@@ -3077,40 +3078,114 @@ fun MuscuTrackerApp(
                                     if (workoutMode != WorkoutMode.FREE) {
                                         val steps = if (workoutMode == WorkoutMode.UPPER) upperBodyProgram else lowerBodyProgram
                                         val currentStep = steps[programStepIndex % steps.size]
+                                        val remainingSets = (targetSetsForStep - setsDoneOnStep).coerceAtLeast(0)
+                                        val currentSetNumber = (setsDoneOnStep + 1).coerceAtMost(targetSetsForStep)
+
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
                                             color = CreamSurface,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Row(
+                                            Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Text(
-                                                    text = "${workoutMode.label} (${programStepIndex + 1}/${steps.size}) • ${currentStep.defaultReps} rép.",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = InkBlack,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = GoldPill,
-                                                    border = BorderStroke(1.5.dp, InkBlack),
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(999.dp))
-                                                        .clickable { advanceProgramStep() }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text(
-                                                        text = "Suivant →",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Black,
+                                                        text = "${workoutMode.label} (${programStepIndex + 1}/${steps.size}) • ${currentStep.defaultReps} rép.",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Bold,
                                                         color = InkBlack,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                        modifier = Modifier.weight(1f)
                                                     )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = GoldPill,
+                                                        border = BorderStroke(1.5.dp, InkBlack),
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .clickable { advanceProgramStep() }
+                                                    ) {
+                                                        Text(
+                                                            text = "Suivant →",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Black,
+                                                            color = InkBlack,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                        )
+                                                    }
+                                                }
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "Série $currentSetNumber/$targetSetsForStep • $remainingSets restante(s)",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = if (blueTheme) BlueInner else CrimsonInner
+                                                    )
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = palette.innerSurface,
+                                                            modifier = Modifier
+                                                                .size(28.dp)
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .clickable {
+                                                                    if (targetSetsForStep > 1) {
+                                                                        targetSetsForStep -= 1
+                                                                    }
+                                                                }
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Text(
+                                                                    text = "-",
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    fontWeight = FontWeight.Black,
+                                                                    color = WhiteText
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = "$targetSetsForStep sé.",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Black,
+                                                            color = InkBlack
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = palette.innerSurface,
+                                                            modifier = Modifier
+                                                                .size(28.dp)
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .clickable {
+                                                                    if (targetSetsForStep < 10) {
+                                                                        targetSetsForStep += 1
+                                                                    }
+                                                                }
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Text(
+                                                                    text = "+",
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    fontWeight = FontWeight.Black,
+                                                                    color = WhiteText
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -3294,7 +3369,10 @@ fun MuscuTrackerApp(
                                                     )
 
                                                     if (workoutMode != WorkoutMode.FREE) {
-                                                        advanceProgramStep()
+                                                        setsDoneOnStep += 1
+                                                        if (setsDoneOnStep >= targetSetsForStep) {
+                                                            advanceProgramStep()
+                                                        }
                                                     }
 
                                                     pauseExercisesTimer(nowMillis)
