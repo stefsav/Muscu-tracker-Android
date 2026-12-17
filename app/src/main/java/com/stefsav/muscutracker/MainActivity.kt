@@ -2947,7 +2947,8 @@ fun MuscuTrackerApp(
                                 inkBlackColor = InkBlack,
                                 whiteTextColor = WhiteText,
                                 onBackToWorkout = { currentScreen = "workout" },
-                                repository = chatRepository
+                                repository = chatRepository,
+                                authorAvatarPath = profile.avatarPath
                             )
                         }
                     }
