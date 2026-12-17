@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -19,8 +18,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun OnlineUsersBanner(modifier: Modifier = Modifier) {
@@ -38,7 +40,7 @@ fun OnlineUsersBanner(modifier: Modifier = Modifier) {
     val label = if (onlineUsers.isEmpty()) {
         "Aucun membre en ligne"
     } else {
-        val names = onlineUsers.joinToString(", ") { it.author }
+        val names = onlineUsers.joinToString(", ") { it.author.ifBlank { "Athlète" } }
         "En ligne (${onlineUsers.size}) : $names"
     }
 
@@ -53,13 +55,17 @@ fun OnlineUsersBanner(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .size(10.dp)
                 .background(
-                    color = if (onlineUsers.isNotEmpty()) Color(0xFF22C55E) else Color.Gray,
+                    color = if (onlineUsers.isNotEmpty()) Color(0xFF16A34A) else Color.Gray,
                     shape = CircleShape
                 )
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
+            style = TextStyle(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF121212)
+            ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
