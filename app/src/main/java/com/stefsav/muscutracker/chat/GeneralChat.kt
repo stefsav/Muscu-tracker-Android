@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +82,7 @@ private const val CHAT_PREFS_NAME = "muscu_tracker_chat_prefs"
 private const val KEY_DEVICE_SENDER_ID = "chat_device_sender_id"
 private const val KEY_LOCAL_CHAT_JSON = "local_general_chat_messages"
 
-private const val CHAT_NOTIF_CHANNEL_ID = "muscu_tracker_chat_channel"
+private const val CHAT_NOTIF_CHANNEL_PREFIX = "muscu_tracker_chat_channel_"
 private const val KEY_LAST_NOTIFIED_CHAT_TS = "last_notified_chat_timestamp_ms"
 
 private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
@@ -137,15 +136,18 @@ suspend fun encodeAvatarBase64FromPath(avatarPath: String?): String? {
     }
 }
 
-private fun decodeAvatarBase64ToBitmap(base64Str: String?): ImageBitmap? {
+private fun decodeAvatarBase64ToAndroidBitmap(base64Str: String?): Bitmap? {
     if (base64Str.isNullOrBlank()) return null
     return try {
         val bytes = Base64.decode(base64Str, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     } catch (_: Exception) {
         null
     }
 }
+
+private fun decodeAvatarBase64ToBitmap(base64Str: String?): ImageBitmap? =
+    decodeAvatarBase64ToAndroidBitmap(base64Str)?.asImageBitmap()
 
 private fun extractUrls(text: String): List<String> {
     return URL_REGEX.findAll(text)
@@ -170,8 +172,8 @@ private fun openExternalUrl(context: Context, rawUrl: String) {
     }
 }
 
-private fun buildLinkAnnotatedText(text: String, inkBlackColor: Color): AnnotatedString {
-    return buildAnnotatedString {
+private fun buildLinkAnnotatedText(text: String, inkBlackColor: Color) =
+    buildAnnotatedString {
         append(text)
         URL_REGEX.findAll(text).forEach { match ->
             val rawMatch = match.value
@@ -195,16 +197,12 @@ private fun buildLinkAnnotatedText(text: String, inkBlackColor: Color): Annotate
                 )
             }
         }
-        if (length == 0) {
-            append(text)
-        }
         addStyle(
             style = SpanStyle(color = inkBlackColor),
             start = 0,
             end = 0
         )
     }
-}
 
 class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepository {
     override suspend fun fetchMessages(): List<ChatMessage> {
@@ -404,7 +402,9 @@ fun notifyIncomingChatMessage(
     context: Context,
     message: ChatMessage,
     mySenderId: String,
-    mainActivityClass: Class<*>
+    mainActivityClass: Class<*>,
+    themeColorInt: Int = 0xFFA81D17.toInt(),
+    isBlueTheme: Boolean = false
 ) {
     if (message.senderId == mySenderId || message.text.isBlank()) return
 
@@ -413,10 +413,13 @@ fun notifyIncomingChatMessage(
         val lastNotifiedTs = prefs.getLong(KEY_LAST_NOTIFIED_CHAT_TS, 0L)
         if (message.timestampMs <= lastNotifiedTs) return
 
+        val themeSuffix = if (isBlueTheme) "blue" else "crimson"
+        val channelId = "$CHAT_NOTIF_CHANNEL_PREFIX$themeSuffix"
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = NotificationChannel(
-                CHAT_NOTIF_CHANNEL_ID,
+                channelId,
                 "Messages Tchat général",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
@@ -444,18 +447,25 @@ fun notifyIncomingChatMessage(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val authorBitmap = decodeAvatarBase64ToAndroidBitmap(message.authorAvatarBase64)
         val authorLabel = message.author.ifBlank { "Athlète" }
-        val notif = NotificationCompat.Builder(context, CHAT_NOTIF_CHANNEL_ID)
+
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle("Tchat • $authorLabel")
             .setContentText(message.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message.text))
+            .setColor(themeColorInt)
+            .setColorized(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .build()
 
-        NotificationManagerCompat.from(context).notify(message.id.hashCode(), notif)
+        if (authorBitmap != null) {
+            builder.setLargeIcon(authorBitmap)
+        }
+
+        NotificationManagerCompat.from(context).notify(message.id.hashCode(), builder.build())
         prefs.edit().putLong(KEY_LAST_NOTIFIED_CHAT_TS, message.timestampMs).apply()
     } catch (_: Exception) {
     }
