@@ -249,6 +249,12 @@ data class PersistedSession(
     val accumulatedActiveWorkSec: Int = 0,
     val activeSegmentStartMillis: Long? = null,
     val sessionTimerRunning: Boolean = false,
+    val workoutModeName: String = WorkoutMode.FREE.name,
+    val programStepIndex: Int = 0,
+    val targetSetsForStep: Int = 3,
+    val setsDoneOnStep: Int = 0,
+    val selectedMuscle: String? = null,
+    val selectedExercise: String? = null,
     val sets: List<SetEntry>
 )
 
@@ -735,6 +741,12 @@ private fun saveActiveSession(context: Context, session: PersistedSession) {
             put("accumulatedActiveWorkSec", session.accumulatedActiveWorkSec)
             put("activeSegmentStartMillis", session.activeSegmentStartMillis ?: JSONObject.NULL)
             put("sessionTimerRunning", session.sessionTimerRunning)
+            put("workoutModeName", session.workoutModeName)
+            put("programStepIndex", session.programStepIndex)
+            put("targetSetsForStep", session.targetSetsForStep)
+            put("setsDoneOnStep", session.setsDoneOnStep)
+            put("selectedMuscle", session.selectedMuscle ?: JSONObject.NULL)
+            put("selectedExercise", session.selectedExercise ?: JSONObject.NULL)
             put("sets", setsArr)
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -781,6 +793,12 @@ private fun loadActiveSession(context: Context): PersistedSession? {
             accumulatedActiveWorkSec = root.optInt("accumulatedActiveWorkSec", 0),
             activeSegmentStartMillis = if (root.isNull("activeSegmentStartMillis")) null else root.optLong("activeSegmentStartMillis"),
             sessionTimerRunning = root.optBoolean("sessionTimerRunning", false),
+            workoutModeName = root.optString("workoutModeName", WorkoutMode.FREE.name),
+            programStepIndex = root.optInt("programStepIndex", 0),
+            targetSetsForStep = root.optInt("targetSetsForStep", 3).coerceAtLeast(1),
+            setsDoneOnStep = root.optInt("setsDoneOnStep", 0).coerceAtLeast(0),
+            selectedMuscle = if (root.isNull("selectedMuscle")) null else root.optString("selectedMuscle"),
+            selectedExercise = if (root.isNull("selectedExercise")) null else root.optString("selectedExercise"),
             sets = loadedSets
         )
     } catch (_: Exception) {
@@ -2253,70 +2271,47 @@ fun MuscuTrackerApp(
             var activeSegmentStartMillis by remember { mutableStateOf(restored?.activeSegmentStartMillis) }
             var sessionTimerRunning by remember { mutableStateOf(restored?.sessionTimerRunning ?: false) }
 
-            var workoutMode by remember { mutableStateOf(WorkoutMode.FREE) }
-            var programStepIndex by remember { mutableStateOf(0) }
-            var targetSetsForStep by remember { mutableStateOf(3) }
-            var setsDoneOnStep by remember { mutableStateOf(0) }
+            val restoredMode = remember(restored) {
+                try {
+                    WorkoutMode.valueOf(restored?.workoutModeName ?: WorkoutMode.FREE.name)
+                } catch (_: Exception) {
+                    WorkoutMode.FREE
+                }
+            }
+            var workoutMode by remember { mutableStateOf(restoredMode) }
+            var programStepIndex by remember { mutableStateOf(restored?.programStepIndex ?: 0) }
+            var targetSetsForStep by remember { mutableStateOf(restored?.targetSetsForStep ?: 3) }
+            var setsDoneOnStep by remember { mutableStateOf(restored?.setsDoneOnStep ?: 0) }
 
-            var selectedMuscle by remember { mutableStateOf(muscles.first()) }
+            val initialMuscle = remember(restored) {
+                val candidate = restored?.selectedMuscle
+                if (!candidate.isNullOrBlank() && exercisesByMuscle.containsKey(candidate)) {
+                    candidate
+                } else {
+                    muscles.first()
+                }
+            }
+            var selectedMuscle by remember { mutableStateOf(initialMuscle) }
             var muscleMenuOpen by remember { mutableStateOf(false) }
             val muscleExercises = remember(selectedMuscle) {
                 exercisesByMuscle[selectedMuscle].orEmpty()
             }
-            var selectedExercise by remember {
-                mutableStateOf(exercisesByMuscle[muscles.first()].orEmpty().firstOrNull() ?: "")
+            val initialExercise = remember(restored, initialMuscle) {
+                val available = exercisesByMuscle[initialMuscle].orEmpty()
+                val candidate = restored?.selectedExercise
+                if (!candidate.isNullOrBlank() && available.contains(candidate)) {
+                    candidate
+                } else {
+                    available.firstOrNull() ?: ""
+                }
             }
+            var selectedExercise by remember { mutableStateOf(initialExercise) }
             var exerciseMenuOpen by remember { mutableStateOf(false) }
 
             var repsText by remember { mutableStateOf("") }
             var repsMenuOpen by remember { mutableStateOf(false) }
             var weightText by remember { mutableStateOf("") }
             var weightMenuOpen by remember { mutableStateOf(false) }
-
-            fun applyExerciseDefaults(exercise: String, fallbackReps: Int? = null) {
-                val rec = exerciseRecords[exercise]
-                if (rec != null) {
-                    if (rec.maxWeightKg > 0.0) {
-                        weightText = formatWeightNumber(rec.maxWeightKg)
-                    }
-                    val targetReps = fallbackReps ?: if (rec.lastReps > 0) rec.lastReps else rec.repsAtMax
-                    if (targetReps > 0) {
-                        repsText = targetReps.toString()
-                    }
-                } else if (fallbackReps != null) {
-                    repsText = fallbackReps.toString()
-                }
-            }
-
-            fun loadStepAt(index: Int, mode: WorkoutMode) {
-                val steps = when (mode) {
-                    WorkoutMode.UPPER -> upperBodyProgram
-                    WorkoutMode.LOWER -> lowerBodyProgram
-                    WorkoutMode.FREE -> return
-                }
-                if (steps.isEmpty()) return
-                val safeIdx = ((index % steps.size) + steps.size) % steps.size
-                programStepIndex = safeIdx
-                val step = steps[safeIdx]
-                targetSetsForStep = step.defaultSets
-                setsDoneOnStep = 0
-                selectedMuscle = step.muscle
-                val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull() ?: ""
-                selectedExercise = firstEx
-                applyExerciseDefaults(firstEx, fallbackReps = step.defaultReps)
-            }
-
-            fun activateProgramMode(mode: WorkoutMode) {
-                workoutMode = mode
-                if (mode != WorkoutMode.FREE) {
-                    loadStepAt(0, mode)
-                }
-            }
-
-            fun advanceProgramStep() {
-                if (workoutMode == WorkoutMode.FREE) return
-                loadStepAt(programStepIndex + 1, workoutMode)
-            }
 
             var pauseStartMillis by remember { mutableStateOf(restored?.pauseStartMillis) }
             var pauseRunning by remember { mutableStateOf(restored?.pauseRunning ?: false) }
@@ -2350,6 +2345,93 @@ fun MuscuTrackerApp(
             var summaryPauseTimeSec by remember { mutableStateOf(0) }
 
             var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
+
+            fun persistCurrentState() {
+                saveActiveSession(
+                    context,
+                    PersistedSession(
+                        sessionName = sessionName,
+                        sessionDateStr = sessionDateStr,
+                        startTime = startTime,
+                        startMillis = startMillis,
+                        endTime = endTime,
+                        endMillis = endMillis,
+                        lastSetMillis = lastSetMillis,
+                        pauseStartMillis = pauseStartMillis,
+                        pauseRunning = pauseRunning,
+                        accumulatedPauseSec = accumulatedPauseSec,
+                        lastCompletedRestSec = lastCompletedRestSec,
+                        accumulatedActiveWorkSec = accumulatedActiveWorkSec,
+                        activeSegmentStartMillis = activeSegmentStartMillis,
+                        sessionTimerRunning = sessionTimerRunning,
+                        workoutModeName = workoutMode.name,
+                        programStepIndex = programStepIndex,
+                        targetSetsForStep = targetSetsForStep,
+                        setsDoneOnStep = setsDoneOnStep,
+                        selectedMuscle = selectedMuscle,
+                        selectedExercise = selectedExercise,
+                        sets = sets.toList()
+                    )
+                )
+            }
+
+            fun applyExerciseDefaults(exercise: String, fallbackReps: Int? = null) {
+                val rec = exerciseRecords[exercise]
+                if (rec != null) {
+                    if (rec.maxWeightKg > 0.0) {
+                        weightText = formatWeightNumber(rec.maxWeightKg)
+                    }
+                    val targetReps = fallbackReps ?: if (rec.lastReps > 0) rec.lastReps else rec.repsAtMax
+                    if (targetReps > 0) {
+                        repsText = targetReps.toString()
+                    }
+                } else if (fallbackReps != null) {
+                    repsText = fallbackReps.toString()
+                }
+            }
+
+            fun loadStepAt(index: Int, mode: WorkoutMode) {
+                val steps = when (mode) {
+                    WorkoutMode.UPPER -> upperBodyProgram
+                    WorkoutMode.LOWER -> lowerBodyProgram
+                    WorkoutMode.FREE -> return
+                }
+                if (steps.isEmpty()) return
+                val safeIdx = ((index % steps.size) + steps.size) % steps.size
+                programStepIndex = safeIdx
+                val step = steps[safeIdx]
+                targetSetsForStep = step.defaultSets
+                setsDoneOnStep = 0
+                selectedMuscle = step.muscle
+                val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull() ?: ""
+                selectedExercise = firstEx
+                applyExerciseDefaults(firstEx, fallbackReps = step.defaultReps)
+                persistCurrentState()
+            }
+
+            fun activateProgramMode(mode: WorkoutMode) {
+                workoutMode = mode
+                if (mode != WorkoutMode.FREE) {
+                    loadStepAt(0, mode)
+                } else {
+                    persistCurrentState()
+                }
+            }
+
+            fun advanceProgramStep() {
+                if (workoutMode == WorkoutMode.FREE) return
+                loadStepAt(programStepIndex + 1, workoutMode)
+            }
+
+            LaunchedEffect(Unit) {
+                val steps = when (workoutMode) {
+                    WorkoutMode.UPPER -> upperBodyProgram
+                    WorkoutMode.LOWER -> lowerBodyProgram
+                    WorkoutMode.FREE -> null
+                }
+                val fallbackReps = steps?.getOrNull(programStepIndex % steps.size)?.defaultReps
+                applyExerciseDefaults(selectedExercise, fallbackReps = fallbackReps)
+            }
 
             fun computeExercisesTimerSec(): Int {
                 val liveSegmentSec = if (sessionTimerRunning && activeSegmentStartMillis != null) {
@@ -2436,29 +2518,6 @@ fun MuscuTrackerApp(
                 0
             }
             val workTimeSec = if (liveSessionSec > 0) liveSessionSec else (totalSessionSec - totalPauseSec).coerceAtLeast(0)
-
-            fun persistCurrentState() {
-                saveActiveSession(
-                    context,
-                    PersistedSession(
-                        sessionName = sessionName,
-                        sessionDateStr = sessionDateStr,
-                        startTime = startTime,
-                        startMillis = startMillis,
-                        endTime = endTime,
-                        endMillis = endMillis,
-                        lastSetMillis = lastSetMillis,
-                        pauseStartMillis = pauseStartMillis,
-                        pauseRunning = pauseRunning,
-                        accumulatedPauseSec = accumulatedPauseSec,
-                        lastCompletedRestSec = lastCompletedRestSec,
-                        accumulatedActiveWorkSec = accumulatedActiveWorkSec,
-                        activeSegmentStartMillis = activeSegmentStartMillis,
-                        sessionTimerRunning = sessionTimerRunning,
-                        sets = sets.toList()
-                    )
-                )
-            }
 
             ModalNavigationDrawer(
                 drawerState = drawerState,
@@ -3146,6 +3205,7 @@ fun MuscuTrackerApp(
                                                                 .clickable {
                                                                     if (targetSetsForStep > 1) {
                                                                         targetSetsForStep -= 1
+                                                                        persistCurrentState()
                                                                     }
                                                                 }
                                                         ) {
@@ -3173,6 +3233,7 @@ fun MuscuTrackerApp(
                                                                 .clickable {
                                                                     if (targetSetsForStep < 10) {
                                                                         targetSetsForStep += 1
+                                                                        persistCurrentState()
                                                                     }
                                                                 }
                                                         ) {
@@ -3219,6 +3280,7 @@ fun MuscuTrackerApp(
                                                         val firstEx = exercisesByMuscle[muscle].orEmpty().firstOrNull() ?: ""
                                                         selectedExercise = firstEx
                                                         applyExerciseDefaults(firstEx)
+                                                        persistCurrentState()
                                                         muscleMenuOpen = false
                                                     }
                                                 )
@@ -3252,6 +3314,7 @@ fun MuscuTrackerApp(
                                                     onClick = {
                                                         selectedExercise = exercise
                                                         applyExerciseDefaults(exercise)
+                                                        persistCurrentState()
                                                         exerciseMenuOpen = false
                                                     }
                                                 )
