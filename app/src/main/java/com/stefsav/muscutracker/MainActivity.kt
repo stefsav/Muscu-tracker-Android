@@ -325,7 +325,14 @@ private val lowerBodyProgram: List<ProgramStep> = listOf(
 
 private val muscles = exercisesByMuscle.keys.toList()
 private val repOptions = (1..30).map { it.toString() }
+private val plankDurationOptions = listOf("15", "20", "30", "45", "60", "75", "90", "120")
 private val weightOptions = (0..100 step 5).map { it.toString() }
+
+private fun isGainageExercise(exercise: String): Boolean =
+    exercise.trim().equals("Gainage", ignoreCase = true)
+
+private fun formatMetricLabel(exercise: String, value: Int): String =
+    if (isGainageExercise(exercise)) "${value}s" else "$value rép."
 
 private fun formatWeightNumber(weightKg: Double): String =
     if (weightKg % 1.0 == 0.0) {
@@ -2511,18 +2518,22 @@ fun MuscuTrackerApp(
                 )
             }
 
-            fun applyExerciseDefaults(exercise: String, fallbackReps: Int? = null) {
+            fun applyExerciseDefaults(exercise: String, fallbackValue: Int? = null) {
                 val rec = exerciseRecords[exercise]
                 if (rec != null) {
                     if (rec.maxWeightKg > 0.0) {
                         weightText = formatWeightNumber(rec.maxWeightKg)
                     }
-                    val targetReps = fallbackReps ?: if (rec.lastReps > 0) rec.lastReps else rec.repsAtMax
-                    if (targetReps > 0) {
-                        repsText = targetReps.toString()
+                    val targetVal = fallbackValue ?: if (rec.lastReps > 0) rec.lastReps else rec.repsAtMax
+                    if (targetVal > 0) {
+                        repsText = targetVal.toString()
+                    } else if (isGainageExercise(exercise)) {
+                        repsText = "30"
                     }
-                } else if (fallbackReps != null) {
-                    repsText = fallbackReps.toString()
+                } else if (fallbackValue != null) {
+                    repsText = fallbackValue.toString()
+                } else if (isGainageExercise(exercise)) {
+                    repsText = "30"
                 }
             }
 
@@ -2541,7 +2552,8 @@ fun MuscuTrackerApp(
                 selectedMuscle = step.muscle
                 val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull() ?: ""
                 selectedExercise = firstEx
-                applyExerciseDefaults(firstEx, fallbackReps = step.defaultReps)
+                val stepDefault = if (isGainageExercise(firstEx)) 30 else step.defaultReps
+                applyExerciseDefaults(firstEx, fallbackValue = stepDefault)
                 persistCurrentState()
             }
 
@@ -2565,8 +2577,10 @@ fun MuscuTrackerApp(
                     WorkoutMode.LOWER -> lowerBodyProgram
                     WorkoutMode.FREE -> null
                 }
-                val fallbackReps = steps?.getOrNull(programStepIndex % steps.size)?.defaultReps
-                applyExerciseDefaults(selectedExercise, fallbackReps = fallbackReps)
+                val fallbackVal = steps?.getOrNull(programStepIndex % steps.size)?.let { step ->
+                    if (isGainageExercise(selectedExercise)) 30 else step.defaultReps
+                }
+                applyExerciseDefaults(selectedExercise, fallbackValue = fallbackVal)
             }
 
             fun computeExercisesTimerSec(): Int {
@@ -3268,6 +3282,7 @@ fun MuscuTrackerApp(
                                         val currentStep = steps[programStepIndex % steps.size]
                                         val remainingSets = (targetSetsForStep - setsDoneOnStep).coerceAtLeast(0)
                                         val currentSetNumber = (setsDoneOnStep + 1).coerceAtMost(targetSetsForStep)
+                                        val stepTargetLabel = formatMetricLabel(selectedExercise, currentStep.defaultReps)
 
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
@@ -3286,7 +3301,7 @@ fun MuscuTrackerApp(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text(
-                                                        text = "${workoutMode.label} (${programStepIndex + 1}/${steps.size}) • ${currentStep.defaultReps} rép.",
+                                                        text = "${workoutMode.label} (${programStepIndex + 1}/${steps.size}) • $stepTargetLabel",
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         fontWeight = FontWeight.Bold,
                                                         color = InkBlack,
@@ -3454,18 +3469,20 @@ fun MuscuTrackerApp(
                                     val currentRecord = exerciseRecords[selectedExercise]
                                     if (currentRecord != null && currentRecord.maxWeightKg > 0.0) {
                                         Text(
-                                            text = "Record $selectedExercise : ${formatWeightDisplay(currentRecord.maxWeightKg.toString())} kg × ${currentRecord.repsAtMax} rép. (dernière : ${currentRecord.lastReps} rép.)",
+                                            text = "Record $selectedExercise : ${formatWeightDisplay(currentRecord.maxWeightKg.toString())} kg × ${formatMetricLabel(selectedExercise, currentRecord.repsAtMax)} (dernière : ${formatMetricLabel(selectedExercise, currentRecord.lastReps)})",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.Bold,
                                             color = GoldPill
                                         )
                                     }
 
+                                    val isGainage = isGainageExercise(selectedExercise)
+
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         RepsDropdownBox(
-                                            label = "Répétitions",
+                                            label = if (isGainage) "Timing (s)" else "Répétitions",
                                             value = repsText,
-                                            options = repOptions,
+                                            options = if (isGainage) plankDurationOptions else repOptions,
                                             expanded = repsMenuOpen,
                                             onExpandChange = { repsMenuOpen = it },
                                             onSelect = { repsText = it },
@@ -3578,9 +3595,14 @@ fun MuscuTrackerApp(
                                                     WorkoutForegroundService.startOrUpdate(context, sets.size, newVol)
                                                     TodaySessionsWidgetUpdater.refresh(context)
                                                 } else {
+                                                    val msg = if (isGainageExercise(selectedExercise)) {
+                                                        "Saisis un timing (en secondes) et un poids valides"
+                                                    } else {
+                                                        "Saisis un nombre de répétitions et un poids valides"
+                                                    }
                                                     Toast.makeText(
                                                         context,
-                                                        "Saisis un nombre de répétitions et un poids valides",
+                                                        msg,
                                                         Toast.LENGTH_SHORT
                                                     ).show()
                                                 }
@@ -3650,13 +3672,14 @@ fun MuscuTrackerApp(
                                     } else {
                                         sets.forEachIndexed { idx, item ->
                                             val pauseTxt = item.restSeconds?.let { " • repos ${it}s" } ?: ""
+                                            val metricTxt = formatMetricLabel(item.exercise, item.reps)
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = CreamSurface,
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg à ${item.timeStr}$pauseTxt",
+                                                    "#${idx + 1} ${item.exercise} (${item.muscle}) : $metricTxt × ${item.weightKg} kg à ${item.timeStr}$pauseTxt",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.Bold,
                                                     color = InkBlack,
@@ -3726,7 +3749,7 @@ private fun GuideScreen(
                     color = InkBlack
                 )
                 Text(
-                    "3. Rouge — Terminer la série : saisit répétitions et poids, enregistre la série, arrête le chrono de travail et démarre le repos.",
+                    "3. Rouge — Terminer la série : saisit répétitions (ou timing en secondes pour le gainage) et poids, enregistre la série, arrête le chrono de travail et démarre le repos.",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = InkBlack
@@ -4143,8 +4166,9 @@ private fun SummaryScreen(
                     sets.forEachIndexed { idx, item ->
                         val vol = item.reps * item.weightKg
                         val rest = item.restSeconds?.let { " • repos ${it}s" } ?: ""
+                        val metricTxt = formatMetricLabel(item.exercise, item.reps)
                         Text(
-                            "#${idx + 1} ${item.exercise} (${item.muscle}) : ${item.reps} × ${item.weightKg} kg (${String.format(Locale.FRANCE, "%.0f", vol)} kg) à ${item.timeStr}$rest",
+                            "#${idx + 1} ${item.exercise} (${item.muscle}) : $metricTxt × ${item.weightKg} kg (${String.format(Locale.FRANCE, "%.0f", vol)} kg) à ${item.timeStr}$rest",
                             style = MaterialTheme.typography.bodyMedium,
                             color = WhiteText
                         )
