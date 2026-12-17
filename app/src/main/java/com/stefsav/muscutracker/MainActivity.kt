@@ -42,6 +42,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -1083,22 +1085,67 @@ private fun rotateBitmapIfNeeded(bitmap: Bitmap, exifPath: String): Bitmap {
     }
 }
 
-private fun importAvatarFromUri(context: Context, sourceUri: Uri): String? {
+private fun loadCorrectedBitmapFromUri(context: Context, sourceUri: Uri): Bitmap? {
     return try {
-        val tempFile = File(context.cacheDir, "temp_avatar_import")
+        val tempFile = File(context.cacheDir, "temp_avatar_crop_source")
         context.contentResolver.openInputStream(sourceUri)?.use { input ->
             tempFile.outputStream().use { output ->
                 input.copyTo(output)
             }
         }
-        val decoded = BitmapFactory.decodeFile(tempFile.absolutePath) ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sampleSize = 1
+        while (maxSide / (sampleSize * 2) >= 2048) {
+            sampleSize *= 2
+        }
+        val decoded = BitmapFactory.decodeFile(
+            tempFile.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        ) ?: return null
         val corrected = rotateBitmapIfNeeded(decoded, tempFile.absolutePath)
+        tempFile.delete()
+        corrected
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun saveCroppedAvatarBitmap(
+    context: Context,
+    source: Bitmap,
+    zoom: Float,
+    panXFraction: Float,
+    panYFraction: Float,
+    outputSizePx: Int = 512
+): String? {
+    return try {
+        val outBmp = Bitmap.createBitmap(outputSizePx, outputSizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(outBmp)
+
+        val baseScale = maxOf(
+            outputSizePx.toFloat() / source.width.coerceAtLeast(1),
+            outputSizePx.toFloat() / source.height.coerceAtLeast(1)
+        )
+        val effectiveScale = baseScale * zoom.coerceAtLeast(1f)
+        val scaledW = source.width * effectiveScale
+        val scaledH = source.height * effectiveScale
+
+        val maxPanX = ((scaledW - outputSizePx) / 2f).coerceAtLeast(0f)
+        val maxPanY = ((scaledH - outputSizePx) / 2f).coerceAtLeast(0f)
+
+        val offsetX = (outputSizePx - scaledW) / 2f + (panXFraction.coerceIn(-1f, 1f) * maxPanX)
+        val offsetY = (outputSizePx - scaledH) / 2f + (panYFraction.coerceIn(-1f, 1f) * maxPanY)
+
+        val destRect = RectF(offsetX, offsetY, offsetX + scaledW, offsetY + scaledH)
+        canvas.drawBitmap(source, null, destRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
 
         val outFile = File(context.filesDir, "profile_avatar.jpg")
         outFile.outputStream().use { out ->
-            corrected.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            outBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
         }
-        tempFile.delete()
+        outBmp.recycle()
         if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
     } catch (_: Exception) {
         null
@@ -3936,7 +3983,7 @@ private fun GuideScreen(
                     color = CreamSurface
                 )
                 Text(
-                    "• Profil : renseigne poids, taille, âge et photo pour affiner l'estimation calorique et l'image partagée.",
+                    "• Profil : renseigne poids, taille, âge et photo (avec recadrage) pour affiner l'estimation calorique et l'image partagée.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = CreamSurface
                 )
@@ -3977,19 +4024,129 @@ private fun ProfileScreen(
     var ageText by remember { mutableStateOf(currentProfile.ageYears.toString()) }
     var isMale by remember { mutableStateOf(currentProfile.isMale) }
     var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
+    var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val savedPath = importAvatarFromUri(context, uri)
-            if (savedPath != null) {
-                avatarPath = savedPath
-                Toast.makeText(context, "Photo importée", Toast.LENGTH_SHORT).show()
+            val loaded = loadCorrectedBitmapFromUri(context, uri)
+            if (loaded != null) {
+                pendingCropBitmap = loaded
             } else {
                 Toast.makeText(context, "Impossible de lire l'image", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    val cropSource = pendingCropBitmap
+    if (cropSource != null) {
+        var zoom by remember(cropSource) { mutableFloatStateOf(1f) }
+        var panX by remember(cropSource) { mutableFloatStateOf(0f) }
+        var panY by remember(cropSource) { mutableFloatStateOf(0f) }
+        val imageBitmap = remember(cropSource) { cropSource.asImageBitmap() }
+
+        AlertDialog(
+            onDismissRequest = { pendingCropBitmap = null },
+            containerColor = CreamSurface,
+            title = {
+                Text(
+                    "Recadrer la photo",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                    color = InkBlack
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .size(240.dp)
+                            .clip(CircleShape)
+                            .background(InkBlack)
+                            .pointerInput(cropSource, zoom) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val boxPx = size.width.toFloat().coerceAtLeast(1f)
+                                    val ratio = maxOf(
+                                        boxPx / cropSource.width.coerceAtLeast(1),
+                                        boxPx / cropSource.height.coerceAtLeast(1)
+                                    ) * zoom
+                                    val scaledW = cropSource.width * ratio
+                                    val scaledH = cropSource.height * ratio
+                                    val maxPanX = ((scaledW - boxPx) / 2f).coerceAtLeast(1f)
+                                    val maxPanY = ((scaledH - boxPx) / 2f).coerceAtLeast(1f)
+                                    panX = (panX + dragAmount.x / maxPanX).coerceIn(-1f, 1f)
+                                    panY = (panY + dragAmount.y / maxPanY).coerceIn(-1f, 1f)
+                                }
+                            }
+                    ) {
+                        val boxSize = maxWidth
+                        val aspect = cropSource.width.toFloat() / cropSource.height.coerceAtLeast(1).toFloat()
+                        val baseModifier = if (aspect >= 1f) {
+                            Modifier.height(boxSize * zoom).width(boxSize * zoom * aspect)
+                        } else {
+                            Modifier.width(boxSize * zoom).height(boxSize * zoom / aspect)
+                        }
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = "Aperçu recadrage",
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .then(baseModifier)
+                                .offset(
+                                    x = boxSize * 0.35f * panX,
+                                    y = boxSize * 0.35f * panY
+                                )
+                        )
+                    }
+
+                    Text(
+                        "Glisse l'image et ajuste le zoom",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = InkBlack
+                    )
+
+                    Slider(
+                        value = zoom,
+                        onValueChange = { zoom = it },
+                        valueRange = 1f..3f
+                    )
+                }
+            },
+            confirmButton = {
+                GoldPillButton(
+                    text = "Valider",
+                    onClick = {
+                        val savedPath = saveCroppedAvatarBitmap(
+                            context = context,
+                            source = cropSource,
+                            zoom = zoom,
+                            panXFraction = panX,
+                            panYFraction = panY
+                        )
+                        if (savedPath != null) {
+                            avatarPath = savedPath
+                            Toast.makeText(context, "Photo recadrée et enregistrée", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Erreur lors du recadrage", Toast.LENGTH_SHORT).show()
+                        }
+                        pendingCropBitmap = null
+                    }
+                )
+            },
+            dismissButton = {
+                CreamSelectorPill(
+                    text = "Annuler",
+                    onClick = { pendingCropBitmap = null }
+                )
+            }
+        )
     }
 
     Column(
@@ -4035,7 +4192,7 @@ private fun ProfileScreen(
                             color = WhiteText
                         )
                         CreamSelectorPill(
-                            text = "Importer une photo",
+                            text = "Importer et recadrer",
                             onClick = { imagePickerLauncher.launch("image/*") },
                             modifier = Modifier.height(38.dp)
                         )
