@@ -78,10 +78,8 @@ fun registerUserPresence(context: Context, author: String) {
             "lastSeen" to ServerValue.TIMESTAMP
         )
 
-        userRef.onDisconnect().cancel { _, _ ->
-            userRef.onDisconnect().setValue(offlinePayload)
-            userRef.setValue(onlinePayload)
-        }
+        userRef.onDisconnect().setValue(offlinePayload)
+        userRef.setValue(onlinePayload)
     } catch (_: Exception) {
     }
 }
@@ -107,7 +105,7 @@ fun clearUserPresence(context: Context, author: String = "Membre") {
 }
 
 fun observeOnlineUsers(
-    maxInactiveMillis: Long = 2 * 60 * 1000L,
+    maxInactiveMillis: Long = 5 * 60 * 1000L,
     onUsersChanged: (List<OnlineUser>) -> Unit
 ): ValueEventListener {
     val ref = dbInstance().getReference(PRESENCE_NODE)
