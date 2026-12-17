@@ -2291,6 +2291,14 @@ fun MuscuTrackerApp(
                 }
             }
 
+            LaunchedEffect(profile.firstName) {
+                val cleanAuthor = profile.firstName.trim().ifBlank { "Athlète" }.take(28)
+                while (true) {
+                    registerUserPresence(context, cleanAuthor)
+                    delay(45_000L)
+                }
+            }
+
             LaunchedEffect(currentScreen) {
                 if (currentScreen == "workout") {
                     if (!hasLocationPermission(context)) {
