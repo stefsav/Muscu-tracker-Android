@@ -13,8 +13,9 @@ android {
         applicationId = "com.stefsav.muscutracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // Surchargés par le CI : ./gradlew assembleRelease -PversionCode=185 -PversionName=1.0.185
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
+        versionName = (project.findProperty("versionName") as String?) ?: "1.0"
     }
 
     signingConfigs {
@@ -26,7 +27,8 @@ android {
         val keyAliasEnv = System.getenv("MUSCU_KEY_ALIAS")
         val keyPass = System.getenv("MUSCU_KEY_PASSWORD")
 
-        if (keystoreFile != null && keystoreFile.exists() && !storePass.isNullOrBlank() && !keyAliasEnv.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+        if (keystoreFile != null && keystoreFile.exists() &&
+            !storePass.isNullOrBlank() && !keyAliasEnv.isNullOrBlank() && !keyPass.isNullOrBlank()) {
             create("release") {
                 storeFile = keystoreFile
                 storePassword = storePass
@@ -38,9 +40,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfigs.findByName("release")?.let {
-                signingConfig = it
+            isMinifyEnabled = true
+            isShrinkResources = true
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning != null) {
+                signingConfig = releaseSigning
+            } else if (System.getenv("CI") == "true") {
+                throw GradleException("Keystore release manquant en CI : build non signé refusé")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -49,23 +55,20 @@ android {
         }
     }
 
+    packaging {
+        resources.excludes += setOf("DebugProbesKt.bin", "META-INF/*.version")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
-    buildFeatures {
-        compose = true
-    }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true }
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
-    implementation(composeBom)
+    implementation(platform("androidx.compose:compose-bom:2025.02.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.10.0")
@@ -75,16 +78,15 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
 
     implementation("com.garmin:fit:21.214.0")
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
-    implementation(fileTree(mapOf("dir" to "../libs", "include" to listOf("*.jar"))))
+    // Supprime ces deux lignes si les .jar sont déjà couverts par Maven
+    // implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
+    // implementation(fileTree(mapOf("dir" to "../libs", "include" to listOf("*.jar"))))
 
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-database")
+    implementation("com.google.firebase:firebase-auth")        // nouveau : auth anonyme pour le tchat
+    implementation("com.google.firebase:firebase-messaging")   // version gérée par la BoM
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
 
     implementation("com.google.android.gms:play-services-location:21.2.0")
-    implementation("com.google.firebase:firebase-messaging:24.1.1")
-
-
-
 }
