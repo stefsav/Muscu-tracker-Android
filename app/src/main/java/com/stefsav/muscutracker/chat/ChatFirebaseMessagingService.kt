@@ -31,7 +31,8 @@ data class OnlineUser(
     val senderId: String,
     val author: String,
     val online: Boolean,
-    val lastSeen: Long
+    val lastSeen: Long,
+    val avatarBase64: String? = null
 )
 
 fun registerCurrentFcmToken(context: Context) {
@@ -58,7 +59,11 @@ private fun saveFcmTokenToDatabase(senderId: String, token: String) {
     }
 }
 
-fun registerUserPresence(context: Context, author: String) {
+fun registerUserPresence(
+    context: Context,
+    author: String,
+    avatarBase64: String? = null
+) {
     try {
         val senderId = getOrCreateChatSenderId(context)
         val cleanAuthor = author.trim().ifBlank { "Membre" }.take(28)
@@ -66,17 +71,21 @@ fun registerUserPresence(context: Context, author: String) {
             .getReference(PRESENCE_NODE)
             .child(senderId)
 
-        val onlinePayload = mapOf(
+        val onlinePayload = mutableMapOf<String, Any>(
             "author" to cleanAuthor,
             "online" to true,
             "lastSeen" to ServerValue.TIMESTAMP
         )
-
-        val offlinePayload = mapOf(
+        val offlinePayload = mutableMapOf<String, Any>(
             "author" to cleanAuthor,
             "online" to false,
             "lastSeen" to ServerValue.TIMESTAMP
         )
+
+        if (!avatarBase64.isNullOrBlank()) {
+            onlinePayload["avatarBase64"] = avatarBase64
+            offlinePayload["avatarBase64"] = avatarBase64
+        }
 
         userRef.onDisconnect().setValue(offlinePayload)
         userRef.setValue(onlinePayload)
@@ -124,6 +133,8 @@ fun observeOnlineUsers(
                     ?: "Membre"
                 val onlineFlag = child.child("online").getValue(Boolean::class.java) ?: false
                 val lastSeen = child.child("lastSeen").getValue(Long::class.java) ?: 0L
+                val avatarB64 = child.child("avatarBase64").getValue(String::class.java)
+                    ?.takeIf { it.isNotBlank() }
 
                 val isActuallyOnline = onlineFlag && (lastSeen == 0L || (now - lastSeen) <= maxInactiveMillis)
                 if (isActuallyOnline) {
@@ -132,7 +143,8 @@ fun observeOnlineUsers(
                             senderId = id,
                             author = author,
                             online = true,
-                            lastSeen = lastSeen
+                            lastSeen = lastSeen,
+                            avatarBase64 = avatarB64
                         )
                     )
                 }
