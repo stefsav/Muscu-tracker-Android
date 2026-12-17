@@ -182,6 +182,25 @@ private fun paletteFor(blueTheme: Boolean): AppPalette = if (blueTheme) {
     )
 }
 
+private fun extractChatAuthor(msg: Any): String {
+    val candidates = listOf("authorName", "author", "senderName", "sender", "userName", "pseudo", "name")
+    for (prop in candidates) {
+        try {
+            val getterName = "get" + prop.replaceFirstChar { it.uppercaseChar() }
+            val value = try {
+                msg.javaClass.getMethod(getterName).invoke(msg)
+            } catch (_: NoSuchMethodException) {
+                msg.javaClass.getField(prop).get(msg)
+            } as? String
+            if (!value.isNullOrBlank()) {
+                return value.trim()
+            }
+        } catch (_: Exception) {
+        }
+    }
+    return "Membre"
+}
+
 enum class ShareFormat(val label: String, val width: Int, val height: Int) {
     STORY("Story (9:16)", 1080, 1920),
     FEED("Fil d'actualité (1:1)", 1080, 1080)
@@ -2183,7 +2202,7 @@ fun MuscuTrackerApp(
                         topMessages.forEach { m ->
                             arr.put(
                                 JSONObject().apply {
-                                    put("author", m.authorName.ifBlank { "Membre" })
+                                    put("author", extractChatAuthor(m))
                                     put("text", m.text)
                                     put("ts", m.timestampMs)
                                 }
