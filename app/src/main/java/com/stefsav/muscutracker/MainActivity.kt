@@ -2613,6 +2613,16 @@ fun MuscuTrackerApp(
             }
 
             fun applyExerciseDefaults(exercise: String, fallbackValue: Int? = null) {
+                if (isGainageExercise(exercise)) {
+                    weightText = "0"
+                    val rec = exerciseRecords[exercise]
+                    val targetVal = fallbackValue
+                        ?: rec?.let { if (it.lastReps > 0) it.lastReps else it.repsAtMax }
+                        ?: 30
+                    repsText = if (targetVal > 0) targetVal.toString() else "30"
+                    return
+                }
+
                 val rec = exerciseRecords[exercise]
                 if (rec != null) {
                     if (rec.maxWeightKg > 0.0) {
@@ -2621,13 +2631,9 @@ fun MuscuTrackerApp(
                     val targetVal = fallbackValue ?: if (rec.lastReps > 0) rec.lastReps else rec.repsAtMax
                     if (targetVal > 0) {
                         repsText = targetVal.toString()
-                    } else if (isGainageExercise(exercise)) {
-                        repsText = "30"
                     }
                 } else if (fallbackValue != null) {
                     repsText = fallbackValue.toString()
-                } else if (isGainageExercise(exercise)) {
-                    repsText = "30"
                 }
             }
 
@@ -2708,6 +2714,7 @@ fun MuscuTrackerApp(
 
             var liveSessionSec by remember { mutableStateOf(computeExercisesTimerSec()) }
 
+            // Gong à la fin du timing du gainage uniquement : pas de passage automatique en repos
             LaunchedEffect(sessionTimerRunning, liveSessionSec, selectedExercise, repsText) {
                 if (
                     sessionTimerRunning &&
