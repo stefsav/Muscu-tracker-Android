@@ -1,12 +1,14 @@
 package com.stefsav.muscutracker.widget
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.LocalContext
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -33,11 +35,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private const val MAX_FINISHED_SHOWN = 3
+private const val MAX_FINISHED_SHOWN = 2
+private const val MAX_CHAT_SHOWN = 2
+private const val PREFS_NAME = "muscu_tracker_prefs"
+private const val KEY_WIDGET_CHAT = "widget_recent_chat_json"
+
+private data class WidgetChatMessage(
+    val author: String,
+    val text: String
+)
 
 private class WidgetColors(blue: Boolean) {
     val bg = Color(if (blue) 0xFF102A43 else 0xFFA81D17)
@@ -45,6 +56,30 @@ private class WidgetColors(blue: Boolean) {
     val cream = Color(0xFFF6EAD1)
     val gold = Color(0xFFF7B500)
     val white = Color(0xFFFFFFFF)
+}
+
+private fun loadRecentChatMessages(context: Context): List<WidgetChatMessage> {
+    return try {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_WIDGET_CHAT, "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        val out = mutableListOf<WidgetChatMessage>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val text = obj.optString("text", "").trim()
+            if (text.isNotEmpty()) {
+                out.add(
+                    WidgetChatMessage(
+                        author = obj.optString("author", "Membre").ifBlank { "Membre" },
+                        text = text
+                    )
+                )
+            }
+        }
+        out
+    } catch (_: Exception) {
+        emptyList()
+    }
 }
 
 class TodaySessionsWidget : GlanceAppWidget() {
@@ -55,9 +90,10 @@ class TodaySessionsWidget : GlanceAppWidget() {
         val colors = WidgetColors(SessionLog.isBlueTheme(context))
         val active = SessionLog.active(context)
         val finished = SessionLog.today(context)
+        val chatMessages = loadRecentChatMessages(context)
         val message: String? = null
         provideContent {
-            WidgetContent(colors, active, finished, message)
+            WidgetContent(colors, active, finished, chatMessages, message)
         }
     }
 }
@@ -66,7 +102,7 @@ class TodaySessionsWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TodaySessionsWidget()
 }
 
-/** À appeler depuis l'appli quand l'état d'une séance change. */
+/** À appeler depuis l'appli quand l'état d'une séance ou du tchat change. */
 object TodaySessionsWidgetUpdater {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -86,15 +122,20 @@ private fun WidgetContent(
     c: WidgetColors,
     active: ActiveSession?,
     finished: List<FinishedSession>,
+    chatMessages: List<WidgetChatMessage>,
     message: String? = null
 ) {
-    val openIntent = android.content.Intent(
-        androidx.glance.LocalContext.current,
-        MainActivity::class.java
-    ).apply {
-        flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+    val ctx = LocalContext.current
+    val openWorkoutIntent = Intent(ctx, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
-    val openApp = androidx.glance.appwidget.action.actionStartActivity(openIntent)
+    val openWorkoutAction = actionStartActivity(openWorkoutIntent)
+
+    val openChatIntent = Intent(ctx, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        putExtra("open_screen", "chat")
+    }
+    val openChatAction = actionStartActivity(openChatIntent)
 
     fun style(color: Color, size: Int, bold: Boolean = false) = TextStyle(
         color = ColorProvider(color),
@@ -108,7 +149,7 @@ private fun WidgetContent(
             .background(ColorProvider(c.bg))
             .cornerRadius(20.dp)
             .padding(12.dp)
-            .clickable(openApp)
+            .clickable(openWorkoutAction)
     ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
@@ -142,14 +183,14 @@ private fun WidgetContent(
             }
         }
 
-        Spacer(modifier = GlanceModifier.height(8.dp))
+        Spacer(modifier = GlanceModifier.height(6.dp))
 
         if (active == null && finished.isEmpty()) {
             Text(
                 text = "Aucune séance aujourd'hui. Touche pour démarrer.",
-                style = style(c.cream, 13)
+                style = style(c.cream, 12)
             )
-            return@Column
+            Spacer(modifier = GlanceModifier.height(6.dp))
         }
 
         if (active != null) {
@@ -205,9 +246,28 @@ private fun WidgetContent(
             Spacer(modifier = GlanceModifier.height(6.dp))
         }
 
-        val hidden = finished.size - MAX_FINISHED_SHOWN
-        if (hidden > 0) {
-            Text(text = "+ $hidden autre(s) séance(s)", style = style(c.cream, 11))
+        if (chatMessages.isNotEmpty()) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(ColorProvider(c.card))
+                    .cornerRadius(12.dp)
+                    .padding(8.dp)
+                    .clickable(openChatAction)
+            ) {
+                Text(
+                    text = "💬 Tchat",
+                    style = style(c.gold, 12, bold = true),
+                    maxLines = 1
+                )
+                chatMessages.take(MAX_CHAT_SHOWN).forEach { msg ->
+                    Text(
+                        text = "${msg.author} : ${msg.text}",
+                        style = style(c.white, 11),
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
