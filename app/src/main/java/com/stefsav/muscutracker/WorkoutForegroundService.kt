@@ -7,9 +7,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 
 class WorkoutForegroundService : Service() {
 
@@ -24,7 +26,7 @@ class WorkoutForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 try {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 } catch (_: Exception) {
                 }
                 stopSelf()
@@ -35,7 +37,12 @@ class WorkoutForegroundService : Service() {
                 val volumeKg = intent?.getDoubleExtra(EXTRA_VOLUME_KG, 0.0) ?: 0.0
                 val notification = buildNotification(setsCount, volumeKg)
                 try {
-                    startForeground(NOTIFICATION_ID, notification)
+                    val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    } else {
+                        0
+                    }
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
                 } catch (_: Exception) {
                     stopSelf()
                     return START_NOT_STICKY
@@ -48,10 +55,11 @@ class WorkoutForegroundService : Service() {
     private fun buildNotification(setsCount: Int, volumeKg: Double): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("open_screen", "workout")
         }
         val pendingIntent = PendingIntent.getActivity(
             this,
-            0,
+            NOTIFICATION_ID,
             openAppIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -69,6 +77,7 @@ class WorkoutForegroundService : Service() {
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
 
