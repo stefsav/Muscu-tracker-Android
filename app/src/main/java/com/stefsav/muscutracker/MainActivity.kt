@@ -542,14 +542,22 @@ private fun getMostUsedWeightForExercise(
 ): Double? {
     val counts = usage[exercise] ?: return null
     if (counts.isEmpty()) return null
-    val bestKey = counts.entries
-        .maxWithOrNull(
-            compareBy> { it.value }
-                .thenBy { it.key.toDoubleOrNull() ?: 0.0 }
-        )
-        ?.key ?: return null
-    return bestKey.toDoubleOrNull()
+
+    var bestKey: String? = null
+    var bestCount = -1
+    var bestWeight = -1.0
+
+    for ((key, count) in counts) {
+        val w = key.toDoubleOrNull() ?: 0.0
+        if (count > bestCount || (count == bestCount && w > bestWeight)) {
+            bestCount = count
+            bestWeight = w
+            bestKey = key
+        }
+    }
+    return bestKey?.toDoubleOrNull()
 }
+
 
 private fun loadCalorieK(context: Context): Double =
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
