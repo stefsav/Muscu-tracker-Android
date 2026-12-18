@@ -20,10 +20,12 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.stefsav.muscutracker.MainActivity
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val FIREBASE_DB_URL = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
 private const val FCM_TOKENS_NODE = "fcm_tokens"
 private const val PRESENCE_NODE = "presence"
+private const val CHAT_CHANNEL_ID = "muscu_tracker_chat_channel"
 
 private fun dbInstance(): FirebaseDatabase = FirebaseDatabase.getInstance(FIREBASE_DB_URL)
 
@@ -49,7 +51,7 @@ private fun saveFcmTokenToDatabase(senderId: String, token: String) {
     try {
         val payload = mapOf(
             "token" to token,
-            "updatedAt" to System.currentTimeMillis()
+            "updatedAt" to ServerValue.TIMESTAMP
         )
         dbInstance()
             .getReference(FCM_TOKENS_NODE)
@@ -167,6 +169,8 @@ fun removeOnlineUsersListener(listener: ValueEventListener) {
 
 class ChatFirebaseMessagingService : FirebaseMessagingService() {
 
+    private val notifSeq = AtomicInteger(1000)
+
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         if (token.isNotBlank()) {
@@ -192,15 +196,23 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
             ?: remoteMessage.notification?.body
             ?: return
 
-        showPushNotification(this, title, body)
+        val notifId = data["timestampMs"]?.toLongOrNull()?.let { (it % 1_000_000_000L).toInt() }
+            ?: notifSeq.incrementAndGet()
+
+        showPushNotification(this, title, body, notifId)
     }
 
-    private fun showPushNotification(context: Context, title: String, body: String) {
+    private fun showPushNotification(
+        context: Context,
+        title: String,
+        body: String,
+        notificationId: Int
+    ) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val channel = NotificationChannel(
-                    "muscu_tracker_chat_channel",
+                    CHAT_CHANNEL_ID,
                     "Messages Tchat général",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
@@ -223,12 +235,12 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                body.hashCode(),
+                notificationId,
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val notif = NotificationCompat.Builder(context, "muscu_tracker_chat_channel")
+            val notif = NotificationCompat.Builder(context, CHAT_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -238,7 +250,7 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
                 .setAutoCancel(true)
                 .build()
 
-            NotificationManagerCompat.from(context).notify(body.hashCode(), notif)
+            NotificationManagerCompat.from(context).notify(notificationId, notif)
         } catch (_: Exception) {
         }
     }
