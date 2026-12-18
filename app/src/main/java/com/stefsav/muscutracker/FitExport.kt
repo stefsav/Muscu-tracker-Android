@@ -36,7 +36,8 @@ data class UserProfile(
 
 fun estimateWorkoutCalories(
     sets: List<SetEntry>,
-    profile: UserProfile = UserProfile()
+    profile: UserProfile = UserProfile(),
+    calorieK: Double = 1.0
 ): Int {
     if (sets.isEmpty()) return 0
 
@@ -44,33 +45,33 @@ fun estimateWorkoutCalories(
     val height = profile.heightCm.coerceIn(120.0, 230.0)
     val age = profile.ageYears.coerceIn(14, 110)
 
-    // Métabolisme de base (Mifflin-St Jeor, kcal / 24h)
     val sexOffset = if (profile.isMale) 5.0 else -161.0
     val bmrPerDay = (10.0 * weight) + (6.25 * height) - (5.0 * age) + sexOffset
     val bmrPerHour = (bmrPerDay / 24.0).coerceAtLeast(45.0)
 
-    val totalReps = sets.sumOf { it.reps }
-    val totalVolume = sets.sumOf { it.reps * it.weightKg }
+    val orderedSets = sets.sortedBy { it.timeMillis }
+    val totalReps = orderedSets.sumOf { it.reps }
+    val totalVolume = orderedSets.sumOf { it.reps * it.weightKg }
 
-    // 1. Dépense sur le temps actif estimé (MET musculation ~ 4.2 à 5.8)
     val activeHours = (totalReps * ACTIVE_SEC_PER_REP) / 3600.0
     val volumeBonusMet = (totalVolume / 8000.0).coerceAtMost(1.6)
-    val liftingMet = 4.2 + volumeBonusMet // équivalent ~4.2 à 5.8 METs
-    val activeKcal = bmrPerHour * activeHours * (liftingMet / 1.0)
+    val liftingMet = 4.2 + volumeBonusMet
+    val activeKcal = bmrPerHour * activeHours * liftingMet
 
-    // 2. Récupération active / effort global sur la fenêtre de séance (plafonnée à 2h30)
-    val firstMillis = sets.first().timeMillis
-    val lastMillis = sets.last().timeMillis
+    val firstMillis = orderedSets.first().timeMillis
+    val lastMillis = orderedSets.last().timeMillis
     val spanHours = ((lastMillis - firstMillis).coerceAtLeast(0L) / 3_600_000.0).coerceAtMost(2.5)
     val recoveryHours = (spanHours - activeHours).coerceAtLeast(0.0)
     val recoveryKcal = bmrPerHour * recoveryHours * 0.45
 
-    // 3. Petit terme lié au travail mécanique (volume déplacé en kg)
     val mechanicalWorkKcal = (totalVolume / 1000.0) * 3.5
 
-    val totalKcal = activeKcal + recoveryKcal + mechanicalWorkKcal
+    val totalKcal = (activeKcal + recoveryKcal + mechanicalWorkKcal) * calorieK.coerceIn(0.5, 2.0)
     return totalKcal.toInt().coerceAtLeast(1)
 }
+
+private fun isPlankExercise(exercise: String): Boolean =
+    exercise.trim().equals("Gainage", ignoreCase = true)
 
 private fun fitCategory(exercise: String): Int = when (exercise) {
     "Squat barre", "Presse à cuisses" -> ExerciseCategory.SQUAT
@@ -101,14 +102,23 @@ private fun fitTime(millis: Long) = DateTime(Date(millis))
 fun buildWorkoutFit(
     context: Context,
     sets: List<SetEntry>,
-    profile: UserProfile = UserProfile()
+    profile: UserProfile = UserProfile(),
+    calorieK: Double = 1.0
 ): ByteArray {
     require(sets.isNotEmpty()) { "Aucune série à exporter" }
 
-    val start = sets.first().timeMillis - sets.first().reps * MS_PER_REP
-    val end = maxOf(start + 1000L, sets.last().timeMillis)
+    val orderedSets = sets.sortedBy { it.timeMillis }
+    val firstSet = orderedSets.first()
+    val firstDurationMs = if (isPlankExercise(firstSet.exercise)) {
+        firstSet.reps * 1000L
+    } else {
+        firstSet.reps * MS_PER_REP
+    }
+
+    val start = firstSet.timeMillis - firstDurationMs
+    val end = maxOf(start + 1000L, orderedSets.last().timeMillis)
     val totalSeconds = maxOf(1f, (end - start) / 1000f)
-    val estimatedCalories = estimateWorkoutCalories(sets, profile)
+    val estimatedCalories = estimateWorkoutCalories(orderedSets, profile, calorieK)
 
     val tmp = File(context.cacheDir, "export.fit")
     val encoder = FileEncoder(tmp, Fit.ProtocolVersion.V2_0)
@@ -129,8 +139,14 @@ fun buildWorkoutFit(
 
     var index = 0
     var previousEnd = start
-    sets.forEach { set ->
-        val setStart = maxOf(previousEnd, set.timeMillis - set.reps * MS_PER_REP)
+    orderedSets.forEach { set ->
+        val isPlank = isPlankExercise(set.exercise)
+        val activeDurationMs = if (isPlank) {
+            set.reps.coerceAtLeast(1) * 1000L
+        } else {
+            set.reps.coerceAtLeast(1) * MS_PER_REP
+        }
+        val setStart = maxOf(previousEnd, set.timeMillis - activeDurationMs)
         val setEnd = maxOf(setStart + 1000L, set.timeMillis)
 
         if (setStart > previousEnd) {
@@ -149,7 +165,9 @@ fun buildWorkoutFit(
             setStartTime(fitTime(setStart))
             setDuration(maxOf(1f, (setEnd - setStart) / 1000f))
             setSetType(SetType.ACTIVE)
-            setRepetitions(set.reps)
+            if (!isPlank) {
+                setRepetitions(set.reps)
+            }
             setWeight(set.weightKg.toFloat())
             setCategory(0, fitCategory(set.exercise))
         })
