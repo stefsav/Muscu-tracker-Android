@@ -1553,43 +1553,12 @@ private fun loadVaselineTypeface(context: Context): Typeface {
     }
 }
 
-private fun loadKeyedSignatureBitmap(
-    context: Context,
-    inkColorArgb: Int = AndroidColor.parseColor("#141414")
-): Bitmap? {
+private fun loadSignatureTypeface(context: Context): Typeface {
     return try {
-        val resId = context.resources.getIdentifier(
-            "signature_arnold",
-            "drawable",
-            context.packageName
-        )
-        if (resId == 0) return null
-        val raw = BitmapFactory.decodeResource(context.resources, resId) ?: return null
-        val argb = raw.copy(Bitmap.Config.ARGB_8888, true)
-        val width = argb.width
-        val height = argb.height
-        val pixels = IntArray(width * height)
-        argb.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        val inkR = AndroidColor.red(inkColorArgb)
-        val inkG = AndroidColor.green(inkColorArgb)
-        val inkB = AndroidColor.blue(inkColorArgb)
-
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val srcAlpha = AndroidColor.alpha(c)
-            val r = AndroidColor.red(c)
-            val g = AndroidColor.green(c)
-            val b = AndroidColor.blue(c)
-            val luma = (0.299 * r + 0.587 * g + 0.114 * b).toInt()
-            val darkness = if (srcAlpha < 250) srcAlpha else (255 - luma).coerceIn(0, 255)
-            val alpha = if (darkness <= 35) 0 else ((darkness - 35) * 255 / (255 - 35)).coerceIn(0, 255)
-            pixels[i] = AndroidColor.argb(alpha, inkR, inkG, inkB)
-        }
-        argb.setPixels(pixels, 0, width, 0, 0, width, height)
-        argb
+        ResourcesCompat.getFont(context, R.font.brittany_signature)
+            ?: Typeface.create(Typeface.SERIF, Typeface.ITALIC)
     } catch (_: Exception) {
-        null
+        Typeface.create(Typeface.SERIF, Typeface.ITALIC)
     }
 }
 
@@ -1917,29 +1886,13 @@ private fun createDiplomaStoryBitmap(
 
     canvas.drawText("SIGNATURE", leftSigRect.centerX(), 1426f, boxTitlePaint)
 
-    val sigBitmap = loadKeyedSignatureBitmap(context, frameDark)
-    if (sigBitmap != null) {
-        val maxSigW = leftSigRect.width() - 16f
-        val maxSigH = 112f
-        val scale = minOf(maxSigW / sigBitmap.width.toFloat(), maxSigH / sigBitmap.height.toFloat())
-        val drawW = sigBitmap.width * scale
-        val drawH = sigBitmap.height * scale
-        val sigDest = RectF(
-            leftSigRect.centerX() - drawW / 2f,
-            1486f - drawH / 2f,
-            leftSigRect.centerX() + drawW / 2f,
-            1486f + drawH / 2f
-        )
-        canvas.drawBitmap(sigBitmap, null, sigDest, Paint(Paint.ANTI_ALIAS_FLAG))
-    } else {
-        val sigNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = frameDark
-            typeface = vaselineTf
-            textSize = 38f
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText("Arnold Schwarzy", leftSigRect.centerX(), 1492f, sigNamePaint)
+    val signaturePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = frameDark
+        typeface = loadSignatureTypeface(context)
+        textSize = 58f
+        textAlign = Paint.Align.CENTER
     }
+    canvas.drawText("Arnold Schwarzy", leftSigRect.centerX(), 1502f, signaturePaint)
 
     canvas.drawText("Coach / Responsable", leftSigRect.centerX(), 1554f, smallMetaPaint)
     canvas.drawText("MUSCU TRACKER", leftSigRect.centerX(), 1582f, smallMetaPaint)
