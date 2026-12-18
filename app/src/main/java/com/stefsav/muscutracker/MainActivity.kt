@@ -147,7 +147,6 @@ private const val KEY_BLUE_THEME = "pref_blue_theme"
 private const val KEY_WIDGET_CHAT = "widget_recent_chat_json"
 private const val KEY_EXERCISE_RECORDS = "exercise_max_records_json"
 private const val KEY_EXERCISE_WEIGHT_USAGE = "exercise_weight_usage_json"
-private const val KEY_CALORIE_K = "profile_calorie_k"
 
 private var activeApkReceiver: BroadcastReceiver? = null
 private var activeApkTimeoutRunnable: Runnable? = null
@@ -564,19 +563,6 @@ private fun getMostUsedWeightForExercise(
     return bestKey?.toDoubleOrNull()
 }
 
-private fun loadCalorieK(context: Context): Double =
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .getFloat(KEY_CALORIE_K, 1.0f)
-        .toDouble()
-        .coerceIn(0.5, 2.0)
-
-private fun saveCalorieK(context: Context, k: Double) {
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .edit()
-        .putFloat(KEY_CALORIE_K, k.coerceIn(0.5, 2.0).toFloat())
-        .apply()
-}
-
 fun kcalSeance(
     series: List<SerieCalorie>,
     dureeTotaleSec: Int,
@@ -584,8 +570,7 @@ fun kcalSeance(
     tailleCm: Double,
     age: Int,
     homme: Boolean,
-    rpe: Int = 6,
-    k: Double = 1.0
+    rpe: Int = 6
 ): Double {
     if (dureeTotaleSec <= 0 && series.isEmpty()) return 0.0
 
@@ -617,22 +602,15 @@ fun kcalSeance(
     val epoc = 0.05 + 0.10 * iMoy
 
     val surplus = 2.5 * tTravail + 5.0 * sommeIT + 1.0 * tRepos
-    val raw = k * m * (tTotal + fRpe * surplus) * (1.0 + epoc)
+    val raw = m * (tTotal + fRpe * surplus) * (1.0 + epoc)
     return if (raw.isFinite() && raw > 0.0) raw else 0.0
-}
-
-fun majK(kActuel: Double, kcalGarmin: Double, kcalSansK: Double): Double {
-    if (kcalGarmin <= 0.0 || kcalSansK <= 0.0) return kActuel
-    val ratio = (kcalGarmin / kcalSansK).coerceIn(0.5, 2.0)
-    return (0.8 * kActuel + 0.2 * ratio).coerceIn(0.5, 2.0)
 }
 
 private fun estimateCaloriesWithModel(
     sets: List<SetEntry>,
     totalTimeSec: Int,
     workTimeSec: Int,
-    profile: UserProfile,
-    calorieK: Double
+    profile: UserProfile
 ): Int {
     if (sets.isEmpty()) return 0
     val perSetSec = if (workTimeSec > 0) {
@@ -657,8 +635,7 @@ private fun estimateCaloriesWithModel(
         tailleCm = profile.heightCm,
         age = profile.ageYears,
         homme = profile.isMale,
-        rpe = 6,
-        k = calorieK
+        rpe = 6
     )
     return kcal.roundToInt().coerceAtLeast(0)
 }
@@ -2622,8 +2599,6 @@ fun MuscuTrackerApp(
     val chatRepository = remember { FirebaseGeneralChatRepository() }
     val myChatSenderId = remember(context) { getOrCreateChatSenderId(context) }
 
-    var calorieK by remember { mutableDoubleStateOf(loadCalorieK(context)) }
-
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateStatusText by remember {
@@ -3171,15 +3146,13 @@ fun MuscuTrackerApp(
                 totalVolume,
                 totalSessionSec,
                 workTimeSec,
-                profile,
-                calorieK
+                profile
             ) {
                 estimateCaloriesWithModel(
                     sets = sets,
                     totalTimeSec = totalSessionSec,
                     workTimeSec = workTimeSec,
-                    profile = profile,
-                    calorieK = calorieK
+                    profile = profile
                 )
             }
 
@@ -3420,29 +3393,6 @@ fun MuscuTrackerApp(
                             profile = profile,
                             profileConfigured = profileConfigured,
                             palette = palette,
-                            calorieK = calorieK,
-                            onCalibrateWithGarmin = { kcalGarmin ->
-                                val baseNoK = estimateCaloriesWithModel(
-                                    sets = summarySets,
-                                    totalTimeSec = summaryTotalTimeSec,
-                                    workTimeSec = summaryWorkTimeSec,
-                                    profile = profile,
-                                    calorieK = 1.0
-                                ).toDouble()
-                                if (baseNoK > 0.0 && kcalGarmin > 0.0) {
-                                    val nextK = majK(calorieK, kcalGarmin, baseNoK)
-                                    calorieK = nextK
-                                    saveCalorieK(context, nextK)
-                                    summaryEstimatedCalories = kcalGarmin.roundToInt()
-                                    Toast.makeText(
-                                        context,
-                                        "Facteur k calibré : ${String.format(Locale.FRANCE, "%.2f", nextK)}",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                } else {
-                                    Toast.makeText(context, "Calories Garmin invalides", Toast.LENGTH_SHORT).show()
-                                }
-                            },
                             onOpenProfile = { currentScreen = "profile" },
                             sessionName = summarySessionName,
                             onSessionNameChange = { summarySessionName = it },
@@ -3505,7 +3455,7 @@ fun MuscuTrackerApp(
                                         appendLine("Fin : ${summaryEndTime ?: "—"}")
                                         appendLine("Séries : ${summarySets.size}")
                                         appendLine("Volume total : ${String.format(Locale.FRANCE, "%.1f", summaryTotalVolumeKg)} kg")
-                                        appendLine("Dépense calorique estimée : $summaryEstimatedCalories kcal (k=${String.format(Locale.FRANCE, "%.2f", calorieK)})")
+                                        appendLine("Dépense calorique estimée : $summaryEstimatedCalories kcal")
                                         appendLine("Temps complet : ${formatDurationHms(summaryTotalTimeSec)}")
                                         appendLine("Temps de travail : ${formatDurationHms(summaryWorkTimeSec)}")
                                         appendLine("Temps de repos : ${formatDurationHms(summaryPauseTimeSec)}")
@@ -4654,7 +4604,7 @@ private fun GuideScreen(
             titleColor = InkBlack,
             bodyColor = InkBlack.copy(alpha = 0.85f),
             items = listOf(
-                "Calibration Garmin (facteur k)" to "Saisis les calories Garmin puis appuie sur Calibrer k pour ajuster progressivement l'estimation locale.",
+                "Estimation calorique" to "Calculée automatiquement à partir de ton profil (poids, taille, âge, sexe), de l'intensité par exercice, du temps de travail/repos et de l'effet post-effort (EPOC).",
                 "Partage d'image" to "Génère un visuel Story (9:16 diplôme) ou Fil d'actualité (1:1) avec avatar, volumes, temps et calories.",
                 "Export .FIT" to "Enregistre dans Téléchargements pour partage e-mail, ou dans Téléchargements/MuscuTracker avant d'ouvrir l'import Garmin Connect."
             )
@@ -5149,8 +5099,6 @@ private fun SummaryScreen(
     profile: UserProfile,
     profileConfigured: Boolean,
     palette: AppPalette,
-    calorieK: Double,
-    onCalibrateWithGarmin: (Double) -> Unit,
     onOpenProfile: () -> Unit,
     sessionName: String,
     onSessionNameChange: (String) -> Unit,
@@ -5171,7 +5119,6 @@ private fun SummaryScreen(
     onBackToWorkout: () -> Unit
 ) {
     var selectedFormat by remember { mutableStateOf(ShareFormat.STORY) }
-    var garminKcalText by remember { mutableStateOf("") }
     val totalReps = sets.sumOf { it.reps }
 
     Column(
@@ -5264,7 +5211,7 @@ private fun SummaryScreen(
                     color = InkBlack
                 )
                 Text(
-                    "Calories estimées : $estimatedCalories kcal (k=${String.format(Locale.FRANCE, "%.2f", calorieK)})",
+                    "Calories estimées : $estimatedCalories kcal",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Black,
                     color = InkBlack
@@ -5272,33 +5219,6 @@ private fun SummaryScreen(
                 Text("Temps complet : ${formatDurationHms(totalTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
                 Text("Temps de travail : ${formatDurationHms(workTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
                 Text("Temps de repos : ${formatDurationHms(pauseTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
-
-                HorizontalDivider(color = InkBlack.copy(alpha = 0.15f), modifier = Modifier.padding(vertical = 4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = garminKcalText,
-                        onValueChange = { garminKcalText = it },
-                        label = { Text("Calories Garmin (kcal)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f)
-                    )
-                    GoldPillButton(
-                        text = "Calibrer k",
-                        enabled = sets.isNotEmpty() && garminKcalText.isNotBlank(),
-                        onClick = {
-                            val parsed = garminKcalText.replace(",", ".").toDoubleOrNull()
-                            if (parsed != null && parsed > 0.0) {
-                                onCalibrateWithGarmin(parsed)
-                                garminKcalText = ""
-                            }
-                        }
-                    )
-                }
             }
         }
 
