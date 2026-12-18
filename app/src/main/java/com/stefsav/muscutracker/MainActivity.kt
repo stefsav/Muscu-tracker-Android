@@ -4541,6 +4541,49 @@ private fun GuideScreen(
     palette: AppPalette,
     onBackToWorkout: () -> Unit
 ) {
+    @Composable
+    fun GuideSectionCard(
+        title: String,
+        surfaceColor: Color,
+        titleColor: Color,
+        bodyColor: Color,
+        items: List<Pair<String, String>>
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = surfaceColor,
+            border = BorderStroke(1.5.dp, InkBlack.copy(alpha = 0.25f))
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = titleColor
+                )
+                items.forEach { (label, desc) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "• $label",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Black,
+                            color = titleColor
+                        )
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = bodyColor
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -4548,94 +4591,86 @@ private fun GuideScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            "Mode d'emploi",
+            "Mode d'emploi complet",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Black,
             color = WhiteText
         )
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = CreamSurface
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "Déroulement d'une séance",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
-                    color = InkBlack
-                )
-                Text(
-                    "1. Vert — Démarrer la séance : initialise le chrono global et active le suivi.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = InkBlack
-                )
-                Text(
-                    "2. Vert — Démarrer la série : lance le chrono de travail de la série, joue un gong et met fin au décompte de repos.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = InkBlack
-                )
-                Text(
-                    "3. Rouge — Terminer la série : saisit répétitions (ou timing en secondes pour le gainage) et poids, enregistre la série, joue un gong, arrête le chrono de travail et démarre le repos. Pour le gainage, la fin du timing déclenche automatiquement le gong, l'enregistrement et le repos.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = InkBlack
-                )
-                Text(
-                    "4. Rouge — Terminer la séance : clôture la séance, met à jour le widget et ouvre le compte rendu.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = InkBlack
-                )
-            }
-        }
+        GuideSectionCard(
+            title = "1. Séance & chronomètres",
+            surfaceColor = CreamSurface,
+            titleColor = InkBlack,
+            bodyColor = InkBlack.copy(alpha = 0.85f),
+            items = listOf(
+                "Nom de la séance" to "Modifiable à tout moment ; à la clôture, la date JJ MM AA est ajoutée automatiquement s'il n'y en a pas déjà une.",
+                "Démarrer / Terminer la séance" to "Lance ou clôture le suivi global, met à jour le service d'arrière-plan et le widget, puis ouvre le compte rendu.",
+                "Démarrer / Terminer la série" to "Déclenche un gong, gère le chrono de travail et bascule automatiquement sur le décompte de repos à la fin de la série.",
+                "Gainage (timing auto)" to "Poids fixé à 0 kg et sélecteur en secondes : dès que le timing est atteint, un gong retentit, la série est enregistrée et le repos démarre.",
+                "Poids & bouton +" to "Choisis une charge par paliers ou appuie sur + pour incrémenter de 2,5 kg."
+            )
+        )
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = palette.cardSurface
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    "Widget & Fonctions clés",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WhiteText
-                )
-                Text(
-                    "• Widget « Séances du jour » : affiche la séance en cours, les séances terminées du jour et les derniers messages du tchat, avec adaptation au thème rouge ou bleu.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CreamSurface
-                )
-                Text(
-                    "• Références & Records : consulte et modifie le poids de référence, la charge maximale et les répétitions par exercice.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CreamSurface
-                )
-                Text(
-                    "• Profil : renseigne poids, taille, âge et photo (prise ou import + recadrage carré 1:1) pour affiner l'estimation calorique et l'image partagée.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CreamSurface
-                )
-                Text(
-                    "• Compte rendu : partage l'image (Story 9:16 ou Fil 1:1), calibre le facteur k avec Garmin et exporte le fichier .FIT vers Téléchargements, e-mail ou Garmin Connect.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CreamSurface
-                )
-            }
-        }
+        GuideSectionCard(
+            title = "2. Modes de programme",
+            surfaceColor = palette.cardSurface,
+            titleColor = WhiteText,
+            bodyColor = CreamSurface,
+            items = listOf(
+                "Séance libre" to "Choix manuel du muscle et de l'exercice sans contrainte d'enchaînement.",
+                "Haut / Bas du corps" to "Propose l'enchaînement guidé, le compteur de séries restantes, les boutons - / + pour ajuster le nombre de séries cibles et Suivant →."
+            )
+        )
+
+        GuideSectionCard(
+            title = "3. Références & Records",
+            surfaceColor = CreamSurface,
+            titleColor = InkBlack,
+            bodyColor = InkBlack.copy(alpha = 0.85f),
+            items = listOf(
+                "Filtres par muscle" to "Affiche tous les exercices ou filtre sur un groupe musculaire.",
+                "Poids de référence & charge max" to "Pré-remplissent la séance en cours ; le bouton Modifier permet de saisir manuellement la référence, la charge max et les répétitions/secondes.",
+                "Utiliser dans la séance" to "Charge directement l'exercice et ses valeurs par défaut sur l'écran principal."
+            )
+        )
+
+        GuideSectionCard(
+            title = "4. Profil & recadrage avatar",
+            surfaceColor = palette.cardSurface,
+            titleColor = WhiteText,
+            bodyColor = CreamSurface,
+            items = listOf(
+                "Données physiologiques" to "Prénom, poids, taille, âge et sexe alimentent l'estimation calorique et la personnalisation du tchat/diplôme.",
+                "Prendre photo / Importer" to "Charge l'image dans son ratio d'origine puis ouvre le recadrage carré 1:1 (pincement ou - / + de 1× à 6×, Centrer, sortie 512 ou 768 px)."
+            )
+        )
+
+        GuideSectionCard(
+            title = "5. Compte rendu, calories & export .FIT",
+            surfaceColor = CreamSurface,
+            titleColor = InkBlack,
+            bodyColor = InkBlack.copy(alpha = 0.85f),
+            items = listOf(
+                "Calibration Garmin (facteur k)" to "Saisis les calories Garmin puis appuie sur Calibrer k pour ajuster progressivement l'estimation locale.",
+                "Partage d'image" to "Génère un visuel Story (9:16 diplôme) ou Fil d'actualité (1:1) avec avatar, volumes, temps et calories.",
+                "Export .FIT" to "Enregistre dans Téléchargements pour partage e-mail, ou dans Téléchargements/MuscuTracker avant d'ouvrir l'import Garmin Connect."
+            )
+        )
+
+        GuideSectionCard(
+            title = "6. Tchat, widget, thème & mises à jour",
+            surfaceColor = palette.cardSurface,
+            titleColor = WhiteText,
+            bodyColor = CreamSurface,
+            items = listOf(
+                "Tchat & présence" to "Bannière des membres en ligne et salon général ; les notifications push fonctionnent app réduite ou fermée via FCM.",
+                "Widget « Séances du jour »" to "Affiche la séance active, les bilans du jour et les derniers messages en suivant le thème choisi.",
+                "Menu latéral" to "Bascule Thème bleu / cramoisi, vérifie et télécharge les mises à jour APK depuis Google Drive."
+            )
+        )
 
         CreamSelectorPill(
             text = "Retour à la séance",
