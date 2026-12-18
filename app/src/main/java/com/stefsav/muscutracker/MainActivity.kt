@@ -2692,6 +2692,7 @@ fun MuscuTrackerApp(
 
             var currentScreen by remember { mutableStateOf("workout") }
             var initialChatBaselineDone by remember { mutableStateOf(false) }
+            var lastSeenMsgTs by remember { mutableLongStateOf(0L) }
             var gymStatus by remember { mutableStateOf(GymPresenceStatus(isAtGym = false)) }
             var diplomaLocation by remember {
                 mutableStateOf(loadDiplomaLocation(context, fallbackIsAtGym = false))
@@ -2776,16 +2777,23 @@ fun MuscuTrackerApp(
                     }
 
                     val prefs = context.getSharedPreferences("muscu_tracker_chat_prefs", Context.MODE_PRIVATE)
+                    val newestMsg = latestList.maxByOrNull { it.timestampMs } ?: return@collectLatest
+
                     if (!initialChatBaselineDone) {
-                        val newestTs = latestList.maxOf { it.timestampMs }
+                        lastSeenMsgTs = maxOf(lastSeenMsgTs, newestMsg.timestampMs)
                         if (prefs.getLong("last_notified_chat_timestamp_ms", 0L) == 0L) {
-                            prefs.edit().putLong("last_notified_chat_timestamp_ms", newestTs).apply()
+                            prefs.edit().putLong("last_notified_chat_timestamp_ms", newestMsg.timestampMs).apply()
                         }
                         initialChatBaselineDone = true
                         return@collectLatest
                     }
-                    val newestMsg = latestList.maxByOrNull { it.timestampMs } ?: return@collectLatest
+
+                    val isTrulyNew = newestMsg.timestampMs > lastSeenMsgTs
+                    lastSeenMsgTs = maxOf(lastSeenMsgTs, newestMsg.timestampMs)
+                    if (!isTrulyNew) return@collectLatest
+
                     if (currentScreen != "chat") {
+                        prefs.edit().putLong("last_notified_chat_timestamp_ms", newestMsg.timestampMs - 1L).apply()
                         notifyIncomingChatMessage(
                             context = context,
                             message = newestMsg,
