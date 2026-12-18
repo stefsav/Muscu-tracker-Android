@@ -19,13 +19,16 @@ import com.google.firebase.database.ValueEventListener
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import com.stefsav.muscutracker.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val FIREBASE_DB_URL = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
 private const val FCM_TOKENS_NODE = "fcm_tokens"
 private const val PRESENCE_NODE = "presence"
 private const val CHAT_CHANNEL_ID = "muscu_tracker_chat_channel"
+private const val CHAT_PREFS_NAME = "muscu_tracker_chat_prefs"
+private const val KEY_LAST_NOTIFIED_TS = "last_notified_chat_timestamp_ms"
+
+private val foregroundNotifSeq = AtomicInteger(2000)
 
 private fun dbInstance(): FirebaseDatabase = FirebaseDatabase.getInstance(FIREBASE_DB_URL)
 
@@ -36,6 +39,132 @@ data class OnlineUser(
     val lastSeen: Long,
     val avatarBase64: String? = null
 )
+
+private fun ensureChatNotificationChannel(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            CHAT_CHANNEL_ID,
+            "Messages Tchat général",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Notifications lors de la réception d'un message dans le tchat"
+            enableVibration(true)
+        }
+        nm.createNotificationChannel(channel)
+    }
+}
+
+private fun extractStringProp(obj: Any, names: List<String>): String {
+    for (prop in names) {
+        try {
+            val getter = "get" + prop.replaceFirstChar { it.uppercaseChar() }
+            val v = try {
+                obj.javaClass.getMethod(getter).invoke(obj)
+            } catch (_: NoSuchMethodException) {
+                obj.javaClass.getField(prop).get(obj)
+            } as? String
+            if (!v.isNullOrBlank()) return v.trim()
+        } catch (_: Exception) {
+        }
+    }
+    return ""
+}
+
+private fun extractLongProp(obj: Any, names: List<String>): Long {
+    for (prop in names) {
+        try {
+            val getter = "get" + prop.replaceFirstChar { it.uppercaseChar() }
+            val v = try {
+                obj.javaClass.getMethod(getter).invoke(obj)
+            } catch (_: NoSuchMethodException) {
+                obj.javaClass.getField(prop).get(obj)
+            }
+            when (v) {
+                is Long -> if (v > 0L) return v
+                is Int -> if (v > 0) return v.toLong()
+            }
+        } catch (_: Exception) {
+        }
+    }
+    return 0L
+}
+
+fun notifyIncomingChatMessage(
+    context: Context,
+    message: Any,
+    mySenderId: String,
+    mainActivityClass: Class<*>,
+    themeColorInt: Int,
+    isBlueTheme: Boolean
+) {
+    try {
+        val senderId = extractStringProp(message, listOf("senderId", "authorId", "userId"))
+        if (senderId.isNotBlank() && senderId == mySenderId) return
+
+        val text = extractStringProp(message, listOf("text", "body", "message"))
+        if (text.isBlank()) return
+
+        val ts = extractLongProp(message, listOf("timestampMs", "timestamp", "createdAt"))
+        val prefs = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        val lastTs = prefs.getLong(KEY_LAST_NOTIFIED_TS, 0L)
+        if (ts > 0L && ts <= lastTs) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        ensureChatNotificationChannel(context)
+
+        val author = extractStringProp(
+            message,
+            listOf("authorName", "author", "senderName", "sender", "userName", "pseudo", "name")
+        ).ifBlank { "Membre" }
+
+        val notifId = if (ts > 0L) {
+            (ts % 1_000_000_000L).toInt()
+        } else {
+            foregroundNotifSeq.incrementAndGet()
+        }
+
+        val openIntent = Intent(context, mainActivityClass).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_screen", "chat")
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHAT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("Tchat • $author")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setColor(themeColorInt)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+
+        if (isBlueTheme) {
+            builder.setSubText("Thème bleu")
+        }
+
+        NotificationManagerCompat.from(context).notify(notifId, builder.build())
+
+        if (ts > 0L) {
+            prefs.edit().putLong(KEY_LAST_NOTIFIED_TS, ts).apply()
+        }
+    } catch (_: Exception) {
+    }
+}
 
 fun registerCurrentFcmToken(context: Context) {
     val senderId = getOrCreateChatSenderId(context)
@@ -196,8 +325,8 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
             ?: remoteMessage.notification?.body
             ?: return
 
-        val notifId = data["timestampMs"]?.toLongOrNull()?.let { (it % 1_000_000_000L).toInt() }
-            ?: notifSeq.incrementAndGet()
+        val ts = data["timestampMs"]?.toLongOrNull() ?: 0L
+        val notifId = if (ts > 0L) (ts % 1_000_000_000L).toInt() else notifSeq.incrementAndGet()
 
         showPushNotification(this, title, body, notifId)
     }
@@ -209,17 +338,7 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
         notificationId: Int
     ) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                val channel = NotificationChannel(
-                    CHAT_CHANNEL_ID,
-                    "Messages Tchat général",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Notifications lors de la réception d'un message dans le tchat"
-                }
-                nm.createNotificationChannel(channel)
-            }
+            ensureChatNotificationChannel(context)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val granted = ContextCompat.checkSelfPermission(
