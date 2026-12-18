@@ -55,6 +55,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -63,6 +64,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -1116,30 +1118,46 @@ private fun saveCroppedAvatarBitmap(
     context: Context,
     source: Bitmap,
     zoom: Float,
-    panXFraction: Float,
-    panYFraction: Float,
+    panOffsetPx: Offset,
+    previewBoxPx: Float,
     outputSizePx: Int = 512
 ): String? {
     return try {
+        val srcW = source.width.coerceAtLeast(1).toFloat()
+        val srcH = source.height.coerceAtLeast(1).toFloat()
+        val safeBoxPx = previewBoxPx.coerceAtLeast(1f)
+        val safeZoom = zoom.coerceAtLeast(1f)
+
+        val previewBaseScale = maxOf(safeBoxPx / srcW, safeBoxPx / srcH)
+        val previewScaledW = srcW * previewBaseScale * safeZoom
+        val previewScaledH = srcH * previewBaseScale * safeZoom
+
+        val maxPreviewPanX = ((previewScaledW - safeBoxPx) / 2f).coerceAtLeast(0f)
+        val maxPreviewPanY = ((previewScaledH - safeBoxPx) / 2f).coerceAtLeast(0f)
+
+        val clampedPanX = panOffsetPx.x.coerceIn(-maxPreviewPanX, maxPreviewPanX)
+        val clampedPanY = panOffsetPx.y.coerceIn(-maxPreviewPanY, maxPreviewPanY)
+
+        val ratioToOutput = outputSizePx.toFloat() / safeBoxPx
+        val outScaledW = previewScaledW * ratioToOutput
+        val outScaledH = previewScaledH * ratioToOutput
+        val outPanX = clampedPanX * ratioToOutput
+        val outPanY = clampedPanY * ratioToOutput
+
+        val left = (outputSizePx - outScaledW) / 2f + outPanX
+        val top = (outputSizePx - outScaledH) / 2f + outPanY
+
         val outBmp = Bitmap.createBitmap(outputSizePx, outputSizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBmp)
+        canvas.drawColor(AndroidColor.BLACK)
 
-        val baseScale = maxOf(
-            outputSizePx.toFloat() / source.width.coerceAtLeast(1),
-            outputSizePx.toFloat() / source.height.coerceAtLeast(1)
+        val destRect = RectF(left, top, left + outScaledW, top + outScaledH)
+        canvas.drawBitmap(
+            source,
+            null,
+            destRect,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         )
-        val effectiveScale = baseScale * zoom.coerceAtLeast(1f)
-        val scaledW = source.width * effectiveScale
-        val scaledH = source.height * effectiveScale
-
-        val maxPanX = ((scaledW - outputSizePx) / 2f).coerceAtLeast(0f)
-        val maxPanY = ((scaledH - outputSizePx) / 2f).coerceAtLeast(0f)
-
-        val offsetX = (outputSizePx - scaledW) / 2f + (panXFraction.coerceIn(-1f, 1f) * maxPanX)
-        val offsetY = (outputSizePx - scaledH) / 2f + (panYFraction.coerceIn(-1f, 1f) * maxPanY)
-
-        val destRect = RectF(offsetX, offsetY, offsetX + scaledW, offsetY + scaledH)
-        canvas.drawBitmap(source, null, destRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
 
         val outFile = File(context.filesDir, "profile_avatar.jpg")
         outFile.outputStream().use { out ->
@@ -3983,7 +4001,7 @@ private fun GuideScreen(
                     color = CreamSurface
                 )
                 Text(
-                    "• Profil : renseigne poids, taille, âge et photo (avec recadrage) pour affiner l'estimation calorique et l'image partagée.",
+                    "• Profil : renseigne poids, taille, âge et photo (prise ou import + recadrage 1:1) pour affiner l'estimation calorique et l'image partagée.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = CreamSurface
                 )
@@ -4013,6 +4031,7 @@ private fun ProfileScreen(
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
 
     var firstName by remember { mutableStateOf(currentProfile.firstName) }
     var weightText by remember {
@@ -4025,6 +4044,7 @@ private fun ProfileScreen(
     var isMale by remember { mutableStateOf(currentProfile.isMale) }
     var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -4039,11 +4059,42 @@ private fun ProfileScreen(
         }
     }
 
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val capturedUri = pendingCameraUri
+        pendingCameraUri = null
+        if (success && capturedUri != null) {
+            val loaded = loadCorrectedBitmapFromUri(context, capturedUri)
+            if (loaded != null) {
+                pendingCropBitmap = loaded
+            } else {
+                Toast.makeText(context, "Impossible de lire la photo prise", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun launchCameraCapture() {
+        try {
+            val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
+            val photoFile = File(cameraDir, "avatar_capture_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                photoFile
+            )
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Impossible d'ouvrir l'appareil photo", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val cropSource = pendingCropBitmap
     if (cropSource != null) {
         var zoom by remember(cropSource) { mutableFloatStateOf(1f) }
-        var panX by remember(cropSource) { mutableFloatStateOf(0f) }
-        var panY by remember(cropSource) { mutableFloatStateOf(0f) }
+        var panOffsetPx by remember(cropSource) { mutableStateOf(Offset.Zero) }
+        var outputSizePx by remember(cropSource) { mutableIntStateOf(512) }
         val imageBitmap = remember(cropSource) { cropSource.asImageBitmap() }
 
         AlertDialog(
@@ -4051,7 +4102,7 @@ private fun ProfileScreen(
             containerColor = CreamSurface,
             title = {
                 Text(
-                    "Recadrer la photo",
+                    "Recadrer en 1:1",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Black,
                     color = InkBlack
@@ -4067,46 +4118,84 @@ private fun ProfileScreen(
                             .size(240.dp)
                             .clip(CircleShape)
                             .background(InkBlack)
-                            .pointerInput(cropSource, zoom) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val boxPx = size.width.toFloat().coerceAtLeast(1f)
-                                    val ratio = maxOf(
-                                        boxPx / cropSource.width.coerceAtLeast(1),
-                                        boxPx / cropSource.height.coerceAtLeast(1)
-                                    ) * zoom
-                                    val scaledW = cropSource.width * ratio
-                                    val scaledH = cropSource.height * ratio
-                                    val maxPanX = ((scaledW - boxPx) / 2f).coerceAtLeast(1f)
-                                    val maxPanY = ((scaledH - boxPx) / 2f).coerceAtLeast(1f)
-                                    panX = (panX + dragAmount.x / maxPanX).coerceIn(-1f, 1f)
-                                    panY = (panY + dragAmount.y / maxPanY).coerceIn(-1f, 1f)
-                                }
-                            }
                     ) {
-                        val boxSize = maxWidth
-                        val aspect = cropSource.width.toFloat() / cropSource.height.coerceAtLeast(1).toFloat()
-                        val baseModifier = if (aspect >= 1f) {
-                            Modifier.height(boxSize * zoom).width(boxSize * zoom * aspect)
-                        } else {
-                            Modifier.width(boxSize * zoom).height(boxSize * zoom / aspect)
-                        }
-                        Image(
-                            bitmap = imageBitmap,
-                            contentDescription = "Aperçu recadrage",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .then(baseModifier)
-                                .offset(
-                                    x = boxSize * 0.35f * panX,
-                                    y = boxSize * 0.35f * panY
-                                )
+                        val boxDp = maxWidth
+                        val boxPx = with(density) { boxDp.toPx() }.coerceAtLeast(1f)
+                        val srcW = cropSource.width.coerceAtLeast(1).toFloat()
+                        val srcH = cropSource.height.coerceAtLeast(1).toFloat()
+                        val baseScale = maxOf(boxPx / srcW, boxPx / srcH)
+                        val scaledWpx = srcW * baseScale * zoom
+                        val scaledHpx = srcH * baseScale * zoom
+
+                        val maxPanX = ((scaledWpx - boxPx) / 2f).coerceAtLeast(0f)
+                        val maxPanY = ((scaledHpx - boxPx) / 2f).coerceAtLeast(0f)
+
+                        val clampedOffset = Offset(
+                            x = panOffsetPx.x.coerceIn(-maxPanX, maxPanX),
+                            y = panOffsetPx.y.coerceIn(-maxPanY, maxPanY)
                         )
+
+                        val scaledWDp = with(density) { scaledWpx.toDp() }
+                        val scaledHDp = with(density) { scaledHpx.toDp() }
+                        val offsetXDp = with(density) { clampedOffset.x.toDp() }
+                        val offsetYDp = with(density) { clampedOffset.y.toDp() }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(cropSource, zoom, maxPanX, maxPanY) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        panOffsetPx = Offset(
+                                            x = (panOffsetPx.x + dragAmount.x).coerceIn(-maxPanX, maxPanX),
+                                            y = (panOffsetPx.y + dragAmount.y).coerceIn(-maxPanY, maxPanY)
+                                        )
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = "Aperçu recadrage 1:1",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier
+                                    .size(width = scaledWDp, height = scaledHDp)
+                                    .offset(x = offsetXDp, y = offsetYDp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(512 to "512 px", 768 to "768 px").forEach { (px, label) ->
+                            FilterChip(
+                                selected = outputSizePx == px,
+                                onClick = { outputSizePx = px },
+                                label = { Text(label) }
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.innerSurface,
+                            modifier = Modifier.clickable {
+                                zoom = 1f
+                                panOffsetPx = Offset.Zero
+                            }
+                        ) {
+                            Text(
+                                "Centrer",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = WhiteText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
 
                     Text(
-                        "Glisse l'image et ajuste le zoom",
+                        "Coupe 1:1 sans déformation • Glisse et zoome",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
                         color = InkBlack
@@ -4123,16 +4212,18 @@ private fun ProfileScreen(
                 GoldPillButton(
                     text = "Valider",
                     onClick = {
+                        val boxPx = with(density) { 240.dp.toPx() }
                         val savedPath = saveCroppedAvatarBitmap(
                             context = context,
                             source = cropSource,
                             zoom = zoom,
-                            panXFraction = panX,
-                            panYFraction = panY
+                            panOffsetPx = panOffsetPx,
+                            previewBoxPx = boxPx,
+                            outputSizePx = outputSizePx
                         )
                         if (savedPath != null) {
                             avatarPath = savedPath
-                            Toast.makeText(context, "Photo recadrée et enregistrée", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Photo recadrée en 1:1 ($outputSizePx px)", Toast.LENGTH_SHORT).show()
                         } else {
                             Toast.makeText(context, "Erreur lors du recadrage", Toast.LENGTH_SHORT).show()
                         }
@@ -4191,11 +4282,18 @@ private fun ProfileScreen(
                             fontWeight = FontWeight.Bold,
                             color = WhiteText
                         )
-                        CreamSelectorPill(
-                            text = "Importer et recadrer",
-                            onClick = { imagePickerLauncher.launch("image/*") },
-                            modifier = Modifier.height(38.dp)
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CreamSelectorPill(
+                                text = "Prendre photo",
+                                onClick = { launchCameraCapture() },
+                                modifier = Modifier.height(38.dp)
+                            )
+                            CreamSelectorPill(
+                                text = "Importer",
+                                onClick = { imagePickerLauncher.launch("image/*") },
+                                modifier = Modifier.height(38.dp)
+                            )
+                        }
                     }
                 }
 
