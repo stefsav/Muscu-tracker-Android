@@ -1351,7 +1351,7 @@ private fun loadCorrectedBitmapFromUri(context: Context, sourceUri: Uri): Bitmap
     }
 }
 
-private fun saveCroppedAvatarBitmap(
+private fun saveCroppedAvatarBitmapFit(
     context: Context,
     source: Bitmap,
     zoom: Float,
@@ -1363,36 +1363,30 @@ private fun saveCroppedAvatarBitmap(
         val srcW = source.width.coerceAtLeast(1).toFloat()
         val srcH = source.height.coerceAtLeast(1).toFloat()
         val safeBoxPx = previewBoxPx.coerceAtLeast(1f)
-        val safeZoom = zoom.coerceAtLeast(1f)
+        val safeZoom = zoom.coerceIn(1f, 6f)
 
-        val previewBaseScale = maxOf(safeBoxPx / srcW, safeBoxPx / srcH)
-        val previewScaledW = srcW * previewBaseScale * safeZoom
-        val previewScaledH = srcH * previewBaseScale * safeZoom
+        val fitScale = minOf(safeBoxPx / srcW, safeBoxPx / srcH)
+        val fitW = srcW * fitScale
+        val fitH = srcH * fitScale
 
-        val maxPreviewPanX = ((previewScaledW - safeBoxPx) / 2f).coerceAtLeast(0f)
-        val maxPreviewPanY = ((previewScaledH - safeBoxPx) / 2f).coerceAtLeast(0f)
+        val maxPanX = ((fitW * safeZoom - safeBoxPx) / 2f).coerceAtLeast(0f)
+        val maxPanY = ((fitH * safeZoom - safeBoxPx) / 2f).coerceAtLeast(0f)
+        val clampedX = panOffsetPx.x.coerceIn(-maxPanX, maxPanX)
+        val clampedY = panOffsetPx.y.coerceIn(-maxPanY, maxPanY)
 
-        val clampedPanX = panOffsetPx.x.coerceIn(-maxPreviewPanX, maxPreviewPanX)
-        val clampedPanY = panOffsetPx.y.coerceIn(-maxPreviewPanY, maxPreviewPanY)
-
-        val ratioToOutput = outputSizePx.toFloat() / safeBoxPx
-        val outScaledW = previewScaledW * ratioToOutput
-        val outScaledH = previewScaledH * ratioToOutput
-        val outPanX = clampedPanX * ratioToOutput
-        val outPanY = clampedPanY * ratioToOutput
-
-        val left = (outputSizePx - outScaledW) / 2f + outPanX
-        val top = (outputSizePx - outScaledH) / 2f + outPanY
+        val ratio = outputSizePx.toFloat() / safeBoxPx
+        val outW = fitW * safeZoom * ratio
+        val outH = fitH * safeZoom * ratio
+        val left = (outputSizePx - outW) / 2f + clampedX * ratio
+        val top = (outputSizePx - outH) / 2f + clampedY * ratio
 
         val outBmp = Bitmap.createBitmap(outputSizePx, outputSizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBmp)
         canvas.drawColor(AndroidColor.BLACK)
-
-        val destRect = RectF(left, top, left + outScaledW, top + outScaledH)
         canvas.drawBitmap(
             source,
             null,
-            destRect,
+            RectF(left, top, left + outW, top + outH),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         )
 
@@ -4669,6 +4663,12 @@ private fun AvatarCropDialog(
     var previewBoxPx by remember(source) { mutableFloatStateOf(1f) }
     val imageBitmap = remember(source) { source.asImageBitmap() }
 
+    val srcW = source.width.coerceAtLeast(1).toFloat()
+    val srcH = source.height.coerceAtLeast(1).toFloat()
+    val fitScale = minOf(previewBoxPx / srcW, previewBoxPx / srcH)
+    val fitW = srcW * fitScale
+    val fitH = srcH * fitScale
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -4706,16 +4706,12 @@ private fun AvatarCropDialog(
                     val boxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                     LaunchedEffect(boxPx) { previewBoxPx = boxPx }
 
-                    val srcW = source.width.coerceAtLeast(1).toFloat()
-                    val srcH = source.height.coerceAtLeast(1).toFloat()
-                    val baseScale = maxOf(boxPx / srcW, boxPx / srcH)
-                    val baseWdp = with(density) { (srcW * baseScale).toDp() }
-                    val baseHdp = with(density) { (srcH * baseScale).toDp() }
+                    val localFitScale = minOf(boxPx / srcW, boxPx / srcH)
+                    val localFitW = srcW * localFitScale
+                    val localFitH = srcH * localFitScale
 
-                    val scaledWpx = srcW * baseScale * zoom
-                    val scaledHpx = srcH * baseScale * zoom
-                    val maxPanX = ((scaledWpx - boxPx) / 2f).coerceAtLeast(0f)
-                    val maxPanY = ((scaledHpx - boxPx) / 2f).coerceAtLeast(0f)
+                    val maxPanX = ((localFitW * zoom - boxPx) / 2f).coerceAtLeast(0f)
+                    val maxPanY = ((localFitH * zoom - boxPx) / 2f).coerceAtLeast(0f)
                     val clampedPan = Offset(
                         x = panOffsetPx.x.coerceIn(-maxPanX, maxPanX),
                         y = panOffsetPx.y.coerceIn(-maxPanY, maxPanY)
@@ -4727,9 +4723,8 @@ private fun AvatarCropDialog(
                             .pointerInput(source, zoom, boxPx) {
                                 detectTransformGestures { _, pan, gestureZoom, _ ->
                                     val nextZoom = (zoom * gestureZoom).coerceIn(1f, 6f)
-                                    val nextScale = maxOf(boxPx / srcW, boxPx / srcH) * nextZoom
-                                    val nextMaxX = ((srcW * nextScale - boxPx) / 2f).coerceAtLeast(0f)
-                                    val nextMaxY = ((srcH * nextScale - boxPx) / 2f).coerceAtLeast(0f)
+                                    val nextMaxX = ((localFitW * nextZoom - boxPx) / 2f).coerceAtLeast(0f)
+                                    val nextMaxY = ((localFitH * nextZoom - boxPx) / 2f).coerceAtLeast(0f)
                                     zoom = nextZoom
                                     panOffsetPx = Offset(
                                         x = (panOffsetPx.x + pan.x).coerceIn(-nextMaxX, nextMaxX),
@@ -4741,10 +4736,10 @@ private fun AvatarCropDialog(
                     ) {
                         Image(
                             bitmap = imageBitmap,
-                            contentDescription = "Aperçu recadrage carré 1:1",
-                            contentScale = ContentScale.Crop,
+                            contentDescription = "Aperçu photo originale puis recadrage 1:1",
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
-                                .size(width = baseWdp, height = baseHdp)
+                                .fillMaxSize()
                                 .graphicsLayer {
                                     scaleX = zoom
                                     scaleY = zoom
@@ -4804,7 +4799,16 @@ private fun AvatarCropDialog(
                 ) {
                     CreamSelectorPill(
                         text = "-",
-                        onClick = { zoom = (zoom - 0.5f).coerceIn(1f, 6f) },
+                        onClick = {
+                            val nextZoom = (zoom - 0.5f).coerceIn(1f, 6f)
+                            val nextMaxX = ((fitW * nextZoom - previewBoxPx) / 2f).coerceAtLeast(0f)
+                            val nextMaxY = ((fitH * nextZoom - previewBoxPx) / 2f).coerceAtLeast(0f)
+                            zoom = nextZoom
+                            panOffsetPx = Offset(
+                                x = panOffsetPx.x.coerceIn(-nextMaxX, nextMaxX),
+                                y = panOffsetPx.y.coerceIn(-nextMaxY, nextMaxY)
+                            )
+                        },
                         modifier = Modifier.width(56.dp).height(40.dp)
                     )
                     Text(
@@ -4834,7 +4838,7 @@ private fun AvatarCropDialog(
                     GoldPillButton(
                         text = "Valider",
                         onClick = {
-                            val savedPath = saveCroppedAvatarBitmap(
+                            val savedPath = saveCroppedAvatarBitmapFit(
                                 context = context,
                                 source = source,
                                 zoom = zoom,
