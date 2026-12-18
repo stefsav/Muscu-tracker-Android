@@ -39,11 +39,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -60,8 +61,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -75,6 +78,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -557,7 +562,6 @@ private fun getMostUsedWeightForExercise(
     }
     return bestKey?.toDoubleOrNull()
 }
-
 
 private fun loadCalorieK(context: Context): Double =
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -3094,7 +3098,6 @@ fun MuscuTrackerApp(
                 }
             }
 
-            // Dès que le timing du gainage est terminé : gong + enregistrement + passage auto en repos
             LaunchedEffect(sessionTimerRunning, liveSessionSec, selectedExercise, repsText) {
                 if (
                     sessionTimerRunning &&
@@ -4745,33 +4748,48 @@ private fun ProfileScreen(
         var zoom by remember(cropSource) { mutableFloatStateOf(1f) }
         var panOffsetPx by remember(cropSource) { mutableStateOf(Offset.Zero) }
         var outputSizePx by remember(cropSource) { mutableIntStateOf(512) }
+        var previewBoxPx by remember(cropSource) { mutableFloatStateOf(1f) }
         val imageBitmap = remember(cropSource) { cropSource.asImageBitmap() }
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = { pendingCropBitmap = null },
-            containerColor = CreamSurface,
-            title = {
-                Text(
-                    "Recadrer en carré (1:1)",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Black,
-                    color = InkBlack
-                )
-            },
-            text = {
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 20.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = CreamSurface,
+                border = BorderStroke(2.5.dp, InkBlack)
+            ) {
                 Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Text(
+                        "Recadrer en carré (1:1)",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Black,
+                        color = InkBlack
+                    )
+
                     BoxWithConstraints(
                         modifier = Modifier
-                            .size(240.dp)
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
                             .clip(RoundedCornerShape(16.dp))
                             .background(InkBlack)
                             .border(2.dp, GoldPill, RoundedCornerShape(16.dp))
                     ) {
                         val boxDp = maxWidth
                         val boxPx = with(density) { boxDp.toPx() }.coerceAtLeast(1f)
+                        LaunchedEffect(boxPx) { previewBoxPx = boxPx }
+
                         val srcW = cropSource.width.coerceAtLeast(1).toFloat()
                         val srcH = cropSource.height.coerceAtLeast(1).toFloat()
                         val baseScale = maxOf(boxPx / srcW, boxPx / srcH)
@@ -4794,12 +4812,16 @@ private fun ProfileScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(cropSource, zoom, maxPanX, maxPanY) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
+                                .pointerInput(cropSource, maxPanX, maxPanY) {
+                                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                                        val nextZoom = (zoom * gestureZoom).coerceIn(1f, 6f)
+                                        val nextBase = maxOf(boxPx / srcW, boxPx / srcH) * nextZoom
+                                        val nextMaxX = ((srcW * nextBase - boxPx) / 2f).coerceAtLeast(0f)
+                                        val nextMaxY = ((srcH * nextBase - boxPx) / 2f).coerceAtLeast(0f)
+                                        zoom = nextZoom
                                         panOffsetPx = Offset(
-                                            x = (panOffsetPx.x + dragAmount.x).coerceIn(-maxPanX, maxPanX),
-                                            y = (panOffsetPx.y + dragAmount.y).coerceIn(-maxPanY, maxPanY)
+                                            x = (panOffsetPx.x + pan.x).coerceIn(-nextMaxX, nextMaxX),
+                                            y = (panOffsetPx.y + pan.y).coerceIn(-nextMaxY, nextMaxY)
                                         )
                                     }
                                 },
@@ -4813,10 +4835,23 @@ private fun ProfileScreen(
                                     .size(width = scaledWDp, height = scaledHDp)
                                     .offset(x = offsetXDp, y = offsetYDp)
                             )
+
+                            ComposeCanvas(modifier = Modifier.fillMaxSize()) {
+                                val d = size.minDimension
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    radius = d * 0.46f,
+                                    style = Stroke(
+                                        width = 3f,
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                                    )
+                                )
+                            }
                         }
                     }
 
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -4827,6 +4862,7 @@ private fun ProfileScreen(
                                 label = { Text(label) }
                             )
                         }
+                        Spacer(modifier = Modifier.weight(1f))
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = palette.innerSurface,
@@ -4840,58 +4876,84 @@ private fun ProfileScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = WhiteText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                             )
                         }
                     }
 
-                    Text(
-                        "Cadre carré 1:1 sans déformation • Glisse et zoome",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = InkBlack
-                    )
-
-                    Slider(
-                        value = zoom,
-                        onValueChange = { zoom = it },
-                        valueRange = 1f..6f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp)
-                    )
-                }
-            },
-            confirmButton = {
-                GoldPillButton(
-                    text = "Valider",
-                    onClick = {
-                        val boxPx = with(density) { 240.dp.toPx() }
-                        val savedPath = saveCroppedAvatarBitmap(
-                            context = context,
-                            source = cropSource,
-                            zoom = zoom,
-                            panOffsetPx = panOffsetPx,
-                            previewBoxPx = boxPx,
-                            outputSizePx = outputSizePx
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "Zoom : ${String.format(Locale.FRANCE, "%.1f", zoom)}× (pince ou curseur)",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = InkBlack
                         )
-                        if (savedPath != null) {
-                            avatarPath = savedPath
-                            Toast.makeText(context, "Photo recadrée en 1:1 ($outputSizePx px)", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Erreur lors du recadrage", Toast.LENGTH_SHORT).show()
-                        }
-                        pendingCropBitmap = null
+                        Slider(
+                            value = zoom,
+                            onValueChange = { nextZoom ->
+                                zoom = nextZoom
+                                val nextBase = maxOf(
+                                    previewBoxPx / cropSource.width.coerceAtLeast(1),
+                                    previewBoxPx / cropSource.height.coerceAtLeast(1)
+                                ) * nextZoom
+                                val maxX = ((cropSource.width * nextBase - previewBoxPx) / 2f).coerceAtLeast(0f)
+                                val maxY = ((cropSource.height * nextBase - previewBoxPx) / 2f).coerceAtLeast(0f)
+                                panOffsetPx = Offset(
+                                    x = panOffsetPx.x.coerceIn(-maxX, maxX),
+                                    y = panOffsetPx.y.coerceIn(-maxY, maxY)
+                                )
+                            },
+                            valueRange = 1f..6f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.innerSurface,
+                                activeTrackColor = GoldPill,
+                                inactiveTrackColor = CreamMuted
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                )
-            },
-            dismissButton = {
-                CreamSelectorPill(
-                    text = "Annuler",
-                    onClick = { pendingCropBitmap = null }
-                )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CreamSelectorPill(
+                            text = "Annuler",
+                            onClick = { pendingCropBitmap = null },
+                            modifier = Modifier.weight(1f)
+                        )
+                        GoldPillButton(
+                            text = "Valider",
+                            onClick = {
+                                val savedPath = saveCroppedAvatarBitmap(
+                                    context = context,
+                                    source = cropSource,
+                                    zoom = zoom,
+                                    panOffsetPx = panOffsetPx,
+                                    previewBoxPx = previewBoxPx,
+                                    outputSizePx = outputSizePx
+                                )
+                                if (savedPath != null) {
+                                    avatarPath = savedPath
+                                    Toast.makeText(
+                                        context,
+                                        "Photo recadrée en 1:1 ($outputSizePx px)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    Toast.makeText(context, "Erreur lors du recadrage", Toast.LENGTH_SHORT).show()
+                                }
+                                pendingCropBitmap = null
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
-        )
+        }
     }
 
     Column(
