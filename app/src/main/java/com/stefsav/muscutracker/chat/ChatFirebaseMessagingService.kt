@@ -19,6 +19,7 @@ import com.google.firebase.database.ValueEventListener
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.stefsav.muscutracker.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val FIREBASE_DB_URL = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
