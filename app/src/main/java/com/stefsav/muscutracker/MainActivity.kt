@@ -149,6 +149,7 @@ private const val KEY_BLUE_THEME = "pref_blue_theme"
 private const val KEY_WIDGET_CHAT = "widget_recent_chat_json"
 private const val KEY_EXERCISE_RECORDS = "exercise_max_records_json"
 private const val KEY_EXERCISE_WEIGHT_USAGE = "exercise_weight_usage_json"
+private const val KEY_DIPLOMA_LOCATION = "diploma_location_label"
 
 private var activeApkReceiver: BroadcastReceiver? = null
 private var activeApkTimeoutRunnable: Runnable? = null
@@ -479,6 +480,25 @@ private fun formatRecordDate(millis: Long): String {
         .atZone(ZoneId.systemDefault())
         .toLocalDate()
         .format(DateTimeFormatter.ofPattern("dd/MM/yy", Locale.FRANCE))
+}
+
+private fun loadDiplomaLocation(context: Context, fallbackIsAtGym: Boolean): String {
+    val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_DIPLOMA_LOCATION, null)
+    return if (!saved.isNullOrBlank()) {
+        saved
+    } else if (fallbackIsAtGym) {
+        "Fitness Park Diderot"
+    } else {
+        "Saint-Maurice"
+    }
+}
+
+private fun saveDiplomaLocation(context: Context, location: String) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_DIPLOMA_LOCATION, location.trim())
+        .apply()
 }
 
 private fun loadExerciseWeightUsage(context: Context): Map<String, Map<String, Int>> {
@@ -1533,7 +1553,10 @@ private fun loadVaselineTypeface(context: Context): Typeface {
     }
 }
 
-private fun loadKeyedSignatureBitmap(context: Context): Bitmap? {
+private fun loadKeyedSignatureBitmap(
+    context: Context,
+    inkColorArgb: Int = AndroidColor.parseColor("#141414")
+): Bitmap? {
     return try {
         val resId = context.resources.getIdentifier(
             "signature_arnold",
@@ -1548,18 +1571,20 @@ private fun loadKeyedSignatureBitmap(context: Context): Bitmap? {
         val pixels = IntArray(width * height)
         argb.getPixels(pixels, 0, width, 0, 0, width, height)
 
+        val inkR = AndroidColor.red(inkColorArgb)
+        val inkG = AndroidColor.green(inkColorArgb)
+        val inkB = AndroidColor.blue(inkColorArgb)
+
         for (i in pixels.indices) {
             val c = pixels[i]
+            val srcAlpha = AndroidColor.alpha(c)
             val r = AndroidColor.red(c)
             val g = AndroidColor.green(c)
             val b = AndroidColor.blue(c)
-            val maxChannel = max(r, max(g, b))
-            if (maxChannel <= 28) {
-                pixels[i] = AndroidColor.TRANSPARENT
-            } else {
-                val alpha = ((maxChannel - 28) * 255 / (255 - 28)).coerceIn(0, 255)
-                pixels[i] = AndroidColor.argb(alpha, r, g, b)
-            }
+            val luma = (0.299 * r + 0.587 * g + 0.114 * b).toInt()
+            val darkness = if (srcAlpha < 250) srcAlpha else (255 - luma).coerceIn(0, 255)
+            val alpha = if (darkness <= 35) 0 else ((darkness - 35) * 255 / (255 - 35)).coerceIn(0, 255)
+            pixels[i] = AndroidColor.argb(alpha, inkR, inkG, inkB)
         }
         argb.setPixels(pixels, 0, width, 0, 0, width, height)
         argb
@@ -1580,7 +1605,8 @@ private fun createDiplomaStoryBitmap(
     workTimeSec: Int,
     pauseTimeSec: Int,
     isMale: Boolean,
-    blueTheme: Boolean
+    blueTheme: Boolean,
+    locationLabel: String = ""
 ): Bitmap {
     val w = 1080
     val h = 1920
@@ -1891,7 +1917,7 @@ private fun createDiplomaStoryBitmap(
 
     canvas.drawText("SIGNATURE", leftSigRect.centerX(), 1426f, boxTitlePaint)
 
-    val sigBitmap = loadKeyedSignatureBitmap(context)
+    val sigBitmap = loadKeyedSignatureBitmap(context, frameDark)
     if (sigBitmap != null) {
         val maxSigW = leftSigRect.width() - 16f
         val maxSigH = 112f
@@ -1921,7 +1947,7 @@ private fun createDiplomaStoryBitmap(
     val nowDate = LocalDate.now()
     val nowTime = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss", Locale.FRANCE))
     val formattedSlashDate = nowDate.format(DateTimeFormatter.ofPattern("dd / MM / yy", Locale.FRANCE))
-    val formattedLongDate = nowDate.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.FRANCE))
+    val placeLine = locationLabel.trim().ifEmpty { "Saint-Maurice" }
 
     val dateBigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = frameDark
@@ -1932,7 +1958,7 @@ private fun createDiplomaStoryBitmap(
 
     canvas.drawText("DATE & LIEU", rightDateRect.centerX(), 1430f, boxTitlePaint)
     canvas.drawText(formattedSlashDate, rightDateRect.centerX(), 1488f, dateBigPaint)
-    canvas.drawText("Le $formattedLongDate à $nowTime", rightDateRect.centerX(), 1538f, smallMetaPaint)
+    canvas.drawText("$placeLine • $nowTime", rightDateRect.centerX(), 1538f, smallMetaPaint)
 
     val bottomBannerRect = RectF(76f, 1622f, w - 76f, 1738f)
     canvas.drawRoundRect(
@@ -1997,7 +2023,8 @@ private fun createWorkoutShareBitmap(
     avatarPath: String?,
     firstName: String = "",
     isMale: Boolean = true,
-    blueTheme: Boolean = false
+    blueTheme: Boolean = false,
+    locationLabel: String = ""
 ): Bitmap {
     if (format == ShareFormat.STORY) {
         return createDiplomaStoryBitmap(
@@ -2012,7 +2039,8 @@ private fun createWorkoutShareBitmap(
             workTimeSec = workTimeSec,
             pauseTimeSec = pauseTimeSec,
             isMale = isMale,
-            blueTheme = blueTheme
+            blueTheme = blueTheme,
+            locationLabel = locationLabel
         )
     }
 
@@ -2712,6 +2740,9 @@ fun MuscuTrackerApp(
             var currentScreen by remember { mutableStateOf("workout") }
             var initialChatBaselineDone by remember { mutableStateOf(false) }
             var gymStatus by remember { mutableStateOf(GymPresenceStatus(isAtGym = false)) }
+            var diplomaLocation by remember {
+                mutableStateOf(loadDiplomaLocation(context, fallbackIsAtGym = false))
+            }
 
             var profile by remember { mutableStateOf(loadUserProfile(context)) }
             var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
@@ -2755,7 +2786,15 @@ fun MuscuTrackerApp(
                             )
                         )
                     }
-                    gymStatus = checkAtFitnessParkDiderot(context)
+                    val status = checkAtFitnessParkDiderot(context)
+                    gymStatus = status
+                    if (status.isAtGym) {
+                        val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .getString(KEY_DIPLOMA_LOCATION, null)
+                        if (saved.isNullOrBlank()) {
+                            diplomaLocation = "Fitness Park Diderot"
+                        }
+                    }
                 }
             }
 
@@ -3442,6 +3481,11 @@ fun MuscuTrackerApp(
                             profile = profile,
                             profileConfigured = profileConfigured,
                             palette = palette,
+                            locationLabel = diplomaLocation,
+                            onLocationChange = {
+                                diplomaLocation = it
+                                saveDiplomaLocation(context, it)
+                            },
                             onOpenProfile = { currentScreen = "profile" },
                             sessionName = summarySessionName,
                             onSessionNameChange = { summarySessionName = it },
@@ -3476,7 +3520,8 @@ fun MuscuTrackerApp(
                                     avatarPath = profile.avatarPath,
                                     firstName = profile.firstName,
                                     isMale = profile.isMale,
-                                    blueTheme = blueTheme
+                                    blueTheme = blueTheme,
+                                    locationLabel = diplomaLocation
                                 )
                                 val suffix = if (format == ShareFormat.STORY) "story" else "feed"
                                 shareWorkoutImage(
@@ -3500,6 +3545,9 @@ fun MuscuTrackerApp(
                                             appendLine("Athlète : ${profile.firstName}")
                                         }
                                         appendLine("Date : $summarySessionDateStr")
+                                        if (diplomaLocation.isNotBlank()) {
+                                            appendLine("Lieu : $diplomaLocation")
+                                        }
                                         appendLine("Début : ${summaryStartTime ?: "—"}")
                                         appendLine("Fin : ${summaryEndTime ?: "—"}")
                                         appendLine("Séries : ${summarySets.size}")
@@ -4688,6 +4736,7 @@ private fun GuideScreen(
             bodyColor = InkBlack.copy(alpha = 0.85f),
             items = listOf(
                 "Estimation calorique" to "Calculée automatiquement à partir de ton profil (poids, taille, âge, sexe), de l'intensité par exercice, du temps de travail/repos et de l'effet post-effort (EPOC).",
+                "Lieu du diplôme" to "Personnalisable directement dans le compte rendu (pré-rempli avec la salle si détectée).",
                 "Partage d'image" to "Génère un visuel Story (9:16 diplôme) ou Fil d'actualité (1:1) avec avatar, volumes, temps et calories.",
                 "Export .FIT" to "Enregistre dans Téléchargements pour partage e-mail, ou dans Téléchargements/MuscuTracker avant d'ouvrir l'import Garmin Connect."
             )
@@ -5182,6 +5231,8 @@ private fun SummaryScreen(
     profile: UserProfile,
     profileConfigured: Boolean,
     palette: AppPalette,
+    locationLabel: String,
+    onLocationChange: (String) -> Unit,
     onOpenProfile: () -> Unit,
     sessionName: String,
     onSessionNameChange: (String) -> Unit,
@@ -5281,6 +5332,13 @@ private fun SummaryScreen(
                     value = sessionName,
                     onValueChange = onSessionNameChange,
                     label = { Text("Nom de la séance") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = locationLabel,
+                    onValueChange = onLocationChange,
+                    label = { Text("Lieu du diplôme") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
