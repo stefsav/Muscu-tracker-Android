@@ -44,6 +44,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -517,6 +518,24 @@ private fun updateExerciseWeightUsage(
     return nextUsage
 }
 
+private fun setReferenceWeightForExercise(
+    context: Context,
+    currentUsage: Map<String, Map<String, Int>>,
+    exercise: String,
+    weightKg: Double
+): Map<String, Map<String, Int>> {
+    if (exercise.isBlank() || isGainageExercise(exercise) || weightKg <= 0.0) return currentUsage
+    val key = formatWeightNumber(weightKg)
+    val exCounts = currentUsage[exercise].orEmpty().toMutableMap()
+    val currentMaxCount = exCounts.values.maxOrNull() ?: 0
+    exCounts[key] = max(exCounts[key] ?: 0, currentMaxCount + 10)
+    val nextUsage = currentUsage.toMutableMap().apply {
+        put(exercise, exCounts)
+    }
+    saveExerciseWeightUsage(context, nextUsage)
+    return nextUsage
+}
+
 private fun getMostUsedWeightForExercise(
     usage: Map<String, Map<String, Int>>,
     exercise: String
@@ -698,6 +717,27 @@ private fun updateExerciseRecord(
     } else {
         existing.copy(lastReps = reps)
     }
+    val nextMap = currentMap.toMutableMap().apply {
+        put(exercise, updatedRec)
+    }
+    saveExerciseRecords(context, nextMap)
+    return nextMap
+}
+
+private fun setManualExerciseRecord(
+    context: Context,
+    currentMap: Map<String, ExerciseMaxRecord>,
+    exercise: String,
+    maxWeightKg: Double,
+    repsAtMax: Int
+): Map<String, ExerciseMaxRecord> {
+    if (exercise.isBlank()) return currentMap
+    val existing = currentMap[exercise]
+    val updatedRec = ExerciseMaxRecord(
+        maxWeightKg = maxWeightKg.coerceAtLeast(0.0),
+        repsAtMax = repsAtMax.coerceAtLeast(0),
+        lastReps = existing?.lastReps ?: repsAtMax.coerceAtLeast(0)
+    )
     val nextMap = currentMap.toMutableMap().apply {
         put(exercise, updatedRec)
     }
@@ -3168,6 +3208,14 @@ fun MuscuTrackerApp(
                                 }
                             )
                             NavigationDrawerItem(
+                                label = { Text("Références & Records", fontWeight = FontWeight.Bold, color = InkBlack) },
+                                selected = currentScreen == "records",
+                                onClick = {
+                                    currentScreen = "records"
+                                    scope.launch { drawerState.close() }
+                                }
+                            )
+                            NavigationDrawerItem(
                                 label = { Text("Profil", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "profile",
                                 onClick = {
@@ -3307,6 +3355,44 @@ fun MuscuTrackerApp(
                 }
             ) {
                 when (currentScreen) {
+                    "records" -> {
+                        RecordsScreen(
+                            palette = palette,
+                            records = exerciseRecords,
+                            weightUsage = exerciseWeightUsage,
+                            onSaveExerciseData = { muscle, exercise, refWeightKg, maxWeightKg, repsAtMax ->
+                                exerciseRecords = setManualExerciseRecord(
+                                    context = context,
+                                    currentMap = exerciseRecords,
+                                    exercise = exercise,
+                                    maxWeightKg = maxWeightKg,
+                                    repsAtMax = repsAtMax
+                                )
+                                if (!isGainageExercise(exercise) && refWeightKg > 0.0) {
+                                    exerciseWeightUsage = setReferenceWeightForExercise(
+                                        context = context,
+                                        currentUsage = exerciseWeightUsage,
+                                        exercise = exercise,
+                                        weightKg = refWeightKg
+                                    )
+                                }
+                                if (selectedExercise == exercise) {
+                                    selectedMuscle = muscle
+                                    applyExerciseDefaults(exercise)
+                                }
+                                Toast.makeText(context, "Références enregistrées pour $exercise", Toast.LENGTH_SHORT).show()
+                            },
+                            onSelectExerciseForWorkout = { muscle, exercise ->
+                                selectedMuscle = muscle
+                                selectedExercise = exercise
+                                applyExerciseDefaults(exercise)
+                                persistCurrentState()
+                                currentScreen = "workout"
+                            },
+                            onBackToWorkout = { currentScreen = "workout" }
+                        )
+                    }
+
                     "profile" -> {
                         ProfileScreen(
                             currentProfile = profile,
@@ -4154,6 +4240,297 @@ fun MuscuTrackerApp(
 }
 
 @Composable
+private fun RecordsScreen(
+    palette: AppPalette,
+    records: Map<String, ExerciseMaxRecord>,
+    weightUsage: Map<String, Map<String, Int>>,
+    onSaveExerciseData: (
+        muscle: String,
+        exercise: String,
+        refWeightKg: Double,
+        maxWeightKg: Double,
+        repsAtMax: Int
+    ) -> Unit,
+    onSelectExerciseForWorkout: (muscle: String, exercise: String) -> Unit,
+    onBackToWorkout: () -> Unit
+) {
+    var selectedMuscleFilter by remember { mutableStateOf("Tous") }
+    var editingExercise by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val filterOptions = remember { listOf("Tous") + muscles }
+    val displayedEntries = remember(selectedMuscleFilter) {
+        if (selectedMuscleFilter == "Tous") {
+            exercisesByMuscle.entries.flatMap { (m, exList) -> exList.map { m to it } }
+        } else {
+            exercisesByMuscle[selectedMuscleFilter].orEmpty().map { selectedMuscleFilter to it }
+        }
+    }
+
+    val editTarget = editingExercise
+    if (editTarget != null) {
+        val (muscle, exercise) = editTarget
+        val currentRec = records[exercise]
+        val currentRef = if (isGainageExercise(exercise)) {
+            0.0
+        } else {
+            getMostUsedWeightForExercise(weightUsage, exercise) ?: currentRec?.maxWeightKg ?: 0.0
+        }
+        var refWeightText by remember(exercise) { mutableStateOf(formatWeightNumber(currentRef)) }
+        var maxWeightText by remember(exercise) {
+            mutableStateOf(formatWeightNumber(currentRec?.maxWeightKg ?: 0.0))
+        }
+        var repsText by remember(exercise) {
+            mutableStateOf((currentRec?.repsAtMax ?: 0).takeIf { it > 0 }?.toString() ?: "")
+        }
+
+        AlertDialog(
+            onDismissRequest = { editingExercise = null },
+            containerColor = CreamSurface,
+            title = {
+                Text(
+                    exercise,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                    color = InkBlack
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Muscle : $muscle",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = InkBlack
+                    )
+                    if (!isGainageExercise(exercise)) {
+                        OutlinedTextField(
+                            value = refWeightText,
+                            onValueChange = { refWeightText = it },
+                            label = { Text("Poids de référence (kg)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    OutlinedTextField(
+                        value = maxWeightText,
+                        onValueChange = { maxWeightText = it },
+                        label = { Text("Charge maximale (kg)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = repsText,
+                        onValueChange = { repsText = it },
+                        label = {
+                            Text(if (isGainageExercise(exercise)) "Timing max (s)" else "Répétitions à la charge max")
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                GoldPillButton(
+                    text = "Valider",
+                    onClick = {
+                        val refW = if (isGainageExercise(exercise)) 0.0 else (refWeightText.replace(",", ".").toDoubleOrNull() ?: 0.0)
+                        val maxW = maxWeightText.replace(",", ".").toDoubleOrNull() ?: 0.0
+                        val reps = repsText.toIntOrNull() ?: 0
+                        onSaveExerciseData(muscle, exercise, refW, maxW, reps)
+                        editingExercise = null
+                    }
+                )
+            },
+            dismissButton = {
+                CreamSelectorPill(
+                    text = "Annuler",
+                    onClick = { editingExercise = null }
+                )
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            "Références & Records",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Black,
+            color = WhiteText
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            filterOptions.forEach { filter ->
+                val selected = selectedMuscleFilter == filter
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) GoldPill else CreamSurface,
+                    border = BorderStroke(if (selected) 2.dp else 1.dp, InkBlack),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { selectedMuscleFilter = filter }
+                ) {
+                    Text(
+                        text = filter,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Black,
+                        color = InkBlack,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+
+        displayedEntries.forEach { (muscle, exercise) ->
+            val rec = records[exercise]
+            val refWeight = if (isGainageExercise(exercise)) {
+                0.0
+            } else {
+                getMostUsedWeightForExercise(weightUsage, exercise) ?: rec?.maxWeightKg ?: 0.0
+            }
+            val maxWeight = rec?.maxWeightKg ?: 0.0
+            val repsAtMax = rec?.repsAtMax ?: 0
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = palette.cardSurface
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = exercise,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = WhiteText
+                            )
+                            Text(
+                                text = muscle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CreamSurface
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = GoldPill,
+                            border = BorderStroke(1.5.dp, InkBlack),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { editingExercise = muscle to exercise }
+                        ) {
+                            Text(
+                                text = "Modifier",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Black,
+                                color = InkBlack,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CreamSurface,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(
+                                    text = "Poids référence",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkBlack.copy(alpha = 0.7f)
+                                )
+                                Text(
+                                    text = "${formatWeightDisplay(refWeight.toString())} kg",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Black,
+                                    color = InkBlack
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CreamSurface,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(
+                                    text = "Charge max & rép.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkBlack.copy(alpha = 0.7f)
+                                )
+                                Text(
+                                    text = if (maxWeight > 0.0 || repsAtMax > 0) {
+                                        "${formatWeightDisplay(maxWeight.toString())} kg • ${formatMetricLabel(exercise, repsAtMax)}"
+                                    } else {
+                                        "—"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Black,
+                                    color = InkBlack
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.innerSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelectExerciseForWorkout(muscle, exercise) }
+                    ) {
+                        Text(
+                            text = "Utiliser dans la séance →",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = GoldPill,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        CreamSelectorPill(
+            text = "Retour à la séance",
+            onClick = onBackToWorkout,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
 private fun GuideScreen(
     palette: AppPalette,
     onBackToWorkout: () -> Unit
@@ -4233,6 +4610,11 @@ private fun GuideScreen(
                 )
                 Text(
                     "• Widget « Séances du jour » : affiche la séance en cours, les séances terminées du jour et les derniers messages du tchat, avec adaptation au thème rouge ou bleu.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CreamSurface
+                )
+                Text(
+                    "• Références & Records : consulte et modifie le poids de référence, la charge maximale et les répétitions par exercice.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = CreamSurface
                 )
