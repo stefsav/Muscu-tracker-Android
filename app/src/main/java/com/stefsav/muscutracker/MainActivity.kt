@@ -110,9 +110,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
@@ -341,7 +343,9 @@ data class ProgramStep(
 data class ExerciseMaxRecord(
     val maxWeightKg: Double,
     val repsAtMax: Int,
-    val lastReps: Int
+    val lastReps: Int,
+    val usedCount: Int = 0,
+    val lastUpdatedMillis: Long = 0L
 )
 
 data class SetEntry(
@@ -419,6 +423,11 @@ private val exercisesByMuscle: Map<String, List<String>> = mapOf(
     "Abdominaux" to listOf("Crunch machine / sol", "Relevé de jambes", "Gainage", "Russian twist")
 )
 
+private val muscleByExercise: Map<String, String> = exercisesByMuscle
+    .entries
+    .flatMap { (muscle, list) -> list.map { ex -> ex to muscle } }
+    .toMap()
+
 private val upperBodyProgram: List<ProgramStep> = listOf(
     ProgramStep("Pectoraux", 10, 3),
     ProgramStep("Dos", 10, 3),
@@ -462,6 +471,14 @@ private fun formatWeightDisplay(weightText: String): String {
     } else {
         String.format(Locale.FRANCE, "%.1f", parsed)
     }
+}
+
+private fun formatRecordDate(millis: Long): String {
+    if (millis <= 0L) return ""
+    return Instant.ofEpochMilli(millis)
+        .atZone(ZoneId.systemDefault())
+        .toLocalDate()
+        .format(DateTimeFormatter.ofPattern("dd/MM/yy", Locale.FRANCE))
 }
 
 private fun loadExerciseWeightUsage(context: Context): Map<String, Map<String, Int>> {
@@ -650,10 +667,19 @@ private fun loadExerciseRecords(context: Context): Map<String, ExerciseMaxRecord
         while (keys.hasNext()) {
             val exName = keys.next()
             val obj = root.optJSONObject(exName) ?: continue
+            val maxW = obj.optDouble("maxWeightKg", 0.0)
+            val repsMax = obj.optInt("repsAtMax", 0)
+            val lastReps = obj.optInt("lastReps", 0)
+            val usedCount = obj.optInt(
+                "usedCount",
+                if (maxW > 0.0 || repsMax > 0 || lastReps > 0) 1 else 0
+            )
             map[exName] = ExerciseMaxRecord(
-                maxWeightKg = obj.optDouble("maxWeightKg", 0.0),
-                repsAtMax = obj.optInt("repsAtMax", 0),
-                lastReps = obj.optInt("lastReps", 0)
+                maxWeightKg = maxW,
+                repsAtMax = repsMax,
+                lastReps = lastReps,
+                usedCount = usedCount,
+                lastUpdatedMillis = obj.optLong("lastUpdatedMillis", 0L)
             )
         }
         map
@@ -672,6 +698,8 @@ private fun saveExerciseRecords(context: Context, records: Map<String, ExerciseM
                     put("maxWeightKg", rec.maxWeightKg)
                     put("repsAtMax", rec.repsAtMax)
                     put("lastReps", rec.lastReps)
+                    put("usedCount", rec.usedCount)
+                    put("lastUpdatedMillis", rec.lastUpdatedMillis)
                 }
             )
         }
@@ -688,25 +716,35 @@ private fun updateExerciseRecord(
     currentMap: Map<String, ExerciseMaxRecord>,
     exercise: String,
     reps: Int,
-    weightKg: Double
+    weightKg: Double,
+    timestampMillis: Long = System.currentTimeMillis()
 ): Map<String, ExerciseMaxRecord> {
     if (exercise.isBlank()) return currentMap
     val existing = currentMap[exercise]
-    val updatedRec = if (existing == null || weightKg > existing.maxWeightKg) {
-        ExerciseMaxRecord(
+    val nextCount = (existing?.usedCount ?: 0) + 1
+
+    val updatedRec = when {
+        existing == null || weightKg > existing.maxWeightKg -> ExerciseMaxRecord(
             maxWeightKg = weightKg,
             repsAtMax = reps,
-            lastReps = reps
+            lastReps = reps,
+            usedCount = nextCount,
+            lastUpdatedMillis = timestampMillis
         )
-    } else if (weightKg == existing.maxWeightKg) {
-        ExerciseMaxRecord(
+        weightKg == existing.maxWeightKg && reps > existing.repsAtMax -> ExerciseMaxRecord(
             maxWeightKg = existing.maxWeightKg,
-            repsAtMax = max(existing.repsAtMax, reps),
-            lastReps = reps
+            repsAtMax = reps,
+            lastReps = reps,
+            usedCount = nextCount,
+            lastUpdatedMillis = timestampMillis
         )
-    } else {
-        existing.copy(lastReps = reps)
+        else -> existing.copy(
+            lastReps = reps,
+            usedCount = nextCount,
+            lastUpdatedMillis = timestampMillis
+        )
     }
+
     val nextMap = currentMap.toMutableMap().apply {
         put(exercise, updatedRec)
     }
@@ -719,14 +757,17 @@ private fun setManualExerciseRecord(
     currentMap: Map<String, ExerciseMaxRecord>,
     exercise: String,
     maxWeightKg: Double,
-    repsAtMax: Int
+    repsAtMax: Int,
+    timestampMillis: Long = System.currentTimeMillis()
 ): Map<String, ExerciseMaxRecord> {
     if (exercise.isBlank()) return currentMap
     val existing = currentMap[exercise]
     val updatedRec = ExerciseMaxRecord(
         maxWeightKg = maxWeightKg.coerceAtLeast(0.0),
         repsAtMax = repsAtMax.coerceAtLeast(0),
-        lastReps = existing?.lastReps ?: repsAtMax.coerceAtLeast(0)
+        lastReps = existing?.lastReps ?: repsAtMax.coerceAtLeast(0),
+        usedCount = max(existing?.usedCount ?: 0, 1),
+        lastUpdatedMillis = timestampMillis
     )
     val nextMap = currentMap.toMutableMap().apply {
         put(exercise, updatedRec)
@@ -3007,6 +3048,8 @@ fun MuscuTrackerApp(
                     val exName = selectedExercise.ifBlank {
                         muscleExercises.firstOrNull() ?: "Exercice"
                     }
+                    val previousMax = exerciseRecords[exName]?.maxWeightKg ?: 0.0
+                    val isNewMax = weight > previousMax && previousMax > 0.0
 
                     sets.add(
                         SetEntry(
@@ -3025,7 +3068,8 @@ fun MuscuTrackerApp(
                         currentMap = exerciseRecords,
                         exercise = exName,
                         reps = reps,
-                        weightKg = weight
+                        weightKg = weight,
+                        timestampMillis = nowMillis
                     )
                     exerciseWeightUsage = updateExerciseWeightUsage(
                         context = context,
@@ -3050,8 +3094,13 @@ fun MuscuTrackerApp(
                     if (playEndGong) {
                         playGongSound(GongCue.END_SET)
                     }
-                    if (!toastMessage.isNullOrBlank()) {
-                        Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
+                    val finalToast = when {
+                        !toastMessage.isNullOrBlank() -> toastMessage
+                        isNewMax -> "Nouveau record $exName : ${formatWeightDisplay(weight.toString())} kg !"
+                        else -> null
+                    }
+                    if (!finalToast.isNullOrBlank()) {
+                        Toast.makeText(context, finalToast, Toast.LENGTH_SHORT).show()
                     }
 
                     persistCurrentState()
@@ -4210,15 +4259,22 @@ private fun RecordsScreen(
     onSelectExerciseForWorkout: (muscle: String, exercise: String) -> Unit,
     onBackToWorkout: () -> Unit
 ) {
-    var selectedMuscleFilter by remember { mutableStateOf("Tous") }
+    var selectedFilter by remember { mutableStateOf("Utilisés") }
     var editingExercise by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val filterOptions = remember { listOf("Tous") + muscles }
-    val displayedEntries = remember(selectedMuscleFilter) {
-        if (selectedMuscleFilter == "Tous") {
-            exercisesByMuscle.entries.flatMap { (m, exList) -> exList.map { m to it } }
-        } else {
-            exercisesByMuscle[selectedMuscleFilter].orEmpty().map { selectedMuscleFilter to it }
+    val filterOptions = remember { listOf("Utilisés", "Tous") + muscles }
+
+    val displayedEntries = remember(selectedFilter, records) {
+        when (selectedFilter) {
+            "Utilisés" -> records.entries
+                .filter { (_, rec) -> rec.usedCount > 0 || rec.maxWeightKg > 0.0 || rec.repsAtMax > 0 }
+                .sortedByDescending { (_, rec) -> rec.lastUpdatedMillis }
+                .map { (exercise, _) ->
+                    val muscle = muscleByExercise[exercise] ?: "Exercice"
+                    muscle to exercise
+                }
+            "Tous" -> exercisesByMuscle.entries.flatMap { (m, exList) -> exList.map { m to it } }
+            else -> exercisesByMuscle[selectedFilter].orEmpty().map { selectedFilter to it }
         }
     }
 
@@ -4332,14 +4388,14 @@ private fun RecordsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             filterOptions.forEach { filter ->
-                val selected = selectedMuscleFilter == filter
+                val selected = selectedFilter == filter
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = if (selected) GoldPill else CreamSurface,
                     border = BorderStroke(if (selected) 2.dp else 1.dp, InkBlack),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { selectedMuscleFilter = filter }
+                        .clickable { selectedFilter = filter }
                 ) {
                     Text(
                         text = filter,
@@ -4352,6 +4408,26 @@ private fun RecordsScreen(
             }
         }
 
+        if (displayedEntries.isEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = CreamSurface
+            ) {
+                Text(
+                    text = if (selectedFilter == "Utilisés") {
+                        "Aucun exercice utilisé pour l'instant. Les exercices et leurs poids max apparaîtront ici au fil de tes séances."
+                    } else {
+                        "Aucun exercice dans cette catégorie."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = InkBlack,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+
         displayedEntries.forEach { (muscle, exercise) ->
             val rec = records[exercise]
             val refWeight = if (isGainageExercise(exercise)) {
@@ -4361,6 +4437,8 @@ private fun RecordsScreen(
             }
             val maxWeight = rec?.maxWeightKg ?: 0.0
             val repsAtMax = rec?.repsAtMax ?: 0
+            val usedCount = rec?.usedCount ?: 0
+            val dateLabel = formatRecordDate(rec?.lastUpdatedMillis ?: 0L)
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -4383,8 +4461,13 @@ private fun RecordsScreen(
                                 fontWeight = FontWeight.Black,
                                 color = WhiteText
                             )
+                            val metaLine = buildList {
+                                add(muscle)
+                                if (usedCount > 0) add("×$usedCount")
+                                if (dateLabel.isNotBlank()) add("MAJ $dateLabel")
+                            }.joinToString(" • ")
                             Text(
-                                text = muscle,
+                                text = metaLine,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CreamSurface
                             )
@@ -4581,9 +4664,9 @@ private fun GuideScreen(
             titleColor = InkBlack,
             bodyColor = InkBlack.copy(alpha = 0.85f),
             items = listOf(
-                "Filtres par muscle" to "Affiche tous les exercices ou filtre sur un groupe musculaire.",
-                "Poids de référence & charge max" to "Pré-remplissent la séance en cours ; le bouton Modifier permet de saisir manuellement la référence, la charge max et les répétitions/secondes.",
-                "Utiliser dans la séance" to "Charge directement l'exercice et ses valeurs par défaut sur l'écran principal."
+                "Filtre Utilisés (par défaut)" to "Affiche au fur et à mesure les exercices pratiqués, triés par dernière évolution avec compteur et date de MAJ.",
+                "Filtres Tous & par muscle" to "Permet de parcourir l'ensemble du catalogue ou de cibler un groupe musculaire.",
+                "Poids de référence & charge max" to "Pré-remplissent la séance en cours et évoluent automatiquement à chaque série ; Modifier permet un ajustement manuel."
             )
         )
 
