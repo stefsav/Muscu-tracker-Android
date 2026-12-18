@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -4780,44 +4781,39 @@ private fun ProfileScreen(
 
                     BoxWithConstraints(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
+                            .size(280.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(InkBlack)
                             .border(2.dp, GoldPill, RoundedCornerShape(16.dp))
                     ) {
-                        val boxDp = maxWidth
-                        val boxPx = with(density) { boxDp.toPx() }.coerceAtLeast(1f)
+                        val boxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                         LaunchedEffect(boxPx) { previewBoxPx = boxPx }
 
                         val srcW = cropSource.width.coerceAtLeast(1).toFloat()
                         val srcH = cropSource.height.coerceAtLeast(1).toFloat()
                         val baseScale = maxOf(boxPx / srcW, boxPx / srcH)
+                        val baseWdp = with(density) { (srcW * baseScale).toDp() }
+                        val baseHdp = with(density) { (srcH * baseScale).toDp() }
+
                         val scaledWpx = srcW * baseScale * zoom
                         val scaledHpx = srcH * baseScale * zoom
-
                         val maxPanX = ((scaledWpx - boxPx) / 2f).coerceAtLeast(0f)
                         val maxPanY = ((scaledHpx - boxPx) / 2f).coerceAtLeast(0f)
 
-                        val clampedOffset = Offset(
+                        val clampedPan = Offset(
                             x = panOffsetPx.x.coerceIn(-maxPanX, maxPanX),
                             y = panOffsetPx.y.coerceIn(-maxPanY, maxPanY)
                         )
 
-                        val scaledWDp = with(density) { scaledWpx.toDp() }
-                        val scaledHDp = with(density) { scaledHpx.toDp() }
-                        val offsetXDp = with(density) { clampedOffset.x.toDp() }
-                        val offsetYDp = with(density) { clampedOffset.y.toDp() }
-
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(cropSource, maxPanX, maxPanY) {
+                                .pointerInput(cropSource, zoom, boxPx) {
                                     detectTransformGestures { _, pan, gestureZoom, _ ->
                                         val nextZoom = (zoom * gestureZoom).coerceIn(1f, 6f)
-                                        val nextBase = maxOf(boxPx / srcW, boxPx / srcH) * nextZoom
-                                        val nextMaxX = ((srcW * nextBase - boxPx) / 2f).coerceAtLeast(0f)
-                                        val nextMaxY = ((srcH * nextBase - boxPx) / 2f).coerceAtLeast(0f)
+                                        val nextScale = maxOf(boxPx / srcW, boxPx / srcH) * nextZoom
+                                        val nextMaxX = ((srcW * nextScale - boxPx) / 2f).coerceAtLeast(0f)
+                                        val nextMaxY = ((srcH * nextScale - boxPx) / 2f).coerceAtLeast(0f)
                                         zoom = nextZoom
                                         panOffsetPx = Offset(
                                             x = (panOffsetPx.x + pan.x).coerceIn(-nextMaxX, nextMaxX),
@@ -4832,14 +4828,19 @@ private fun ProfileScreen(
                                 contentDescription = "Aperçu recadrage carré 1:1",
                                 contentScale = ContentScale.FillBounds,
                                 modifier = Modifier
-                                    .size(width = scaledWDp, height = scaledHDp)
-                                    .offset(x = offsetXDp, y = offsetYDp)
+                                    .size(width = baseWdp, height = baseHdp)
+                                    .graphicsLayer {
+                                        scaleX = zoom
+                                        scaleY = zoom
+                                        translationX = clampedPan.x
+                                        translationY = clampedPan.y
+                                    }
                             )
 
                             ComposeCanvas(modifier = Modifier.fillMaxSize()) {
                                 val d = size.minDimension
                                 drawCircle(
-                                    color = Color.White.copy(alpha = 0.55f),
+                                    color = Color.White.copy(alpha = 0.6f),
                                     radius = d * 0.46f,
                                     style = Stroke(
                                         width = 3f,
@@ -4881,38 +4882,28 @@ private fun ProfileScreen(
                         }
                     }
 
-                    Column(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            "Zoom : ${String.format(Locale.FRANCE, "%.1f", zoom)}× (pince ou curseur)",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = InkBlack
+                        CreamSelectorPill(
+                            text = "-",
+                            onClick = { zoom = (zoom - 0.5f).coerceIn(1f, 6f) },
+                            modifier = Modifier.width(56.dp).height(40.dp)
                         )
-                        Slider(
-                            value = zoom,
-                            onValueChange = { nextZoom ->
-                                zoom = nextZoom
-                                val nextBase = maxOf(
-                                    previewBoxPx / cropSource.width.coerceAtLeast(1),
-                                    previewBoxPx / cropSource.height.coerceAtLeast(1)
-                                ) * nextZoom
-                                val maxX = ((cropSource.width * nextBase - previewBoxPx) / 2f).coerceAtLeast(0f)
-                                val maxY = ((cropSource.height * nextBase - previewBoxPx) / 2f).coerceAtLeast(0f)
-                                panOffsetPx = Offset(
-                                    x = panOffsetPx.x.coerceIn(-maxX, maxX),
-                                    y = panOffsetPx.y.coerceIn(-maxY, maxY)
-                                )
-                            },
-                            valueRange = 1f..6f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = palette.innerSurface,
-                                activeTrackColor = GoldPill,
-                                inactiveTrackColor = CreamMuted
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            text = "Zoom : ${String.format(Locale.FRANCE, "%.1f", zoom)}×",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = InkBlack,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center
+                        )
+                        GoldPillButton(
+                            text = "+",
+                            onClick = { zoom = (zoom + 0.5f).coerceIn(1f, 6f) },
+                            modifier = Modifier.width(56.dp).height(40.dp)
                         )
                     }
 
