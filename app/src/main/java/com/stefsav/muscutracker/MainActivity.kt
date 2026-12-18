@@ -41,6 +41,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -138,6 +139,7 @@ private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_BLUE_THEME = "pref_blue_theme"
 private const val KEY_WIDGET_CHAT = "widget_recent_chat_json"
 private const val KEY_EXERCISE_RECORDS = "exercise_max_records_json"
+private const val KEY_EXERCISE_WEIGHT_USAGE = "exercise_weight_usage_json"
 private const val KEY_CALORIE_K = "profile_calorie_k"
 
 private var activeApkReceiver: BroadcastReceiver? = null
@@ -454,6 +456,80 @@ private fun formatWeightDisplay(weightText: String): String {
     } else {
         String.format(Locale.FRANCE, "%.1f", parsed)
     }
+}
+
+private fun loadExerciseWeightUsage(context: Context): Map<String, Map<String, Int>> {
+    return try {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_EXERCISE_WEIGHT_USAGE, "{}") ?: "{}"
+        val root = JSONObject(raw)
+        val result = mutableMapOf<String, Map<String, Int>>()
+        val exKeys = root.keys()
+        while (exKeys.hasNext()) {
+            val exName = exKeys.next()
+            val obj = root.optJSONObject(exName) ?: continue
+            val counts = mutableMapOf<String, Int>()
+            val wKeys = obj.keys()
+            while (wKeys.hasNext()) {
+                val wKey = wKeys.next()
+                counts[wKey] = obj.optInt(wKey, 0)
+            }
+            result[exName] = counts
+        }
+        result
+    } catch (_: Exception) {
+        emptyMap()
+    }
+}
+
+private fun saveExerciseWeightUsage(context: Context, usage: Map<String, Map<String, Int>>) {
+    try {
+        val root = JSONObject()
+        usage.forEach { (exName, counts) ->
+            val obj = JSONObject()
+            counts.forEach { (wKey, count) ->
+                obj.put(wKey, count)
+            }
+            root.put(exName, obj)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_EXERCISE_WEIGHT_USAGE, root.toString())
+            .apply()
+    } catch (_: Exception) {
+    }
+}
+
+private fun updateExerciseWeightUsage(
+    context: Context,
+    currentUsage: Map<String, Map<String, Int>>,
+    exercise: String,
+    weightKg: Double
+): Map<String, Map<String, Int>> {
+    if (exercise.isBlank() || isGainageExercise(exercise) || weightKg <= 0.0) return currentUsage
+    val key = formatWeightNumber(weightKg)
+    val exCounts = currentUsage[exercise].orEmpty().toMutableMap()
+    exCounts[key] = (exCounts[key] ?: 0) + 1
+    val nextUsage = currentUsage.toMutableMap().apply {
+        put(exercise, exCounts)
+    }
+    saveExerciseWeightUsage(context, nextUsage)
+    return nextUsage
+}
+
+private fun getMostUsedWeightForExercise(
+    usage: Map<String, Map<String, Int>>,
+    exercise: String
+): Double? {
+    val counts = usage[exercise] ?: return null
+    if (counts.isEmpty()) return null
+    val bestKey = counts.entries
+        .maxWithOrNull(
+            compareBy> { it.value }
+                .thenBy { it.key.toDoubleOrNull() ?: 0.0 }
+        )
+        ?.key ?: return null
+    return bestKey.toDoubleOrNull()
 }
 
 private fun loadCalorieK(context: Context): Double =
@@ -2577,6 +2653,7 @@ fun MuscuTrackerApp(
             var profile by remember { mutableStateOf(loadUserProfile(context)) }
             var profileConfigured by remember { mutableStateOf(isProfileConfigured(context)) }
             var exerciseRecords by remember { mutableStateOf(loadExerciseRecords(context)) }
+            var exerciseWeightUsage by remember { mutableStateOf(loadExerciseWeightUsage(context)) }
 
             LaunchedEffect(requestedScreen) {
                 if (!requestedScreen.isNullOrBlank()) {
@@ -2798,17 +2875,16 @@ fun MuscuTrackerApp(
                     return
                 }
 
+                val mostUsedWeight = getMostUsedWeightForExercise(exerciseWeightUsage, exercise)
                 val rec = exerciseRecords[exercise]
-                if (rec != null) {
-                    if (rec.maxWeightKg > 0.0) {
-                        weightText = formatWeightNumber(rec.maxWeightKg)
-                    }
-                    val targetVal = fallbackValue ?: if (rec.lastReps > 0) rec.lastReps else rec.repsAtMax
-                    if (targetVal > 0) {
-                        repsText = targetVal.toString()
-                    }
-                } else if (fallbackValue != null) {
-                    repsText = fallbackValue.toString()
+                val refWeight = mostUsedWeight ?: rec?.maxWeightKg?.takeIf { it > 0.0 }
+                if (refWeight != null) {
+                    weightText = formatWeightNumber(refWeight)
+                }
+
+                val targetVal = fallbackValue ?: rec?.let { if (it.lastReps > 0) it.lastReps else it.repsAtMax }
+                if (targetVal != null && targetVal > 0) {
+                    repsText = targetVal.toString()
                 }
             }
 
@@ -2927,6 +3003,12 @@ fun MuscuTrackerApp(
                         currentMap = exerciseRecords,
                         exercise = exName,
                         reps = reps,
+                        weightKg = weight
+                    )
+                    exerciseWeightUsage = updateExerciseWeightUsage(
+                        context = context,
+                        currentUsage = exerciseWeightUsage,
+                        exercise = exName,
                         weightKg = weight
                     )
 
@@ -3895,10 +3977,17 @@ fun MuscuTrackerApp(
                                         }
                                     }
 
+                                    val mostUsedWeight = getMostUsedWeightForExercise(exerciseWeightUsage, selectedExercise)
                                     val currentRecord = exerciseRecords[selectedExercise]
-                                    if (currentRecord != null && currentRecord.maxWeightKg > 0.0) {
+                                    if (mostUsedWeight != null || (currentRecord != null && currentRecord.maxWeightKg > 0.0)) {
+                                        val refTxt = mostUsedWeight?.let {
+                                            "Réf. habituelle : ${formatWeightDisplay(it.toString())} kg"
+                                        }
+                                        val recTxt = currentRecord?.takeIf { it.maxWeightKg > 0.0 }?.let {
+                                            "Max : ${formatWeightDisplay(it.maxWeightKg.toString())} kg × ${formatMetricLabel(selectedExercise, it.repsAtMax)}"
+                                        }
                                         Text(
-                                            text = "Record $selectedExercise : ${formatWeightDisplay(currentRecord.maxWeightKg.toString())} kg × ${formatMetricLabel(selectedExercise, currentRecord.repsAtMax)} (dernière : ${formatMetricLabel(selectedExercise, currentRecord.lastReps)})",
+                                            text = listOfNotNull(refTxt, recTxt).joinToString(" • "),
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.Bold,
                                             color = GoldPill
@@ -4148,7 +4237,7 @@ private fun GuideScreen(
                     color = CreamSurface
                 )
                 Text(
-                    "• Profil : renseigne poids, taille, âge et photo (prise ou import + recadrage 1:1) pour affiner l'estimation calorique et l'image partagée.",
+                    "• Profil : renseigne poids, taille, âge et photo (prise ou import + recadrage carré 1:1) pour affiner l'estimation calorique et l'image partagée.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = CreamSurface
                 )
@@ -4221,6 +4310,16 @@ private fun ProfileScreen(
         }
     }
 
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingCameraUri?.let { cameraLauncher.launch(it) }
+        } else {
+            Toast.makeText(context, "Permission caméra refusée", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun launchCameraCapture() {
         try {
             val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
@@ -4231,9 +4330,23 @@ private fun ProfileScreen(
                 photoFile
             )
             pendingCameraUri = uri
-            cameraLauncher.launch(uri)
-        } catch (_: Exception) {
-            Toast.makeText(context, "Impossible d'ouvrir l'appareil photo", Toast.LENGTH_SHORT).show()
+
+            val hasCameraPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (hasCameraPerm) {
+                cameraLauncher.launch(uri)
+            } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(
+                context,
+                "Caméra : ${e.javaClass.simpleName} (${e.message})",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -4249,7 +4362,7 @@ private fun ProfileScreen(
             containerColor = CreamSurface,
             title = {
                 Text(
-                    "Recadrer en 1:1",
+                    "Recadrer en carré (1:1)",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Black,
                     color = InkBlack
@@ -4263,8 +4376,9 @@ private fun ProfileScreen(
                     BoxWithConstraints(
                         modifier = Modifier
                             .size(240.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(InkBlack)
+                            .border(2.dp, GoldPill, RoundedCornerShape(16.dp))
                     ) {
                         val boxDp = maxWidth
                         val boxPx = with(density) { boxDp.toPx() }.coerceAtLeast(1f)
@@ -4303,7 +4417,7 @@ private fun ProfileScreen(
                         ) {
                             Image(
                                 bitmap = imageBitmap,
-                                contentDescription = "Aperçu recadrage 1:1",
+                                contentDescription = "Aperçu recadrage carré 1:1",
                                 contentScale = ContentScale.FillBounds,
                                 modifier = Modifier
                                     .size(width = scaledWDp, height = scaledHDp)
@@ -4342,7 +4456,7 @@ private fun ProfileScreen(
                     }
 
                     Text(
-                        "Coupe 1:1 sans déformation • Glisse et zoome",
+                        "Cadre carré 1:1 sans déformation • Glisse et zoome",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
                         color = InkBlack
@@ -4351,7 +4465,10 @@ private fun ProfileScreen(
                     Slider(
                         value = zoom,
                         onValueChange = { zoom = it },
-                        valueRange = 1f..3f
+                        valueRange = 1f..6f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp)
                     )
                 }
             },
