@@ -446,6 +446,76 @@ private val lowerBodyProgram: List<ProgramStep> = listOf(
     ProgramStep("Abdominaux", 15, 3)
 )
 
+private data class HomeAbsExercise(
+    val name: String,
+    val isTimedSeconds: Boolean,
+    val defaultTarget: Int,
+    val defaultWeightKg: Double = 0.0,
+    val restAfterSec: Int = 30,
+    val tip: String
+)
+
+private const val HOME_ABS_TOTAL_ROUNDS = 3
+
+private val homeAbsProgram: List<HomeAbsExercise> = listOf(
+    HomeAbsExercise(
+        name = "Roulage abdominaux à genoux",
+        isTimedSeconds = false,
+        defaultTarget = 10,
+        defaultWeightKg = 0.0,
+        restAfterSec = 30,
+        tip = "Ab wheel à genoux, bassin gainé, sans creuser les lombaires."
+    ),
+    HomeAbsExercise(
+        name = "Planche",
+        isTimedSeconds = true,
+        defaultTarget = 60,
+        defaultWeightKg = 0.0,
+        restAfterSec = 30,
+        tip = "Gainage ventral 1:00, alignement tête-dos-talons."
+    ),
+    HomeAbsExercise(
+        name = "Planche latérale avec mouvement du bras (Droite)",
+        isTimedSeconds = false,
+        defaultTarget = 10,
+        defaultWeightKg = 0.0,
+        restAfterSec = 5,
+        tip = "Côté droit • 10 mouvements de bras contrôlés (transition courte 5 s)."
+    ),
+    HomeAbsExercise(
+        name = "Planche latérale avec mouvement du bras (Gauche)",
+        isTimedSeconds = false,
+        defaultTarget = 10,
+        defaultWeightKg = 0.0,
+        restAfterSec = 30,
+        tip = "Côté gauche • 10 mouvements de bras contrôlés."
+    ),
+    HomeAbsExercise(
+        name = "Crunch bicyclette",
+        isTimedSeconds = false,
+        defaultTarget = 40,
+        defaultWeightKg = 0.0,
+        restAfterSec = 30,
+        tip = "Rythme maîtrisé, rotation complète sans tirer sur la nuque."
+    ),
+    HomeAbsExercise(
+        name = "Relevé de jambes allongé",
+        isTimedSeconds = false,
+        defaultTarget = 20,
+        defaultWeightKg = 0.0,
+        restAfterSec = 30,
+        tip = "Bas du dos collé au sol à la montée comme à la descente."
+    ),
+    HomeAbsExercise(
+        name = "Rotations russes pieds levés avec poids",
+        isTimedSeconds = false,
+        defaultTarget = 30,
+        defaultWeightKg = 7.5,
+        restAfterSec = 30,
+        tip = "Pieds décollés, charge de référence 7,5 kg."
+    )
+)
+
 private val muscles = exercisesByMuscle.keys.toList()
 private val repOptions = (1..30).map { it.toString() }
 private val plankDurationOptions = listOf("15", "20", "30", "45", "60", "75", "90", "120")
@@ -3244,6 +3314,14 @@ fun MuscuTrackerApp(
                                 }
                             )
                             NavigationDrawerItem(
+                                label = { Text("Programme abdos maison", fontWeight = FontWeight.Bold, color = InkBlack) },
+                                selected = currentScreen == "abs_program",
+                                onClick = {
+                                    currentScreen = "abs_program"
+                                    scope.launch { drawerState.close() }
+                                }
+                            )
+                            NavigationDrawerItem(
                                 label = { Text("Profil", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "profile",
                                 onClick = {
@@ -3416,6 +3494,60 @@ fun MuscuTrackerApp(
                                 applyExerciseDefaults(exercise)
                                 persistCurrentState()
                                 currentScreen = "workout"
+                            },
+                            onBackToWorkout = { currentScreen = "workout" }
+                        )
+                    }
+
+                    "abs_program" -> {
+                        HomeAbsProgramScreen(
+                            palette = palette,
+                            onLogAbsSet = { exName, targetValue, weightKg, nowMillis ->
+                                if (startTime == null) {
+                                    startTime = currentTimeString()
+                                    startMillis = nowMillis
+                                    endTime = "En cours"
+                                }
+                                val restBeforeThisSet = lastCompletedRestSec
+                                    ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+                                lastSetMillis = nowMillis
+                                lastCompletedRestSec = null
+
+                                sets.add(
+                                    SetEntry(
+                                        muscle = "Abdominaux",
+                                        exercise = exName,
+                                        reps = targetValue,
+                                        weightKg = weightKg,
+                                        restSeconds = restBeforeThisSet,
+                                        timeStr = currentShortTimeString(),
+                                        timeMillis = nowMillis
+                                    )
+                                )
+                                exerciseRecords = updateExerciseRecord(
+                                    context = context,
+                                    currentMap = exerciseRecords,
+                                    exercise = exName,
+                                    reps = targetValue,
+                                    weightKg = weightKg,
+                                    timestampMillis = nowMillis
+                                )
+                                if (weightKg > 0.0) {
+                                    exerciseWeightUsage = updateExerciseWeightUsage(
+                                        context = context,
+                                        currentUsage = exerciseWeightUsage,
+                                        exercise = exName,
+                                        weightKg = weightKg
+                                    )
+                                }
+                                persistCurrentState()
+                                WorkoutForegroundService.startOrUpdate(
+                                    context,
+                                    sets.size,
+                                    sets.sumOf { it.reps * it.weightKg }
+                                )
+                                TodaySessionsWidgetUpdater.refresh(context)
+                                Toast.makeText(context, "Ajouté : $exName ($targetValue)", Toast.LENGTH_SHORT).show()
                             },
                             onBackToWorkout = { currentScreen = "workout" }
                         )
@@ -4579,6 +4711,308 @@ private fun RecordsScreen(
 }
 
 @Composable
+private fun HomeAbsProgramScreen(
+    palette: AppPalette,
+    onLogAbsSet: (exercise: String, targetValue: Int, weightKg: Double, timestampMillis: Long) -> Unit,
+    onBackToWorkout: () -> Unit
+) {
+    var roundIndex by remember { mutableIntStateOf(1) }
+    var stepIndex by remember { mutableIntStateOf(0) }
+    var customTarget by remember { mutableIntStateOf(homeAbsProgram.first().defaultTarget) }
+    var customWeightKg by remember { mutableDoubleStateOf(homeAbsProgram.first().defaultWeightKg) }
+    var isRunning by remember { mutableStateOf(false) }
+    var elapsedSec by remember { mutableIntStateOf(0) }
+    var restRemainingSec by remember { mutableIntStateOf(0) }
+    var completedSetsCount by remember { mutableIntStateOf(0) }
+
+    val exercise = homeAbsProgram[stepIndex % homeAbsProgram.size]
+
+    LaunchedEffect(stepIndex, roundIndex) {
+        val item = homeAbsProgram[stepIndex % homeAbsProgram.size]
+        customTarget = item.defaultTarget
+        customWeightKg = item.defaultWeightKg
+        isRunning = false
+        elapsedSec = 0
+        restRemainingSec = 0
+    }
+
+    fun advanceStepAfterValidation() {
+        if (stepIndex + 1 < homeAbsProgram.size) {
+            stepIndex += 1
+        } else if (roundIndex < HOME_ABS_TOTAL_ROUNDS) {
+            roundIndex += 1
+            stepIndex = 0
+        } else {
+            roundIndex = 1
+            stepIndex = 0
+        }
+    }
+
+    LaunchedEffect(isRunning, exercise.isTimedSeconds, customTarget) {
+        if (!isRunning) return@LaunchedEffect
+        while (isRunning) {
+            delay(1000L)
+            elapsedSec += 1
+            if (exercise.isTimedSeconds && elapsedSec >= customTarget) {
+                isRunning = false
+                playGongSound(GongCue.PLANK_DONE)
+                onLogAbsSet(exercise.name, customTarget, customWeightKg, System.currentTimeMillis())
+                completedSetsCount += 1
+                restRemainingSec = exercise.restAfterSec
+                advanceStepAfterValidation()
+            }
+        }
+    }
+
+    LaunchedEffect(restRemainingSec) {
+        if (restRemainingSec <= 0) return@LaunchedEffect
+        while (restRemainingSec > 0) {
+            delay(1000L)
+            restRemainingSec -= 1
+        }
+        playGongSound(GongCue.START_SET)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            "Programme abdos maison",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Black,
+            color = WhiteText
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            homeAbsProgram.forEachIndexed { idx, item ->
+                val selected = idx == stepIndex
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) GoldPill else CreamSurface,
+                    border = BorderStroke(if (selected) 2.dp else 1.dp, InkBlack),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            stepIndex = idx
+                            restRemainingSec = 0
+                            isRunning = false
+                            elapsedSec = 0
+                        }
+                ) {
+                    Text(
+                        text = "${idx + 1}. ${item.name}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Black,
+                        color = InkBlack,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = palette.cardSurface
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = exercise.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                    color = WhiteText
+                )
+                Text(
+                    text = "Tour $roundIndex/$HOME_ABS_TOTAL_ROUNDS • Exercice ${stepIndex + 1}/${homeAbsProgram.size} • $completedSetsCount validée(s)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = GoldPill
+                )
+                Text(
+                    text = exercise.tip,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CreamSurface
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CreamSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (restRemainingSec > 0) {
+                                "Repos (${exercise.restAfterSec}s prévus)"
+                            } else {
+                                "Chrono"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = InkBlack
+                        )
+                        Text(
+                            text = if (restRemainingSec > 0) {
+                                formatSeconds(restRemainingSec)
+                            } else {
+                                formatSeconds(elapsedSec)
+                            },
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Black,
+                            color = if (restRemainingSec > 0) ActionRed else InkBlack
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.innerSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (exercise.isTimedSeconds) {
+                                "Objectif : ${customTarget}s"
+                            } else {
+                                "Répétitions : $customTarget rép."
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = WhiteText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(-5, -1, 1, 5, 10).forEach { delta ->
+                                val label = if (delta > 0) "+$delta" else "$delta"
+                                val isBonus = delta >= 5
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isBonus) GoldPill else CreamSurface,
+                                    border = BorderStroke(1.5.dp, InkBlack),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            val minVal = if (exercise.isTimedSeconds) 10 else 1
+                                            customTarget = (customTarget + delta).coerceIn(minVal, 300)
+                                        }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Black,
+                                            color = InkBlack
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!exercise.isTimedSeconds) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CreamSelectorPill(
+                            text = "-2,5 kg",
+                            onClick = { customWeightKg = (customWeightKg - 2.5).coerceAtLeast(0.0) },
+                            modifier = Modifier.weight(1f).height(40.dp)
+                        )
+                        Text(
+                            text = "Charge : ${formatWeightDisplay(customWeightKg.toString())} kg",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = WhiteText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1.2f)
+                        )
+                        GoldPillButton(
+                            text = "+2,5 kg",
+                            onClick = { customWeightKg = (customWeightKg + 2.5).coerceAtMost(150.0) },
+                            modifier = Modifier.weight(1f).height(40.dp)
+                        )
+                    }
+                }
+
+                if (!isRunning) {
+                    GreenPillButton(
+                        text = "Démarrer la série",
+                        onClick = {
+                            restRemainingSec = 0
+                            elapsedSec = 0
+                            isRunning = true
+                            playGongSound(GongCue.START_SET)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    RedPillButton(
+                        text = "Valider la série",
+                        onClick = {
+                            isRunning = false
+                            playGongSound(GongCue.END_SET)
+                            onLogAbsSet(exercise.name, customTarget, customWeightKg, System.currentTimeMillis())
+                            completedSetsCount += 1
+                            restRemainingSec = exercise.restAfterSec
+                            advanceStepAfterValidation()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                GoldPillButton(
+                    text = "Ajouter série bonus ($customTarget ${if (exercise.isTimedSeconds) "s" else "rép."})",
+                    onClick = {
+                        val now = System.currentTimeMillis()
+                        playGongSound(GongCue.END_SET)
+                        onLogAbsSet(exercise.name, customTarget, customWeightKg, now)
+                        completedSetsCount += 1
+                        restRemainingSec = exercise.restAfterSec
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        CreamSelectorPill(
+            text = "Retour à la séance",
+            onClick = onBackToWorkout,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
 private fun GuideScreen(
     palette: AppPalette,
     onBackToWorkout: () -> Unit
@@ -4663,7 +5097,8 @@ private fun GuideScreen(
             bodyColor = CreamSurface,
             items = listOf(
                 "Séance libre" to "Choix manuel du muscle et de l'exercice sans contrainte d'enchaînement.",
-                "Haut / Bas du corps" to "Propose l'enchaînement guidé, le compteur de séries restantes, les boutons - / + pour ajuster le nombre de séries cibles et Suivant →."
+                "Haut / Bas du corps" to "Propose l'enchaînement guidé, le compteur de séries restantes, les boutons - / + pour ajuster le nombre de séries cibles et Suivant →.",
+                "Programme abdos maison" to "Circuit de 7 exercices sur 3 tours avec ajustement rapide des répétitions/secondes, charge optionnelle et série bonus."
             )
         )
 
