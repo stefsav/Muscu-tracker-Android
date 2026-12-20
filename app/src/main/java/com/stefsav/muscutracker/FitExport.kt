@@ -20,6 +20,7 @@ import com.garmin.fit.Sport
 import com.garmin.fit.SubSport
 import java.io.File
 import java.util.Date
+import java.util.Locale
 import com.garmin.fit.File as FitFileType
 
 private const val MS_PER_REP = 3000L
@@ -70,34 +71,61 @@ fun estimateWorkoutCalories(
     return totalKcal.toInt().coerceAtLeast(1)
 }
 
-private fun isPlankExercise(exercise: String): Boolean =
-    exercise.trim().equals("Gainage", ignoreCase = true)
+private fun isPlankExercise(exercise: String): Boolean {
+    val normalized = exercise.trim().lowercase(Locale.FRANCE)
+    return normalized == "gainage" || normalized == "planche"
+}
 
-private fun fitCategory(exercise: String): Int = when (exercise) {
-    "Squat barre", "Presse à cuisses" -> ExerciseCategory.SQUAT
-    "Fentes avant", "Fentes arrière" -> ExerciseCategory.LUNGE
-    "Leg curl allongé", "Leg curl assis" -> ExerciseCategory.LEG_CURL
-    "Soulevé de terre jambes tendues" -> ExerciseCategory.DEADLIFT
-    "Hip thrust", "Kickback poulie" -> ExerciseCategory.HIP_RAISE
-    "Presse inclinée pieds hauts" -> ExerciseCategory.SQUAT
-    "Mollets debout", "Mollets assis", "Mollets à la presse" -> ExerciseCategory.CALF_RAISE
-    "Développé couché", "Développé incliné haltères", "Développé machine" -> ExerciseCategory.BENCH_PRESS
-    "Écarté / Peck deck", "Oiseau / arrière d'épaule" -> ExerciseCategory.FLYE
-    "Tirage vertical", "Pull-over poulie" -> ExerciseCategory.PULL_UP
-    "Rowing barre / haltère", "Tirage horizontal", "Face pull" -> ExerciseCategory.ROW
-    "Développé militaire" -> ExerciseCategory.SHOULDER_PRESS
-    "Élévations latérales" -> ExerciseCategory.LATERAL_RAISE
-    "Curl barre", "Curl haltères alterné", "Curl marteau", "Curl pupitre / poulie" -> ExerciseCategory.CURL
-    "Extension poulie haute", "Barre au front", "Dips" -> ExerciseCategory.TRICEPS_EXTENSION
-    "Développé couché prise serrée" -> ExerciseCategory.BENCH_PRESS
-    "Crunch machine / sol" -> ExerciseCategory.CRUNCH
-    "Relevé de jambes" -> ExerciseCategory.LEG_RAISE
-    "Gainage" -> ExerciseCategory.PLANK
-    "Russian twist" -> ExerciseCategory.CORE
-    else -> ExerciseCategory.UNKNOWN
+private fun fitCategory(exercise: String): Int {
+    val normalized = exercise.trim().lowercase(Locale.FRANCE)
+    if (normalized.startsWith("planche latérale")) return ExerciseCategory.PLANK
+    if (normalized.startsWith("roulage abdominaux")) return ExerciseCategory.AB_WHEEL
+    if (normalized.startsWith("rotations russes")) return ExerciseCategory.CORE
+    if (normalized.startsWith("crunch bicyclette")) return ExerciseCategory.CRUNCH
+    if (normalized.startsWith("relevé de jambes")) return ExerciseCategory.LEG_RAISE
+
+    return when (exercise) {
+        "Squat barre", "Presse à cuisses" -> ExerciseCategory.SQUAT
+        "Fentes avant", "Fentes arrière" -> ExerciseCategory.LUNGE
+        "Leg curl allongé", "Leg curl assis" -> ExerciseCategory.LEG_CURL
+        "Soulevé de terre jambes tendues" -> ExerciseCategory.DEADLIFT
+        "Hip thrust", "Kickback poulie" -> ExerciseCategory.HIP_RAISE
+        "Presse inclinée pieds hauts" -> ExerciseCategory.SQUAT
+        "Mollets debout", "Mollets assis", "Mollets à la presse" -> ExerciseCategory.CALF_RAISE
+        "Développé couché", "Développé incliné haltères", "Développé machine" -> ExerciseCategory.BENCH_PRESS
+        "Écarté / Peck deck", "Oiseau / arrière d'épaule" -> ExerciseCategory.FLYE
+        "Tirage vertical", "Pull-over poulie" -> ExerciseCategory.PULL_UP
+        "Rowing barre / haltère", "Tirage horizontal", "Face pull" -> ExerciseCategory.ROW
+        "Développé militaire" -> ExerciseCategory.SHOULDER_PRESS
+        "Élévations latérales" -> ExerciseCategory.LATERAL_RAISE
+        "Curl barre", "Curl haltères alterné", "Curl marteau", "Curl pupitre / poulie" -> ExerciseCategory.CURL
+        "Extension poulie haute", "Barre au front", "Dips" -> ExerciseCategory.TRICEPS_EXTENSION
+        "Développé couché prise serrée" -> ExerciseCategory.BENCH_PRESS
+        "Crunch machine / sol" -> ExerciseCategory.CRUNCH
+        "Relevé de jambes" -> ExerciseCategory.LEG_RAISE
+        "Gainage", "Planche" -> ExerciseCategory.PLANK
+        "Russian twist" -> ExerciseCategory.CORE
+        else -> ExerciseCategory.UNKNOWN
+    }
 }
 
 private fun fitTime(millis: Long) = DateTime(Date(millis))
+
+fun buildWorkoutReadableSummary(
+    sets: List<SetEntry>,
+    sessionName: String = "Séance Muscu"
+): String {
+    val ordered = sets.sortedBy { it.timeMillis }
+    return buildString {
+        appendLine("=== $sessionName ===")
+        ordered.forEachIndexed { i, s ->
+            val unit = if (isPlankExercise(s.exercise)) "s" else "rép."
+            val restStr = s.restSeconds?.let { "${it}s" } ?: "auto"
+            val chargeStr = String.format(Locale.FRANCE, "%.1f", s.weightKg)
+            appendLine("#${i + 1} | ${s.exercise} (${s.muscle}) | ${s.reps} $unit | ${chargeStr} kg | repos: $restStr | ${s.timeStr}")
+        }
+    }
+}
 
 fun buildWorkoutFit(
     context: Context,
@@ -110,14 +138,12 @@ fun buildWorkoutFit(
     val orderedSets = sets.sortedBy { it.timeMillis }
     val firstSet = orderedSets.first()
     val firstDurationMs = if (isPlankExercise(firstSet.exercise)) {
-        firstSet.reps * 1000L
+        firstSet.reps.coerceAtLeast(1) * 1000L
     } else {
-        firstSet.reps * MS_PER_REP
+        firstSet.reps.coerceAtLeast(1) * MS_PER_REP
     }
 
     val start = firstSet.timeMillis - firstDurationMs
-    val end = maxOf(start + 1000L, orderedSets.last().timeMillis)
-    val totalSeconds = maxOf(1f, (end - start) / 1000f)
     val estimatedCalories = estimateWorkoutCalories(orderedSets, profile, calorieK)
 
     val tmp = File(context.cacheDir, "export.fit")
@@ -138,32 +164,44 @@ fun buildWorkoutFit(
     })
 
     var index = 0
-    var previousEnd = start
-    orderedSets.forEach { set ->
+    var cursorMillis = start
+    var totalRestSec = 0
+    var totalActiveSec = 0
+
+    orderedSets.forEachIndexed { idx, set ->
         val isPlank = isPlankExercise(set.exercise)
-        val activeDurationMs = if (isPlank) {
-            set.reps.coerceAtLeast(1) * 1000L
+        val activeSec = if (isPlank) {
+            set.reps.coerceAtLeast(1)
         } else {
-            set.reps.coerceAtLeast(1) * MS_PER_REP
-        }
-        val setStart = maxOf(previousEnd, set.timeMillis - activeDurationMs)
-        val setEnd = maxOf(setStart + 1000L, set.timeMillis)
-
-        if (setStart > previousEnd) {
-            encoder.write(SetMesg().apply {
-                setMessageIndex(index++)
-                setTimestamp(fitTime(setStart))
-                setStartTime(fitTime(previousEnd))
-                setDuration(maxOf(1f, (setStart - previousEnd) / 1000f))
-                setSetType(SetType.REST)
-            })
+            (set.reps.coerceAtLeast(1) * (MS_PER_REP / 1000.0)).toInt().coerceAtLeast(1)
         }
 
+        // Repos explicite (auto ou modifié dans HomeAbsProgramScreen) à partir de la 2e série
+        if (idx > 0) {
+            val restSec = (set.restSeconds ?: ((set.timeMillis - cursorMillis) / 1000L).toInt().coerceAtLeast(0))
+                .coerceAtLeast(0)
+            if (restSec > 0) {
+                val restStart = cursorMillis
+                val restEnd = restStart + restSec * 1000L
+                encoder.write(SetMesg().apply {
+                    setMessageIndex(index++)
+                    setTimestamp(fitTime(restEnd))
+                    setStartTime(fitTime(restStart))
+                    setDuration(restSec.toFloat())
+                    setSetType(SetType.REST)
+                })
+                cursorMillis = restEnd
+                totalRestSec += restSec
+            }
+        }
+
+        val setStart = cursorMillis
+        val setEnd = setStart + activeSec * 1000L
         encoder.write(SetMesg().apply {
             setMessageIndex(index++)
             setTimestamp(fitTime(setEnd))
             setStartTime(fitTime(setStart))
-            setDuration(maxOf(1f, (setEnd - setStart) / 1000f))
+            setDuration(activeSec.toFloat())
             setSetType(SetType.ACTIVE)
             if (!isPlank) {
                 setRepetitions(set.reps)
@@ -172,8 +210,12 @@ fun buildWorkoutFit(
             setCategory(0, fitCategory(set.exercise))
         })
 
-        previousEnd = setEnd
+        cursorMillis = setEnd
+        totalActiveSec += activeSec
     }
+
+    val end = maxOf(start + 1000L, cursorMillis)
+    val totalSeconds = maxOf(1f, (end - start) / 1000f)
 
     encoder.write(EventMesg().apply {
         setTimestamp(fitTime(end))
@@ -186,7 +228,7 @@ fun buildWorkoutFit(
         setTimestamp(fitTime(end))
         setStartTime(fitTime(start))
         setTotalElapsedTime(totalSeconds)
-        setTotalTimerTime(totalSeconds)
+        setTotalTimerTime(totalActiveSec.toFloat().coerceAtLeast(1f))
         setTotalCalories(estimatedCalories)
     })
 
@@ -195,7 +237,7 @@ fun buildWorkoutFit(
         setTimestamp(fitTime(end))
         setStartTime(fitTime(start))
         setTotalElapsedTime(totalSeconds)
-        setTotalTimerTime(totalSeconds)
+        setTotalTimerTime((totalActiveSec + totalRestSec).toFloat().coerceAtLeast(1f))
         setTotalCalories(estimatedCalories)
         setSport(Sport.TRAINING)
         setSubSport(SubSport.STRENGTH_TRAINING)
@@ -205,7 +247,7 @@ fun buildWorkoutFit(
 
     encoder.write(ActivityMesg().apply {
         setTimestamp(fitTime(end))
-        setTotalTimerTime(totalSeconds)
+        setTotalTimerTime((totalActiveSec + totalRestSec).toFloat().coerceAtLeast(1f))
         setNumSessions(1)
         setType(Activity.MANUAL)
         setEvent(Event.ACTIVITY)
