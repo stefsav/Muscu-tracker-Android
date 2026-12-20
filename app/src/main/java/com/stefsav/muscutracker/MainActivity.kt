@@ -466,55 +466,7 @@ private val homeAbsProgram: List<HomeAbsExercise> = listOf(
     HomeAbsExercise("Relevé de jambes allongé", false, 20, 0.0, 30, "Bas du dos collé au sol à la montée comme à la descente."),
     HomeAbsExercise("Rotations russes pieds levés avec poids", false, 30, 7.5, 30, "Pieds décollés, charge de référence 7,5 kg.")
 ),
-    HomeAbsExercise(
-        name = "Planche",
-        isTimedSeconds = true,
-        defaultTarget = 60,
-        defaultWeightKg = 0.0,
-        restAfterSec = 30,
-        tip = "Gainage ventral 1:00, alignement tête-dos-talons."
-    ),
-    HomeAbsExercise(
-        name = "Planche latérale avec mouvement du bras (Droite)",
-        isTimedSeconds = false,
-        defaultTarget = 10,
-        defaultWeightKg = 0.0,
-        restAfterSec = 5,
-        tip = "Côté droit • 10 mouvements de bras contrôlés (transition courte 5 s)."
-    ),
-    HomeAbsExercise(
-        name = "Planche latérale avec mouvement du bras (Gauche)",
-        isTimedSeconds = false,
-        defaultTarget = 10,
-        defaultWeightKg = 0.0,
-        restAfterSec = 30,
-        tip = "Côté gauche • 10 mouvements de bras contrôlés."
-    ),
-    HomeAbsExercise(
-        name = "Crunch bicyclette",
-        isTimedSeconds = false,
-        defaultTarget = 40,
-        defaultWeightKg = 0.0,
-        restAfterSec = 30,
-        tip = "Rythme maîtrisé, rotation complète sans tirer sur la nuque."
-    ),
-    HomeAbsExercise(
-        name = "Relevé de jambes allongé",
-        isTimedSeconds = false,
-        defaultTarget = 20,
-        defaultWeightKg = 0.0,
-        restAfterSec = 30,
-        tip = "Bas du dos collé au sol à la montée comme à la descente."
-    ),
-    HomeAbsExercise(
-        name = "Rotations russes pieds levés avec poids",
-        isTimedSeconds = false,
-        defaultTarget = 30,
-        defaultWeightKg = 7.5,
-        restAfterSec = 30,
-        tip = "Pieds décollés, charge de référence 7,5 kg."
-    )
-)
+
 
 private val muscles = exercisesByMuscle.keys.toList()
 private val repOptions = (1..30).map { it.toString() }
