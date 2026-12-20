@@ -465,7 +465,7 @@ private val homeAbsProgram: List<HomeAbsExercise> = listOf(
     HomeAbsExercise("Crunch bicyclette", false, 40, 0.0, 30, "Rythme maîtrisé, rotation complète sans tirer sur la nuque."),
     HomeAbsExercise("Relevé de jambes allongé", false, 20, 0.0, 30, "Bas du dos collé au sol à la montée comme à la descente."),
     HomeAbsExercise("Rotations russes pieds levés avec poids", false, 30, 7.5, 30, "Pieds décollés, charge de référence 7,5 kg.")
-),
+)
 
 
 private val muscles = exercisesByMuscle.keys.toList()
@@ -1981,8 +1981,7 @@ private fun createDiplomaStoryBitmap(
 
     return bmp
 }
-private fun createDiplomaFeedBitmap(...)
-private fun createWorkoutShareBitmap(
+private fun createDiplomaFeedBitmap(
     context: Context,
     format: ShareFormat,
     sessionName: String,
