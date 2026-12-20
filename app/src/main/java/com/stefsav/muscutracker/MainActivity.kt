@@ -458,14 +458,14 @@ private data class HomeAbsExercise(
 private const val HOME_ABS_TOTAL_ROUNDS = 3
 
 private val homeAbsProgram: List<HomeAbsExercise> = listOf(
-    HomeAbsExercise(
-        name = "Roulage abdominaux à genoux",
-        isTimedSeconds = false,
-        defaultTarget = 10,
-        defaultWeightKg = 0.0,
-        restAfterSec = 30,
-        tip = "Ab wheel à genoux, bassin gainé, sans creuser les lombaires."
-    ),
+    HomeAbsExercise("Roulage abdominaux à genoux", false, 10, 0.0, 30, "Ab wheel à genoux, bassin gainé, sans creuser les lombaires."),
+    HomeAbsExercise("Planche", true, 60, 0.0, 30, "Gainage ventral 1:00, alignement tête-dos-talons."),
+    HomeAbsExercise("Planche latérale avec mouvement du bras (Droite)", false, 10, 0.0, 5, "Côté droit • 10 mouvements de bras contrôlés (transition courte 5 s)."),
+    HomeAbsExercise("Planche latérale avec mouvement du bras (Gauche)", false, 10, 0.0, 30, "Côté gauche • 10 mouvements de bras contrôlés."),
+    HomeAbsExercise("Crunch bicyclette", false, 40, 0.0, 30, "Rythme maîtrisé, rotation complète sans tirer sur la nuque."),
+    HomeAbsExercise("Relevé de jambes allongé", false, 20, 0.0, 30, "Bas du dos collé au sol à la montée comme à la descente."),
+    HomeAbsExercise("Rotations russes pieds levés avec poids", false, 30, 7.5, 30, "Pieds décollés, charge de référence 7,5 kg.")
+),
     HomeAbsExercise(
         name = "Planche",
         isTimedSeconds = true,
@@ -3321,6 +3321,7 @@ fun MuscuTrackerApp(
                                     scope.launch { drawerState.close() }
                                 }
                             )
+
                             NavigationDrawerItem(
                                 label = { Text("Profil", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "profile",
@@ -3502,56 +3503,54 @@ fun MuscuTrackerApp(
                     "abs_program" -> {
                         HomeAbsProgramScreen(
                             palette = palette,
-                            onLogAbsSet = { exName, targetValue, weightKg, nowMillis ->
+                            onLogAbsSet = { exName, targetValue, weightKg, restSec, nowMillis ->
                                 if (startTime == null) {
                                     startTime = currentTimeString()
                                     startMillis = nowMillis
                                     endTime = "En cours"
                                 }
-                                val restBeforeThisSet = lastCompletedRestSec
-                                    ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
-                                lastSetMillis = nowMillis
-                                lastCompletedRestSec = null
+                               val restBeforeThisSet = lastCompletedRestSec
+                                   ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+                                   ?: restSec
+                               lastSetMillis = nowMillis
+                               lastCompletedRestSec = restSec
 
-                                sets.add(
-                                    SetEntry(
-                                        muscle = "Abdominaux",
-                                        exercise = exName,
-                                        reps = targetValue,
-                                        weightKg = weightKg,
-                                        restSeconds = restBeforeThisSet,
-                                        timeStr = currentShortTimeString(),
-                                        timeMillis = nowMillis
-                                    )
-                                )
-                                exerciseRecords = updateExerciseRecord(
-                                    context = context,
-                                    currentMap = exerciseRecords,
-                                    exercise = exName,
-                                    reps = targetValue,
-                                    weightKg = weightKg,
-                                    timestampMillis = nowMillis
-                                )
-                                if (weightKg > 0.0) {
-                                    exerciseWeightUsage = updateExerciseWeightUsage(
+                               sets.add(
+                                   SetEntry(
+                                       muscle = "Abdominaux",
+                                       exercise = exName,
+                                       reps = targetValue,
+                                       weightKg = weightKg,
+                                       restSeconds = restBeforeThisSet,
+                                       timeStr = currentShortTimeString(),
+                                       timeMillis = nowMillis
+                                  )
+                               )
+                               exerciseRecords = updateExerciseRecord(
+                                   context = context,
+                                   currentMap = exerciseRecords,
+                                   exercise = exName,
+                                   reps = targetValue,
+                                   weightKg = weightKg,
+                                   timestampMillis = nowMillis
+                               )
+                               if (weightKg > 0.0) {
+                                   exerciseWeightUsage = updateExerciseWeightUsage(
                                         context = context,
                                         currentUsage = exerciseWeightUsage,
                                         exercise = exName,
                                         weightKg = weightKg
-                                    )
+                                  )
                                 }
                                 persistCurrentState()
-                                WorkoutForegroundService.startOrUpdate(
-                                    context,
-                                    sets.size,
-                                    sets.sumOf { it.reps * it.weightKg }
-                                )
+                                WorkoutForegroundService.startOrUpdate(context, sets.size, sets.sumOf { it.reps * it.weightKg })
                                 TodaySessionsWidgetUpdater.refresh(context)
                                 Toast.makeText(context, "Ajouté : $exName ($targetValue)", Toast.LENGTH_SHORT).show()
-                            },
-                            onBackToWorkout = { currentScreen = "workout" }
-                        )
-                    }
+                     },
+                     onBackToWorkout = { currentScreen = "workout" }
+                  )
+                 }
+
 
                     "profile" -> {
                         ProfileScreen(
@@ -4713,13 +4712,14 @@ private fun RecordsScreen(
 @Composable
 private fun HomeAbsProgramScreen(
     palette: AppPalette,
-    onLogAbsSet: (exercise: String, targetValue: Int, weightKg: Double, timestampMillis: Long) -> Unit,
+    onLogAbsSet: (exercise: String, targetValue: Int, weightKg: Double, restSec: Int, timestampMillis: Long) -> Unit,
     onBackToWorkout: () -> Unit
 ) {
     var roundIndex by remember { mutableIntStateOf(1) }
     var stepIndex by remember { mutableIntStateOf(0) }
     var customTarget by remember { mutableIntStateOf(homeAbsProgram.first().defaultTarget) }
     var customWeightKg by remember { mutableDoubleStateOf(homeAbsProgram.first().defaultWeightKg) }
+    var customRestSec by remember { mutableIntStateOf(homeAbsProgram.first().restAfterSec) }
     var isRunning by remember { mutableStateOf(false) }
     var elapsedSec by remember { mutableIntStateOf(0) }
     var restRemainingSec by remember { mutableIntStateOf(0) }
@@ -4731,6 +4731,7 @@ private fun HomeAbsProgramScreen(
         val item = homeAbsProgram[stepIndex % homeAbsProgram.size]
         customTarget = item.defaultTarget
         customWeightKg = item.defaultWeightKg
+        customRestSec = item.restAfterSec
         isRunning = false
         elapsedSec = 0
         restRemainingSec = 0
@@ -4748,7 +4749,7 @@ private fun HomeAbsProgramScreen(
         }
     }
 
-    LaunchedEffect(isRunning, exercise.isTimedSeconds, customTarget) {
+    LaunchedEffect(isRunning, exercise.isTimedSeconds, customTarget, customRestSec) {
         if (!isRunning) return@LaunchedEffect
         while (isRunning) {
             delay(1000L)
@@ -4756,9 +4757,9 @@ private fun HomeAbsProgramScreen(
             if (exercise.isTimedSeconds && elapsedSec >= customTarget) {
                 isRunning = false
                 playGongSound(GongCue.PLANK_DONE)
-                onLogAbsSet(exercise.name, customTarget, customWeightKg, System.currentTimeMillis())
+                onLogAbsSet(exercise.name, customTarget, customWeightKg, customRestSec, System.currentTimeMillis())
                 completedSetsCount += 1
-                restRemainingSec = exercise.restAfterSec
+                restRemainingSec = customRestSec
                 advanceStepAfterValidation()
             }
         }
@@ -4859,21 +4860,13 @@ private fun HomeAbsProgramScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = if (restRemainingSec > 0) {
-                                "Repos (${exercise.restAfterSec}s prévus)"
-                            } else {
-                                "Chrono"
-                            },
+                            text = if (restRemainingSec > 0) "Repos (${customRestSec}s)" else "Chrono",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = InkBlack
                         )
                         Text(
-                            text = if (restRemainingSec > 0) {
-                                formatSeconds(restRemainingSec)
-                            } else {
-                                formatSeconds(elapsedSec)
-                            },
+                            text = if (restRemainingSec > 0) formatSeconds(restRemainingSec) else formatSeconds(elapsedSec),
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Black,
                             color = if (restRemainingSec > 0) ActionRed else InkBlack
@@ -4891,11 +4884,7 @@ private fun HomeAbsProgramScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (exercise.isTimedSeconds) {
-                                "Objectif : ${customTarget}s"
-                            } else {
-                                "Répétitions : $customTarget rép."
-                            },
+                            text = if (exercise.isTimedSeconds) "Objectif : ${customTarget}s" else "Répétitions : $customTarget rép.",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Black,
                             color = WhiteText,
@@ -4908,10 +4897,9 @@ private fun HomeAbsProgramScreen(
                         ) {
                             listOf(-5, -1, 1, 5, 10).forEach { delta ->
                                 val label = if (delta > 0) "+$delta" else "$delta"
-                                val isBonus = delta >= 5
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (isBonus) GoldPill else CreamSurface,
+                                    color = if (delta >= 5) GoldPill else CreamSurface,
                                     border = BorderStroke(1.5.dp, InkBlack),
                                     modifier = Modifier
                                         .weight(1f)
@@ -4921,6 +4909,70 @@ private fun HomeAbsProgramScreen(
                                             val minVal = if (exercise.isTimedSeconds) 10 else 1
                                             customTarget = (customTarget + delta).coerceIn(minVal, 300)
                                         }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Black,
+                                            color = InkBlack
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.innerSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Repos auto : ${customRestSec}s",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Black,
+                                color = WhiteText
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = CreamSurface,
+                                modifier = Modifier.clickable { customRestSec = exercise.restAfterSec }
+                            ) {
+                                Text(
+                                    text = "Auto (${exercise.restAfterSec}s)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Black,
+                                    color = InkBlack,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(-10, -5, 5, 10, 15).forEach { delta ->
+                                val label = if (delta > 0) "+${delta}s" else "${delta}s"
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (delta > 0) GoldPill else CreamSurface,
+                                    border = BorderStroke(1.5.dp, InkBlack),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { customRestSec = (customRestSec + delta).coerceIn(0, 300) }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
@@ -4980,9 +5032,9 @@ private fun HomeAbsProgramScreen(
                         onClick = {
                             isRunning = false
                             playGongSound(GongCue.END_SET)
-                            onLogAbsSet(exercise.name, customTarget, customWeightKg, System.currentTimeMillis())
+                            onLogAbsSet(exercise.name, customTarget, customWeightKg, customRestSec, System.currentTimeMillis())
                             completedSetsCount += 1
-                            restRemainingSec = exercise.restAfterSec
+                            restRemainingSec = customRestSec
                             advanceStepAfterValidation()
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -4994,9 +5046,9 @@ private fun HomeAbsProgramScreen(
                     onClick = {
                         val now = System.currentTimeMillis()
                         playGongSound(GongCue.END_SET)
-                        onLogAbsSet(exercise.name, customTarget, customWeightKg, now)
+                        onLogAbsSet(exercise.name, customTarget, customWeightKg, customRestSec, now)
                         completedSetsCount += 1
-                        restRemainingSec = exercise.restAfterSec
+                        restRemainingSec = customRestSec
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -5011,6 +5063,7 @@ private fun HomeAbsProgramScreen(
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
+
 
 @Composable
 private fun GuideScreen(
