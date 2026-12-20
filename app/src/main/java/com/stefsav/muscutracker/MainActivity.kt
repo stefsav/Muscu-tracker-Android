@@ -4763,58 +4763,128 @@ private fun HomeAbsProgramScreen(
     var customTarget by remember { mutableIntStateOf(homeAbsProgram.first().defaultTarget) }
     var customWeightKg by remember { mutableDoubleStateOf(homeAbsProgram.first().defaultWeightKg) }
     var customRestSec by remember { mutableIntStateOf(homeAbsProgram.first().restAfterSec) }
-    var isRunning by remember { mutableStateOf(false) }
-    var elapsedSec by remember { mutableIntStateOf(0) }
+
+    var phase by remember { mutableStateOf("IDLE") } // IDLE | WORK | REST | DONE
+    var workElapsedSec by remember { mutableIntStateOf(0) }
     var restRemainingSec by remember { mutableIntStateOf(0) }
+    var restElapsedSec by remember { mutableIntStateOf(0) }
+
+    var totalWorkSec by remember { mutableIntStateOf(0) }
+    var totalRestSec by remember { mutableIntStateOf(0) }
     var completedSetsCount by remember { mutableIntStateOf(0) }
+    var circuitStartMillis by remember { mutableStateOf<Long?>(null) }
+    var circuitEndMillis by remember { mutableStateOf<Long?>(null) }
+    var nowTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val exercise = homeAbsProgram[stepIndex % homeAbsProgram.size]
 
-    LaunchedEffect(stepIndex, roundIndex) {
-        val item = homeAbsProgram[stepIndex % homeAbsProgram.size]
+    fun loadStepDefaults(rIdx: Int, sIdx: Int) {
+        val item = homeAbsProgram[sIdx % homeAbsProgram.size]
+        roundIndex = rIdx
+        stepIndex = sIdx
         customTarget = item.defaultTarget
         customWeightKg = item.defaultWeightKg
         customRestSec = item.restAfterSec
-        isRunning = false
-        elapsedSec = 0
+        workElapsedSec = 0
         restRemainingSec = 0
+        restElapsedSec = 0
     }
 
-    fun advanceStepAfterValidation() {
-        if (stepIndex + 1 < homeAbsProgram.size) {
-            stepIndex += 1
-        } else if (roundIndex < HOME_ABS_TOTAL_ROUNDS) {
-            roundIndex += 1
-            stepIndex = 0
+    fun startCurrentExercise() {
+        if (circuitStartMillis == null) {
+            circuitStartMillis = System.currentTimeMillis()
+        }
+        circuitEndMillis = null
+        workElapsedSec = 0
+        restRemainingSec = 0
+        restElapsedSec = 0
+        phase = "WORK"
+        playGongSound(GongCue.START_SET)
+    }
+
+    fun finishCurrentExerciseAndStartRest(isBonus: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (circuitStartMillis == null) circuitStartMillis = now
+
+        val loggedTarget = if (exercise.isTimedSeconds && !isBonus) {
+            workElapsedSec.coerceAtLeast(1)
         } else {
-            roundIndex = 1
-            stepIndex = 0
+            customTarget
+        }
+
+        playGongSound(GongCue.END_SET)
+        onLogAbsSet(exercise.name, loggedTarget, customWeightKg, customRestSec, now)
+        completedSetsCount += 1
+
+        if (isBonus) {
+            return
+        }
+
+        val isLastExerciseOfCircuit =
+            roundIndex >= HOME_ABS_TOTAL_ROUNDS && (stepIndex + 1) >= homeAbsProgram.size
+
+        if (isLastExerciseOfCircuit) {
+            phase = "DONE"
+            circuitEndMillis = now
+            return
+        }
+
+        if (customRestSec > 0) {
+            restRemainingSec = customRestSec
+            restElapsedSec = 0
+            phase = "REST"
+        } else {
+            val nextRound = if (stepIndex + 1 < homeAbsProgram.size) roundIndex else roundIndex + 1
+            val nextStep = if (stepIndex + 1 < homeAbsProgram.size) stepIndex + 1 else 0
+            loadStepDefaults(nextRound, nextStep)
+            startCurrentExercise()
         }
     }
 
-    LaunchedEffect(isRunning, exercise.isTimedSeconds, customTarget, customRestSec) {
-        if (!isRunning) return@LaunchedEffect
-        while (isRunning) {
+    // Tick horloge pour le temps total
+    LaunchedEffect(phase, circuitStartMillis) {
+        while (phase == "WORK" || phase == "REST") {
+            nowTickMillis = System.currentTimeMillis()
+            delay(500L)
+        }
+        nowTickMillis = System.currentTimeMillis()
+    }
+
+    // Chrono de travail (auto-validation sur gainage chronométré)
+    LaunchedEffect(phase, exercise.isTimedSeconds, customTarget) {
+        if (phase != "WORK") return@LaunchedEffect
+        while (phase == "WORK") {
             delay(1000L)
-            elapsedSec += 1
-            if (exercise.isTimedSeconds && elapsedSec >= customTarget) {
-                isRunning = false
+            workElapsedSec += 1
+            totalWorkSec += 1
+            if (exercise.isTimedSeconds && workElapsedSec >= customTarget) {
                 playGongSound(GongCue.PLANK_DONE)
-                onLogAbsSet(exercise.name, customTarget, customWeightKg, customRestSec, System.currentTimeMillis())
-                completedSetsCount += 1
-                restRemainingSec = customRestSec
-                advanceStepAfterValidation()
+                finishCurrentExerciseAndStartRest(isBonus = false)
             }
         }
     }
 
-    LaunchedEffect(restRemainingSec) {
-        if (restRemainingSec <= 0) return@LaunchedEffect
-        while (restRemainingSec > 0) {
+    // Chrono de repos entre exercices -> démarrage automatique de la série suivante à 0s
+    LaunchedEffect(phase) {
+        if (phase != "REST") return@LaunchedEffect
+        while (phase == "REST" && restRemainingSec > 0) {
             delay(1000L)
-            restRemainingSec -= 1
+            restRemainingSec = (restRemainingSec - 1).coerceAtLeast(0)
+            restElapsedSec += 1
+            totalRestSec += 1
         }
-        playGongSound(GongCue.START_SET)
+        if (phase == "REST") {
+            val nextRound = if (stepIndex + 1 < homeAbsProgram.size) roundIndex else roundIndex + 1
+            val nextStep = if (stepIndex + 1 < homeAbsProgram.size) stepIndex + 1 else 0
+            loadStepDefaults(nextRound, nextStep)
+            startCurrentExercise()
+        }
+    }
+
+    val totalElapsedSec = remember(circuitStartMillis, circuitEndMillis, phase, nowTickMillis) {
+        val start = circuitStartMillis ?: return@remember 0
+        val end = circuitEndMillis ?: nowTickMillis
+        ((end - start) / 1000L).toInt().coerceAtLeast(0)
     }
 
     Column(
@@ -4833,6 +4903,7 @@ private fun HomeAbsProgramScreen(
             color = WhiteText
         )
 
+        // Barre de sélection rapide des exercices
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4848,10 +4919,8 @@ private fun HomeAbsProgramScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .clickable {
-                            stepIndex = idx
-                            restRemainingSec = 0
-                            isRunning = false
-                            elapsedSec = 0
+                            phase = "IDLE"
+                            loadStepDefaults(roundIndex, idx)
                         }
                 ) {
                     Text(
@@ -4865,6 +4934,7 @@ private fun HomeAbsProgramScreen(
             }
         }
 
+        // Carte principale : exercice, phase, chrono
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -4875,13 +4945,13 @@ private fun HomeAbsProgramScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = exercise.name,
+                    text = if (phase == "REST") "Repos avant : ${homeAbsProgram[(stepIndex + 1) % homeAbsProgram.size].name}" else exercise.name,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Black,
                     color = WhiteText
                 )
                 Text(
-                    text = "Tour $roundIndex/$HOME_ABS_TOTAL_ROUNDS • Exercice ${stepIndex + 1}/${homeAbsProgram.size} • $completedSetsCount validée(s)",
+                    text = "Tour $roundIndex/$HOME_ABS_TOTAL_ROUNDS • Exercice ${stepIndex + 1}/${homeAbsProgram.size} • $completedSetsCount série(s)",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = GoldPill
@@ -4902,21 +4972,28 @@ private fun HomeAbsProgramScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        val phaseLabel = when (phase) {
+                            "WORK" -> if (exercise.isTimedSeconds) "Travail (objectif ${customTarget}s)" else "Travail en cours"
+                            "REST" -> "Repos auto (${customRestSec}s) • Départ auto"
+                            "DONE" -> "Circuit terminé"
+                            else -> "Prêt"
+                        }
                         Text(
-                            text = if (restRemainingSec > 0) "Repos (${customRestSec}s)" else "Chrono",
+                            text = phaseLabel,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = InkBlack
                         )
                         Text(
-                            text = if (restRemainingSec > 0) formatSeconds(restRemainingSec) else formatSeconds(elapsedSec),
+                            text = if (phase == "REST") formatSeconds(restRemainingSec) else formatSeconds(workElapsedSec),
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Black,
-                            color = if (restRemainingSec > 0) ActionRed else InkBlack
+                            color = if (phase == "REST") ActionRed else InkBlack
                         )
                     }
                 }
 
+                // Réglage objectif (reps ou secondes)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = palette.innerSurface,
@@ -4967,6 +5044,7 @@ private fun HomeAbsProgramScreen(
                     }
                 }
 
+                // Réglage repos inter-exercices
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = palette.innerSurface,
@@ -4982,7 +5060,7 @@ private fun HomeAbsProgramScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Repos auto : ${customRestSec}s",
+                                text = "Repos inter-exercices : ${customRestSec}s",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Black,
                                 color = WhiteText
@@ -4990,7 +5068,10 @@ private fun HomeAbsProgramScreen(
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = CreamSurface,
-                                modifier = Modifier.clickable { customRestSec = exercise.restAfterSec }
+                                modifier = Modifier.clickable {
+                                    customRestSec = exercise.restAfterSec
+                                    if (phase == "REST") restRemainingSec = customRestSec
+                                }
                             ) {
                                 Text(
                                     text = "Auto (${exercise.restAfterSec}s)",
@@ -5015,7 +5096,10 @@ private fun HomeAbsProgramScreen(
                                         .weight(1f)
                                         .height(38.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { customRestSec = (customRestSec + delta).coerceIn(0, 300) }
+                                        .clickable {
+                                            customRestSec = (customRestSec + delta).coerceIn(0, 300)
+                                            if (phase == "REST") restRemainingSec = customRestSec
+                                        }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
@@ -5058,53 +5142,128 @@ private fun HomeAbsProgramScreen(
                     }
                 }
 
-                if (!isRunning) {
-                    GreenPillButton(
-                        text = "Démarrer la série",
-                        onClick = {
-                            restRemainingSec = 0
-                            elapsedSec = 0
-                            isRunning = true
-                            playGongSound(GongCue.START_SET)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    RedPillButton(
-                        text = "Valider la série",
-                        onClick = {
-                            isRunning = false
-                            playGongSound(GongCue.END_SET)
-                            onLogAbsSet(exercise.name, customTarget, customWeightKg, customRestSec, System.currentTimeMillis())
-                            completedSetsCount += 1
-                            restRemainingSec = customRestSec
-                            advanceStepAfterValidation()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                when (phase) {
+                    "WORK" -> {
+                        RedPillButton(
+                            text = "Valider la série → Repos (${customRestSec}s)",
+                            onClick = { finishCurrentExerciseAndStartRest(isBonus = false) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    "REST" -> {
+                        GoldPillButton(
+                            text = "Passer le repos & démarrer maintenant",
+                            onClick = {
+                                val nextRound = if (stepIndex + 1 < homeAbsProgram.size) roundIndex else roundIndex + 1
+                                val nextStep = if (stepIndex + 1 < homeAbsProgram.size) stepIndex + 1 else 0
+                                loadStepDefaults(nextRound, nextStep)
+                                startCurrentExercise()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    "DONE" -> {
+                        GreenPillButton(
+                            text = "Relancer un circuit complet",
+                            onClick = {
+                                completedSetsCount = 0
+                                totalWorkSec = 0
+                                totalRestSec = 0
+                                circuitStartMillis = null
+                                circuitEndMillis = null
+                                loadStepDefaults(1, 0)
+                                startCurrentExercise()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    else -> {
+                        GreenPillButton(
+                            text = "Démarrer le programme abdos",
+                            onClick = { startCurrentExercise() },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
 
                 GoldPillButton(
                     text = "Ajouter série bonus ($customTarget ${if (exercise.isTimedSeconds) "s" else "rép."})",
-                    onClick = {
-                        val now = System.currentTimeMillis()
-                        playGongSound(GongCue.END_SET)
-                        onLogAbsSet(exercise.name, customTarget, customWeightKg, customRestSec, now)
-                        completedSetsCount += 1
-                        restRemainingSec = customRestSec
-                    },
+                    onClick = { finishCurrentExerciseAndStartRest(isBonus = true) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         }
 
+        // Résultat : temps total, temps de travail, temps de repos
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = CreamSurface,
+            border = BorderStroke(2.dp, InkBlack)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = if (phase == "DONE") "Résultat final du programme abdos" else "Résultat en cours",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = InkBlack
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.innerSurface,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Temps total", style = MaterialTheme.typography.labelSmall, color = CreamSurface)
+                            Text(formatDurationHms(totalElapsedSec), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = GoldPill)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.innerSurface,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Travail", style = MaterialTheme.typography.labelSmall, color = CreamSurface)
+                            Text(formatDurationHms(totalWorkSec), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = WhiteText)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.innerSurface,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Repos", style = MaterialTheme.typography.labelSmall, color = CreamSurface)
+                            Text(formatDurationHms(totalRestSec), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = WhiteText)
+                        }
+                    }
+                }
+            }
+        }
+
         CreamSelectorPill(
-            text = "Retour à la séance",
-            onClick = onBackToWorkout,
+            text = "Terminer & retour à la séance",
+            onClick = {
+                if (circuitStartMillis != null && circuitEndMillis == null) {
+                    circuitEndMillis = System.currentTimeMillis()
+                }
+                phase = "DONE"
+                onBackToWorkout()
+            },
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(24.dp))
     }
+}
+
 }
 
 
