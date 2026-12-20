@@ -2049,24 +2049,40 @@ private fun createWorkoutShareBitmap(
     blueTheme: Boolean = false,
     locationLabel: String = ""
 ): Bitmap {
-    if (format == ShareFormat.STORY) {
-            return createDiplomaFeedBitmap(
-               context = context,
-               sessionName = sessionName,
-               firstName = firstName,
-               avatarPath = avatarPath,
-               sets = sets,
-               totalVolumeKg = totalVolumeKg,
-               estimatedCalories = estimatedCalories,
-               totalTimeSec = totalTimeSec,
-               workTimeSec = workTimeSec,
-               pauseTimeSec = pauseTimeSec,
-               isMale = isMale,
-               blueTheme = blueTheme,
-               locationLabel = locationLabel
-     )
-
+        if (format == ShareFormat.STORY) {
+        return createDiplomaStoryBitmap(
+            context = context,
+            sessionName = sessionName,
+            firstName = firstName,
+            avatarPath = avatarPath,
+            sets = sets,
+            totalVolumeKg = totalVolumeKg,
+            estimatedCalories = estimatedCalories,
+            totalTimeSec = totalTimeSec,
+            workTimeSec = workTimeSec,
+            pauseTimeSec = pauseTimeSec,
+            isMale = isMale,
+            blueTheme = blueTheme,
+            locationLabel = locationLabel
+        )
     }
+
+    return createDiplomaFeedBitmap(
+        context = context,
+        sessionName = sessionName,
+        firstName = firstName,
+        avatarPath = avatarPath,
+        sets = sets,
+        totalVolumeKg = totalVolumeKg,
+        estimatedCalories = estimatedCalories,
+        totalTimeSec = totalTimeSec,
+        workTimeSec = workTimeSec,
+        pauseTimeSec = pauseTimeSec,
+        isMale = isMale,
+        blueTheme = blueTheme,
+        locationLabel = locationLabel
+    )
+
 
     val w = format.width
     val h = format.height
