@@ -79,7 +79,7 @@ private fun isPlankExercise(exercise: String): Boolean {
 private fun fitCategory(exercise: String): Int {
     val normalized = exercise.trim().lowercase(Locale.FRANCE)
     if (normalized.startsWith("planche latérale")) return ExerciseCategory.PLANK
-    if (normalized.startsWith("roulage abdominaux")) return ExerciseCategory.AB_WHEEL
+    if (normalized.startsWith("roulage abdominaux")) return ExerciseCategory.CORE
     if (normalized.startsWith("rotations russes")) return ExerciseCategory.CORE
     if (normalized.startsWith("crunch bicyclette")) return ExerciseCategory.CRUNCH
     if (normalized.startsWith("relevé de jambes")) return ExerciseCategory.LEG_RAISE
