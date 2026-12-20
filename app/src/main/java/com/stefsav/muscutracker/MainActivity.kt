@@ -1981,7 +1981,304 @@ private fun createDiplomaStoryBitmap(
 
     return bmp
 }
+
 private fun createDiplomaFeedBitmap(
+    context: Context,
+    sessionName: String,
+    firstName: String,
+    avatarPath: String?,
+    sets: List<SetEntry>,
+    totalVolumeKg: Double,
+    estimatedCalories: Int,
+    totalTimeSec: Int,
+    workTimeSec: Int,
+    pauseTimeSec: Int,
+    isMale: Boolean,
+    blueTheme: Boolean,
+    locationLabel: String = ""
+): Bitmap {
+    val w = 1080
+    val h = 1080
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+
+    val vaselineTf = loadVaselineTypeface(context)
+
+    val framePrimary = if (blueTheme) AndroidColor.parseColor("#1E4976") else AndroidColor.parseColor("#A81D17")
+    val frameDark = if (blueTheme) AndroidColor.parseColor("#102A43") else AndroidColor.parseColor("#7E120E")
+    val parchmentColor = AndroidColor.parseColor("#F5E7CE")
+    val goldRibbon = AndroidColor.parseColor("#F7B500")
+    val inkColor = AndroidColor.parseColor("#141414")
+
+    canvas.drawColor(parchmentColor)
+
+    val outerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = framePrimary
+        style = Paint.Style.STROKE
+        strokeWidth = 18f
+    }
+    canvas.drawRect(14f, 14f, w - 14f, h - 14f, outerBorderPaint)
+
+    val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = frameDark
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    canvas.drawRect(34f, 34f, w - 34f, h - 34f, innerBorderPaint)
+
+    val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = framePrimary
+        style = Paint.Style.FILL
+    }
+    listOf(
+        RectF(34f, 34f, 102f, 102f),
+        RectF(w - 102f, 34f, w - 34f, 102f),
+        RectF(34f, h - 102f, 102f, h - 34f),
+        RectF(w - 102f, h - 102f, w - 34f, h - 34f)
+    ).forEach { r ->
+        canvas.drawRoundRect(r, 10f, 10f, cornerPaint)
+    }
+
+    val diplomaBannerRect = RectF(260f, 52f, w - 260f, 130f)
+    canvas.drawRoundRect(diplomaBannerRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = goldRibbon })
+    canvas.drawRoundRect(
+        diplomaBannerRect,
+        28f,
+        28f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+    )
+    canvas.drawText(
+        "DIPLÔME",
+        w / 2f,
+        108f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            typeface = vaselineTf
+            textSize = 52f
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.04f
+        }
+    )
+
+    val sessionRibbonRect = RectF(110f, 144f, w - 110f, 214f)
+    canvas.drawRoundRect(sessionRibbonRect, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = framePrimary })
+    canvas.drawRoundRect(
+        sessionRibbonRect,
+        18f,
+        18f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+    )
+    val upperSessionName = sessionName.trim().ifEmpty { "SÉANCE MUSCU" }.uppercase(Locale.FRANCE)
+    canvas.drawText(
+        upperSessionName,
+        w / 2f,
+        191f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            typeface = vaselineTf
+            textSize = 32f
+            textAlign = Paint.Align.CENTER
+        }
+    )
+
+    val medalCx = w / 2f
+    val medalCy = 296f
+    val medalRadius = 62f
+    canvas.drawCircle(medalCx, medalCy, medalRadius + 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = goldRibbon })
+    canvas.drawCircle(
+        medalCx,
+        medalCy,
+        medalRadius + 6f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+    )
+
+    val avatarBmp = if (!avatarPath.isNullOrBlank()) {
+        val f = File(avatarPath)
+        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+    } else {
+        null
+    }
+    val medalRect = RectF(medalCx - medalRadius, medalCy - medalRadius, medalCx + medalRadius, medalCy + medalRadius)
+    if (avatarBmp != null) {
+        val clipPath = Path().apply { addOval(medalRect, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(avatarBmp, Rect(0, 0, avatarBmp.width, avatarBmp.height), medalRect, null)
+        canvas.restore()
+    } else {
+        canvas.drawCircle(medalCx, medalCy, medalRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = frameDark })
+        val initial = firstName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        canvas.drawText(
+            initial,
+            medalCx,
+            medalCy + 18f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = goldRibbon
+                typeface = vaselineTf
+                textSize = 54f
+                textAlign = Paint.Align.CENTER
+            }
+        )
+    }
+
+    canvas.drawText(
+        "CERTIFICAT DE RÉUSSITE",
+        w / 2f,
+        408f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameDark
+            typeface = vaselineTf
+            textSize = 36f
+            textAlign = Paint.Align.CENTER
+        }
+    )
+
+    val statsBoxRect = RectF(74f, 434f, w - 74f, 704f)
+    canvas.drawRoundRect(statsBoxRect, 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.parseColor("#FBF2E2") })
+    canvas.drawRoundRect(
+        statsBoxRect,
+        20f,
+        20f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameDark
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+    )
+
+    val totalReps = sets.sumOf { it.reps }
+    val leftLines = listOf(
+        "Durée : ${formatDurationHms(totalTimeSec)}",
+        "Travail : ${formatDurationHms(workTimeSec)}",
+        "Repos : ${formatDurationHms(pauseTimeSec)}"
+    )
+    val rightLines = listOf(
+        "Calories : $estimatedCalories kcal",
+        "Séries / Rép. : ${sets.size} • $totalReps",
+        "Volume : ${String.format(Locale.FRANCE, "%.0f", totalVolumeKg)} kg"
+    )
+    val statTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = vaselineTf
+        textSize = 27f
+    }
+    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = framePrimary }
+
+    leftLines.forEachIndexed { idx, line ->
+        val y = 510f + idx * 66f
+        canvas.drawCircle(110f, y - 8f, 8f, dotPaint)
+        canvas.drawText(line, 130f, y, statTextPaint)
+    }
+    rightLines.forEachIndexed { idx, line ->
+        val y = 510f + idx * 66f
+        canvas.drawCircle(560f, y - 8f, 8f, dotPaint)
+        canvas.drawText(line, 580f, y, statTextPaint)
+    }
+
+    val leftSigRect = RectF(74f, 728f, 524f, 892f)
+    val rightDateRect = RectF(556f, 728f, w - 74f, 892f)
+    val boxBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.parseColor("#FBF2E2") }
+    val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = frameDark
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    canvas.drawRoundRect(leftSigRect, 16f, 16f, boxBgPaint)
+    canvas.drawRoundRect(leftSigRect, 16f, 16f, boxStrokePaint)
+    canvas.drawRoundRect(rightDateRect, 16f, 16f, boxBgPaint)
+    canvas.drawRoundRect(rightDateRect, 16f, 16f, boxStrokePaint)
+
+    val boxTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = vaselineTf
+        textSize = 24f
+        textAlign = Paint.Align.CENTER
+    }
+    val smallMetaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColor
+        typeface = vaselineTf
+        textSize = 19f
+        textAlign = Paint.Align.CENTER
+    }
+
+    canvas.drawText("SIGNATURE", leftSigRect.centerX(), 764f, boxTitlePaint)
+    canvas.drawText(
+        "Arnold Schwarzy",
+        leftSigRect.centerX(),
+        826f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameDark
+            typeface = loadSignatureTypeface(context)
+            textSize = 48f
+            textAlign = Paint.Align.CENTER
+        }
+    )
+    canvas.drawText("MUSCU TRACKER", leftSigRect.centerX(), 868f, smallMetaPaint)
+
+    val nowDate = LocalDate.now()
+    val nowTime = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss", Locale.FRANCE))
+    val formattedSlashDate = nowDate.format(DateTimeFormatter.ofPattern("dd / MM / yy", Locale.FRANCE))
+    val placeLine = locationLabel.trim().ifEmpty { "Saint-Maurice" }
+
+    canvas.drawText("DATE & LIEU", rightDateRect.centerX(), 764f, boxTitlePaint)
+    canvas.drawText(
+        formattedSlashDate,
+        rightDateRect.centerX(),
+        818f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameDark
+            typeface = vaselineTf
+            textSize = 32f
+            textAlign = Paint.Align.CENTER
+        }
+    )
+    canvas.drawText("$placeLine • $nowTime", rightDateRect.centerX(), 862f, smallMetaPaint)
+
+    val bottomBannerRect = RectF(74f, 912f, w - 74f, 1004f)
+    canvas.drawRoundRect(bottomBannerRect, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = framePrimary })
+    canvas.drawRoundRect(
+        bottomBannerRect,
+        18f,
+        18f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+    )
+
+    val fortWord = if (isMale) "fort" else "forte"
+    val bottomTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = goldRibbon
+        typeface = vaselineTf
+        textSize = 24f
+        textAlign = Paint.Align.CENTER
+    }
+    val bottomSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        typeface = vaselineTf
+        textSize = 26f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.drawText("MUSCU TRACKER — Bravo !", w / 2f, 950f, bottomTopPaint)
+    canvas.drawText("Continuez à progresser, vous êtes plus $fortWord", w / 2f, 988f, bottomSubPaint)
+
+    return bmp
+}
+
+private fun createWorkoutShareBitmap(
     context: Context,
     format: ShareFormat,
     sessionName: String,
@@ -2000,7 +2297,7 @@ private fun createDiplomaFeedBitmap(
     blueTheme: Boolean = false,
     locationLabel: String = ""
 ): Bitmap {
-        if (format == ShareFormat.STORY) {
+    if (format == ShareFormat.STORY) {
         return createDiplomaStoryBitmap(
             context = context,
             sessionName = sessionName,
@@ -2033,21 +2330,8 @@ private fun createDiplomaFeedBitmap(
         blueTheme = blueTheme,
         locationLabel = locationLabel
     )
+}
 
-
-    val w = format.width
-    val h = format.height
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
-            AndroidColor.parseColor("#12161A"),
-            AndroidColor.parseColor("#080A0C"),
-            Shader.TileMode.CLAMP
-        )
-    }
 
 private fun shareWorkoutImage(
     context: Context,
