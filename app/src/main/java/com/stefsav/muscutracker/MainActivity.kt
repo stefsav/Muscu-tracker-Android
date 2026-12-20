@@ -5264,8 +5264,6 @@ private fun HomeAbsProgramScreen(
     }
 }
 
-}
-
 
 @Composable
 private fun GuideScreen(
