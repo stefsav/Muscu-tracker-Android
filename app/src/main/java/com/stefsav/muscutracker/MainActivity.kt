@@ -1981,7 +1981,7 @@ private fun createDiplomaStoryBitmap(
 
     return bmp
 }
-
+private fun createDiplomaFeedBitmap(...)
 private fun createWorkoutShareBitmap(
     context: Context,
     format: ShareFormat,
