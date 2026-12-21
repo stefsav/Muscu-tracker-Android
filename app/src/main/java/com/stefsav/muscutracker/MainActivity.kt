@@ -3397,6 +3397,15 @@ fun MuscuTrackerApp(
                                 }
                             )
                             NavigationDrawerItem(
+    label = { Text("Tchat privé", fontWeight = FontWeight.Bold, color = InkBlack) },
+    selected = currentScreen == "private_chat",
+    onClick = {
+        currentScreen = "private_chat"
+        scope.launch { drawerState.close() }
+    }
+)
+
+                            NavigationDrawerItem(
                                 label = { Text("Mode d'emploi", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "guide",
                                 onClick = {
