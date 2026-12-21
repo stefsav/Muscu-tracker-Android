@@ -5941,7 +5941,7 @@ private fun ProfileScreen(
     }
   }
 } 
-
+}
 @Composable
 private fun SummaryScreen(
     profile: UserProfile,
