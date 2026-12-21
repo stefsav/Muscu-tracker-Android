@@ -100,6 +100,7 @@ import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
+import com.stefsav.muscutracker.chat.PrivateChatScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -3772,6 +3773,27 @@ fun MuscuTrackerApp(
                             )
                         }
                     }
+                    "private_chat" -> {
+    val savedRecipientId = remember(currentScreen) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
+            .orEmpty()
+    }
+    PrivateChatScreen(
+        recipientSenderId = savedRecipientId,
+        defaultAuthorName = profile.firstName,
+        cardSurfaceColor = palette.cardSurface,
+        creamSurfaceColor = CreamSurface,
+        goldPillColor = GoldPill,
+        inkBlackColor = InkBlack,
+        whiteTextColor = WhiteText,
+        onBackToWorkout = { currentScreen = "workout" },
+        onOpenProfile = { currentScreen = "profile" },
+        repository = privateChatRepository,
+        authorAvatarPath = profile.avatarPath
+    )
+}
+
 
                     "guide" -> {
                         GuideScreen(
