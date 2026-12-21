@@ -5939,7 +5939,8 @@ private fun ProfileScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
     }
-}
+  }
+} 
 
 @Composable
 private fun SummaryScreen(
