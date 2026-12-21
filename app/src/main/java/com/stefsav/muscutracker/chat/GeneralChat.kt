@@ -101,6 +101,11 @@ fun getOrCreateChatSenderId(context: Context): String {
     return created
 }
 
+fun buildPrivateThreadId(userA: String, userB: String): String {
+    val pair = listOf(userA.trim(), userB.trim()).sorted()
+    return "${pair[0]}__${pair[1]}"
+}
+
 suspend fun encodeAvatarBase64FromPath(avatarPath: String?): String? {
     if (avatarPath.isNullOrBlank()) return null
     return withContext(Dispatchers.IO) {
@@ -368,6 +373,78 @@ class FirebaseGeneralChatRepository(
             }
         }
         return list.sortedBy { it.timestampMs }
+    }
+}
+
+class FirebasePrivateChatRepository(
+    private val databaseUrl: String = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
+) {
+    private val rootRef = FirebaseDatabase.getInstance(databaseUrl).getReference("private_chats")
+
+    suspend fun sendPrivateMessage(
+        mySenderId: String,
+        recipientSenderId: String,
+        message: ChatMessage
+    ): Result<Unit> {
+        return try {
+            if (recipientSenderId.isBlank()) {
+                return Result.failure(IllegalArgumentException("Destinataire privé non défini"))
+            }
+            val cleanText = message.text.trim().take(1200)
+            if (cleanText.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Message vide"))
+            }
+            val threadId = buildPrivateThreadId(mySenderId, recipientSenderId)
+            val payload = mutableMapOf<String, Any>(
+                "id" to message.id,
+                "senderId" to mySenderId,
+                "recipientId" to recipientSenderId,
+                "author" to message.author.trim().ifBlank { "Athlète" }.take(28),
+                "text" to cleanText,
+                "timestampMs" to message.timestampMs
+            )
+            if (!message.authorAvatarBase64.isNullOrBlank()) {
+                payload["authorAvatarBase64"] = message.authorAvatarBase64
+            }
+            rootRef.child(threadId).child("messages").child(message.id).setValue(payload).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observePrivateMessages(
+        mySenderId: String,
+        recipientSenderId: String
+    ): Flow<List<ChatMessage>> = callbackFlow {
+        val threadId = buildPrivateThreadId(mySenderId, recipientSenderId)
+        val query = rootRef.child(threadId).child("messages").orderByChild("timestampMs").limitToLast(100)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = mutableListOf<ChatMessage>()
+                for (child in snapshot.children) {
+                    val id = child.child("id").getValue(String::class.java) ?: child.key ?: continue
+                    val senderId = child.child("senderId").getValue(String::class.java).orEmpty()
+                    val author = child.child("author").getValue(String::class.java)
+                        .orEmpty()
+                        .ifBlank { "Athlète" }
+                    val text = child.child("text").getValue(String::class.java).orEmpty()
+                    val ts = child.child("timestampMs").getValue(Long::class.java) ?: 0L
+                    val avatarB64 = child.child("authorAvatarBase64").getValue(String::class.java)
+                        ?.takeIf { it.isNotBlank() }
+                    if (text.isNotBlank()) {
+                        list.add(ChatMessage(id, senderId, author, text, ts, avatarB64))
+                    }
+                }
+                trySend(list.sortedBy { it.timestampMs })
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                close(error.toException())
+            }
+        }
+        query.addValueEventListener(listener)
+        awaitClose { query.removeEventListener(listener) }
     }
 }
 
