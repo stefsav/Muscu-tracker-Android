@@ -5673,7 +5673,9 @@ private fun AvatarCropDialog(
         }
     }
 
-    @Composable
+}
+
+@Composable
 private fun ProfileScreen(
     currentProfile: UserProfile,
     currentPrivateRecipientId: String,
