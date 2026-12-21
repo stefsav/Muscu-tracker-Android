@@ -5696,7 +5696,7 @@ private fun ProfileScreen(
     var isMale by remember { mutableStateOf(currentProfile.isMale) }
     var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) 
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var privateRecipientId by remember { mutableStateOf(currentPrivateRecipientId) }
 
 
@@ -5766,6 +5766,7 @@ private fun ProfileScreen(
                 Toast.LENGTH_LONG
             ).show()
         }
+    }
 
     val cropSource = pendingCropBitmap
     if (cropSource != null) {
@@ -5939,8 +5940,7 @@ private fun ProfileScreen(
         Spacer(modifier = Modifier.height(16.dp))
     }
   }
-} 
-}
+
 @Composable
 private fun SummaryScreen(
     profile: UserProfile,
