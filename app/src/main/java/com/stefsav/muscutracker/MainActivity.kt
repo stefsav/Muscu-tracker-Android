@@ -94,6 +94,9 @@ import com.stefsav.muscutracker.chat.getOrCreateChatSenderId
 import com.stefsav.muscutracker.chat.notifyIncomingChatMessage
 import com.stefsav.muscutracker.chat.registerCurrentFcmToken
 import com.stefsav.muscutracker.chat.registerUserPresence
+import com.stefsav.muscutracker.chat.ChatMessage
+import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
+import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
@@ -150,6 +153,7 @@ private const val KEY_WIDGET_CHAT = "widget_recent_chat_json"
 private const val KEY_EXERCISE_RECORDS = "exercise_max_records_json"
 private const val KEY_EXERCISE_WEIGHT_USAGE = "exercise_weight_usage_json"
 private const val KEY_DIPLOMA_LOCATION = "diploma_location_label"
+private const val KEY_PRIVATE_CHAT_RECIPIENT_ID = "private_chat_recipient_id"
 
 private var activeApkReceiver: BroadcastReceiver? = null
 private var activeApkTimeoutRunnable: Runnable? = null
@@ -2732,6 +2736,7 @@ fun MuscuTrackerApp(
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
     val chatRepository = remember { FirebaseGeneralChatRepository() }
+    val privateChatRepository = remember { FirebasePrivateChatRepository() }
     val myChatSenderId = remember(context) { getOrCreateChatSenderId(context) }
 
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
@@ -3992,6 +3997,36 @@ fun MuscuTrackerApp(
                                                     )
                                                 )
                                             }
+                                            val recipientId = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                                .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
+                                                .orEmpty()
+                                                .trim()
+
+                                            if (summarySets.isNotEmpty() && recipientId.isNotBlank()) {
+                                               val summaryText = buildString {
+                                                   appendLine("Bilan $finalName")
+                                                   appendLine("${summarySets.size} séries • ${summarySets.sumOf { it.reps }} rép. • ${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg • $estimatedCalories kcal")
+                                                   append("Total ${formatDurationHms(finalTotalSec)} (travail ${formatDurationHms(finalWorkSec)}, repos ${formatDurationHms(finalPauseSec)})")
+                                              }
+                                              scope.launch {
+                                                  runCatching {
+                                                     val avatarB64 = encodeAvatarBase64FromPath(profile.avatarPath)
+                                                     privateChatRepository.sendPrivateMessage(
+                                                         mySenderId = myChatSenderId,
+                                                         recipientSenderId = recipientId,
+                                                         message = ChatMessage(
+                                                             id = java.util.UUID.randomUUID().toString(),
+                                                             senderId = myChatSenderId,
+                                                             author = profile.firstName.ifBlank { "Athlète" },
+                                                             text = summaryText,
+                                                             timestampMs = now,
+                                                             authorAvatarBase64 = avatarB64
+                                                         )
+                                                      )
+                                                   }
+                                                }
+                                             }
+
 
                                             resetSessionForNextWorkout(startImmediately = false)
                                             clearActiveSession(context)
