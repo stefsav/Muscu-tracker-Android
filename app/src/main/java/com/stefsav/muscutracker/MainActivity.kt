@@ -3600,21 +3600,33 @@ fun MuscuTrackerApp(
                  }
 
 
-                    "profile" -> {
-                        ProfileScreen(
-                            currentProfile = profile,
-                            palette = palette,
-                            onSaveProfile = { updated ->
-                                saveUserProfile(context, updated)
-                                profile = updated
-                                profileConfigured = true
-                                registerUserPresence(context, updated.firstName)
-                                currentScreen = "workout"
-                                Toast.makeText(context, "Profil enregistré", Toast.LENGTH_SHORT).show()
-                            },
-                            onCancel = { currentScreen = "workout" }
-                        )
+                "profile" -> {
+                    val currentRecipientId = remember {
+                        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
+                            .orEmpty()
                     }
+                    ProfileScreen(
+                        currentProfile = profile,
+                        currentPrivateRecipientId = currentRecipientId,
+                        myChatSenderId = myChatSenderId,
+                        palette = palette,
+                        onSaveProfile = { updated, recipientId ->
+                            saveUserProfile(context, updated)
+                            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                .edit()
+                                .putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, recipientId.trim())
+                                .apply()
+                            profile = updated
+                            profileConfigured = true
+                            registerUserPresence(context, updated.firstName)
+                            currentScreen = "workout"
+                            Toast.makeText(context, "Profil enregistré", Toast.LENGTH_SHORT).show()
+                        },
+                        onCancel = { currentScreen = "workout" }
+                    )
+                }
+
 
                     "summary" -> {
                         SummaryScreen(
@@ -5660,15 +5672,17 @@ private fun AvatarCropDialog(
             }
         }
     }
-}
 
-@Composable
+    @Composable
 private fun ProfileScreen(
     currentProfile: UserProfile,
+    currentPrivateRecipientId: String,
+    myChatSenderId: String,
     palette: AppPalette,
-    onSaveProfile: (UserProfile) -> Unit,
+    onSaveProfile: (UserProfile, String) -> Unit,
     onCancel: () -> Unit
 ) {
+
     val context = LocalContext.current
 
     var firstName by remember { mutableStateOf(currentProfile.firstName) }
@@ -5682,7 +5696,9 @@ private fun ProfileScreen(
     var isMale by remember { mutableStateOf(currentProfile.isMale) }
     var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) 
+    var privateRecipientId by remember { mutableStateOf(currentPrivateRecipientId) }
+
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -5879,6 +5895,19 @@ private fun ProfileScreen(
                 }
             }
         }
+                        OutlinedTextField(
+                    value = privateRecipientId,
+                    onValueChange = { privateRecipientId = it.trim() },
+                    label = { Text("ID destinataire privé (bilan auto)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Mon ID tchat : $myChatSenderId",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CreamSurface
+                )
+
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CreamSelectorPill(
@@ -5892,7 +5921,7 @@ private fun ProfileScreen(
                     val weight = weightText.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg
                     val height = heightText.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm
                     val age = ageText.toIntOrNull() ?: currentProfile.ageYears
-                    onSaveProfile(
+                                        onSaveProfile(
                         UserProfile(
                             firstName = firstName.trim(),
                             weightKg = weight.coerceIn(35.0, 250.0),
@@ -5900,8 +5929,10 @@ private fun ProfileScreen(
                             ageYears = age.coerceIn(14, 110),
                             isMale = isMale,
                             avatarPath = avatarPath
-                        )
+                        ),
+                        privateRecipientId
                     )
+
                 },
                 modifier = Modifier.weight(1f)
             )
