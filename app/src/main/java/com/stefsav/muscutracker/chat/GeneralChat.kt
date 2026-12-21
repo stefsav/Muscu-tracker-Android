@@ -68,13 +68,17 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
+private const val MAX_PRIVATE_ATTACHMENT_BASE64_CHARS = 700_000
+
 data class ChatMessage(
     val id: String,
     val senderId: String,
     val author: String,
     val text: String,
     val timestampMs: Long,
-    val authorAvatarBase64: String? = null
+    val authorAvatarBase64: String? = null,
+    val attachmentName: String? = null,
+    val attachmentBase64: String? = null
 )
 
 interface GeneralChatRepository {
@@ -245,6 +249,8 @@ class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepo
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val avatarRaw = obj.optString("authorAvatarBase64", "")
+                    val attNameRaw = obj.optString("attachmentName", "")
+                    val attB64Raw = obj.optString("attachmentBase64", "")
                     add(
                         ChatMessage(
                             id = obj.optString("id", UUID.randomUUID().toString()),
@@ -252,7 +258,9 @@ class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepo
                             author = obj.optString("author", "Athlète"),
                             text = obj.optString("text", ""),
                             timestampMs = obj.optLong("timestampMs", 0L),
-                            authorAvatarBase64 = avatarRaw.ifBlank { null }
+                            authorAvatarBase64 = avatarRaw.ifBlank { null },
+                            attachmentName = attNameRaw.ifBlank { null },
+                            attachmentBase64 = attB64Raw.ifBlank { null }
                         )
                     )
                 }
@@ -278,6 +286,12 @@ class LocalGeneralChatRepository(private val context: Context) : GeneralChatRepo
                         put("timestampMs", m.timestampMs)
                         if (!m.authorAvatarBase64.isNullOrBlank()) {
                             put("authorAvatarBase64", m.authorAvatarBase64)
+                        }
+                        if (!m.attachmentName.isNullOrBlank()) {
+                            put("attachmentName", m.attachmentName)
+                        }
+                        if (!m.attachmentBase64.isNullOrBlank()) {
+                            put("attachmentBase64", m.attachmentBase64)
                         }
                     }
                 )
@@ -406,6 +420,14 @@ class FirebasePrivateChatRepository(
             if (!message.authorAvatarBase64.isNullOrBlank()) {
                 payload["authorAvatarBase64"] = message.authorAvatarBase64
             }
+            val attachmentB64 = message.attachmentBase64?.takeIf {
+                it.isNotBlank() && it.length <= MAX_PRIVATE_ATTACHMENT_BASE64_CHARS
+            }
+            val attachmentName = message.attachmentName?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+            if (attachmentB64 != null) {
+                payload["attachmentBase64"] = attachmentB64
+                payload["attachmentName"] = attachmentName ?: "workout_${message.id}.fit"
+            }
             rootRef.child(threadId).child("messages").child(message.id).setValue(payload).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -432,8 +454,23 @@ class FirebasePrivateChatRepository(
                     val ts = child.child("timestampMs").getValue(Long::class.java) ?: 0L
                     val avatarB64 = child.child("authorAvatarBase64").getValue(String::class.java)
                         ?.takeIf { it.isNotBlank() }
-                    if (text.isNotBlank()) {
-                        list.add(ChatMessage(id, senderId, author, text, ts, avatarB64))
+                    val attName = child.child("attachmentName").getValue(String::class.java)
+                        ?.takeIf { it.isNotBlank() }
+                    val attB64 = child.child("attachmentBase64").getValue(String::class.java)
+                        ?.takeIf { it.isNotBlank() }
+                    if (text.isNotBlank() || attB64 != null) {
+                        list.add(
+                            ChatMessage(
+                                id = id,
+                                senderId = senderId,
+                                author = author,
+                                text = text,
+                                timestampMs = ts,
+                                authorAvatarBase64 = avatarB64,
+                                attachmentName = attName,
+                                attachmentBase64 = attB64
+                            )
+                        )
                     }
                 }
                 trySend(list.sortedBy { it.timestampMs })
