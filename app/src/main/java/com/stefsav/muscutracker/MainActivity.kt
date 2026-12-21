@@ -5766,7 +5766,6 @@ private fun ProfileScreen(
                 Toast.LENGTH_LONG
             ).show()
         }
-    }
 
     val cropSource = pendingCropBitmap
     if (cropSource != null) {
