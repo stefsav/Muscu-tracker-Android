@@ -120,6 +120,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import android.util.Base64
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.max
@@ -4014,30 +4015,40 @@ fun MuscuTrackerApp(
                                                 .orEmpty()
                                                 .trim()
 
-                                            if (summarySets.isNotEmpty() && recipientId.isNotBlank()) {
-                                               val summaryText = buildString {
-                                                   appendLine("Bilan $finalName")
-                                                   appendLine("${summarySets.size} séries • ${summarySets.sumOf { it.reps }} rép. • ${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg • $estimatedCalories kcal")
-                                                   append("Total ${formatDurationHms(finalTotalSec)} (travail ${formatDurationHms(finalWorkSec)}, repos ${formatDurationHms(finalPauseSec)})")
-                                              }
-                                              scope.launch {
-                                                  runCatching {
-                                                     val avatarB64 = encodeAvatarBase64FromPath(profile.avatarPath)
-                                                     privateChatRepository.sendPrivateMessage(
-                                                         mySenderId = myChatSenderId,
-                                                         recipientSenderId = recipientId,
-                                                         message = ChatMessage(
-                                                             id = java.util.UUID.randomUUID().toString(),
-                                                             senderId = myChatSenderId,
-                                                             author = profile.firstName.ifBlank { "Athlète" },
-                                                             text = summaryText,
-                                                             timestampMs = now,
-                                                             authorAvatarBase64 = avatarB64
-                                                         )
-                                                      )
-                                                   }
-                                                }
-                                             }
+                            if (summarySets.isNotEmpty() && recipientId.isNotBlank()) {
+        val summaryText = buildString {
+            appendLine("Bilan $finalName")
+            appendLine("${summarySets.size} séries • ${summarySets.sumOf { it.reps }} rép. • ${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg • $estimatedCalories kcal")
+            append("Total ${formatDurationHms(finalTotalSec)} (travail ${formatDurationHms(finalWorkSec)}, repos ${formatDurationHms(finalPauseSec)})")
+        }
+        val fitFileName = "muscu_${currentFileStamp()}.fit"
+        val fitBase64 = runCatching {
+            val bytes = buildWorkoutFit(context, summarySets.toList(), profile)
+            val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            if (encoded.length <= 700_000) encoded else null
+        }.getOrNull()
+
+        scope.launch {
+            runCatching {
+                val avatarB64 = encodeAvatarBase64FromPath(profile.avatarPath)
+                privateChatRepository.sendPrivateMessage(
+                    mySenderId = myChatSenderId,
+                    recipientSenderId = recipientId,
+                    message = ChatMessage(
+                        id = java.util.UUID.randomUUID().toString(),
+                        senderId = myChatSenderId,
+                        author = profile.firstName.ifBlank { "Athlète" },
+                        text = summaryText,
+                        timestampMs = now,
+                        authorAvatarBase64 = avatarB64,
+                        attachmentName = if (fitBase64 != null) fitFileName else null,
+                        attachmentBase64 = fitBase64
+                    )
+                )
+            }
+        }
+    }
+
 
 
                                             resetSessionForNextWorkout(startImmediately = false)
