@@ -15,13 +15,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
-import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -33,6 +31,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -87,23 +86,22 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
+import com.stefsav.muscutracker.chat.ChatDirectoryRepository
+import com.stefsav.muscutracker.chat.ChatMessage
 import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
+import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
 import com.stefsav.muscutracker.chat.GeneralChatScreen
 import com.stefsav.muscutracker.chat.OnlineUsersBanner
+import com.stefsav.muscutracker.chat.PrivateChatScreen
+import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
 import com.stefsav.muscutracker.chat.getOrCreateChatSenderId
 import com.stefsav.muscutracker.chat.notifyIncomingChatMessage
 import com.stefsav.muscutracker.chat.notifyIncomingPrivateChatMessage
-import kotlinx.coroutines.flow.collectLatest
 import com.stefsav.muscutracker.chat.registerCurrentFcmToken
 import com.stefsav.muscutracker.chat.registerUserPresence
-import com.stefsav.muscutracker.chat.ChatMessage
-import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
-import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
-import com.stefsav.muscutracker.chat.ChatDirectoryRepository
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
-import com.stefsav.muscutracker.chat.PrivateChatScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -124,7 +122,6 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import android.util.Base64
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.max
@@ -476,7 +473,6 @@ private val homeAbsProgram: List<HomeAbsExercise> = listOf(
     HomeAbsExercise("Rotations russes pieds levés avec poids", false, 30, 7.5, 30, "Pieds décollés, charge de référence 7,5 kg.")
 )
 
-
 private val muscles = exercisesByMuscle.keys.toList()
 private val repOptions = (1..30).map { it.toString() }
 private val plankDurationOptions = listOf("15", "20", "30", "45", "60", "75", "90", "120")
@@ -590,6 +586,7 @@ private fun updateExerciseWeightUsage(
     saveExerciseWeightUsage(context, nextUsage)
     return nextUsage
 }
+
 private fun saveFitBytesToDocuments(
     context: Context,
     bytes: ByteArray,
@@ -2377,7 +2374,6 @@ private fun createWorkoutShareBitmap(
     )
 }
 
-
 private fun shareWorkoutImage(
     context: Context,
     bitmap: Bitmap,
@@ -2882,20 +2878,19 @@ fun MuscuTrackerApp(
                 applyUpdateCheckResult(res)
             }
 
-             LaunchedEffect(profile.firstName) {
-                 val cleanAuthor = profile.firstName.trim().ifBlank { "Athlète" }.take(28)
-                 while (true) {
-                     registerUserPresence(context, cleanAuthor)
-                     runCatching {
-                           chatDirectoryRepository.publishMember(
-                              senderId = myChatSenderId,
-                              displayName = cleanAuthor
-                          )
-                       }
-                       delay(45_000L)
+            LaunchedEffect(profile.firstName) {
+                val cleanAuthor = profile.firstName.trim().ifBlank { "Athlète" }.take(28)
+                while (true) {
+                    registerUserPresence(context, cleanAuthor)
+                    runCatching {
+                        chatDirectoryRepository.publishMember(
+                            senderId = myChatSenderId,
+                            displayName = cleanAuthor
+                        )
                     }
-                 }
-
+                    delay(45_000L)
+                }
+            }
 
             LaunchedEffect(currentScreen) {
                 if (currentScreen == "workout") {
@@ -2976,53 +2971,53 @@ fun MuscuTrackerApp(
             }
 
             val privateRecipientId by remember(currentScreen, profileConfigured) {
-    mutableStateOf(
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
-            .orEmpty()
-            .trim()
-    )
-}
-
-LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, currentScreen, blueTheme, palette) {
-    if (privateRecipientId.isBlank()) return@LaunchedEffect
-    var baselineDone = false
-    var lastSeenPrivateTs = 0L
-
-    privateChatRepository.observePrivateMessages(myChatSenderId, privateRecipientId)
-        .collectLatest { latestList ->
-            if (latestList.isEmpty()) return@collectLatest
-            val newestMsg = latestList.maxByOrNull { it.timestampMs } ?: return@collectLatest
-            val prefs = context.getSharedPreferences("muscu_tracker_chat_prefs", Context.MODE_PRIVATE)
-
-            if (!baselineDone) {
-                lastSeenPrivateTs = maxOf(lastSeenPrivateTs, newestMsg.timestampMs)
-                if (prefs.getLong("last_notified_private_chat_timestamp_ms", 0L) == 0L) {
-                    prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs).apply()
-                }
-                baselineDone = true
-                return@collectLatest
-            }
-
-            val isTrulyNew = newestMsg.timestampMs > lastSeenPrivateTs
-            lastSeenPrivateTs = maxOf(lastSeenPrivateTs, newestMsg.timestampMs)
-            if (!isTrulyNew) return@collectLatest
-
-            if (currentScreen != "private_chat" && newestMsg.senderId != myChatSenderId) {
-                prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs - 1L).apply()
-                notifyIncomingPrivateChatMessage(
-                    context = context,
-                    message = newestMsg,
-                    mySenderId = myChatSenderId,
-                    mainActivityClass = MainActivity::class.java,
-                    themeColorInt = palette.bgTop.toArgb(),
-                    isBlueTheme = blueTheme
+                mutableStateOf(
+                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
+                        .orEmpty()
+                        .trim()
                 )
-            } else {
-                prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs).apply()
             }
-        }
-}
+
+            LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, currentScreen, blueTheme, palette) {
+                if (privateRecipientId.isBlank()) return@LaunchedEffect
+                var baselineDone = false
+                var lastSeenPrivateTs = 0L
+
+                privateChatRepository.observePrivateMessages(myChatSenderId, privateRecipientId)
+                    .collectLatest { latestList ->
+                        if (latestList.isEmpty()) return@collectLatest
+                        val newestMsg = latestList.maxByOrNull { it.timestampMs } ?: return@collectLatest
+                        val prefs = context.getSharedPreferences("muscu_tracker_chat_prefs", Context.MODE_PRIVATE)
+
+                        if (!baselineDone) {
+                            lastSeenPrivateTs = maxOf(lastSeenPrivateTs, newestMsg.timestampMs)
+                            if (prefs.getLong("last_notified_private_chat_timestamp_ms", 0L) == 0L) {
+                                prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs).apply()
+                            }
+                            baselineDone = true
+                            return@collectLatest
+                        }
+
+                        val isTrulyNew = newestMsg.timestampMs > lastSeenPrivateTs
+                        lastSeenPrivateTs = maxOf(lastSeenPrivateTs, newestMsg.timestampMs)
+                        if (!isTrulyNew) return@collectLatest
+
+                        if (currentScreen != "private_chat" && newestMsg.senderId != myChatSenderId) {
+                            prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs - 1L).apply()
+                            notifyIncomingPrivateChatMessage(
+                                context = context,
+                                message = newestMsg,
+                                mySenderId = myChatSenderId,
+                                mainActivityClass = MainActivity::class.java,
+                                themeColorInt = palette.bgTop.toArgb(),
+                                isBlueTheme = blueTheme
+                            )
+                        } else {
+                            prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs).apply()
+                        }
+                    }
+            }
 
             var sessionName by remember { mutableStateOf(restored?.sessionName ?: "Séance Muscu") }
             var sessionDateStr by remember { mutableStateOf(restored?.sessionDateStr ?: currentDateShortString()) }
@@ -3467,7 +3462,6 @@ LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, curren
                                     scope.launch { drawerState.close() }
                                 }
                             )
-
                             NavigationDrawerItem(
                                 label = { Text("Profil", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "profile",
@@ -3496,11 +3490,10 @@ LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, curren
                                 label = { Text("Tchat privé", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "private_chat",
                                 onClick = {
-                                     currentScreen = "private_chat"
-                                     scope.launch { drawerState.close() }
+                                    currentScreen = "private_chat"
+                                    scope.launch { drawerState.close() }
                                 }
                             )
-
                             NavigationDrawerItem(
                                 label = { Text("Mode d'emploi", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "guide",
@@ -3658,92 +3651,95 @@ LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, curren
                     "abs_program" -> {
                         HomeAbsProgramScreen(
                             palette = palette,
-                            onLogAbsSet = { exName, targetValue, weightKg, restSec, nowMillis ->
+                            onLogAbsSet = { exName, targetValue, weightKg, restSec, workSec, nowMillis ->
                                 if (startTime == null) {
                                     startTime = currentTimeString()
                                     startMillis = nowMillis
                                     endTime = "En cours"
                                 }
-                               val restBeforeThisSet = lastCompletedRestSec
-                                   ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
-                                   ?: restSec
-                               lastSetMillis = nowMillis
-                               lastCompletedRestSec = restSec
+                                val restBeforeThisSet = lastCompletedRestSec
+                                    ?: lastSetMillis?.let { ((nowMillis - it) / 1000L).toInt() }
+                                    ?: restSec
+                                lastSetMillis = nowMillis
+                                lastCompletedRestSec = restSec
 
-                               sets.add(
-                                   SetEntry(
-                                       muscle = "Abdominaux",
-                                       exercise = exName,
-                                       reps = targetValue,
-                                       weightKg = weightKg,
-                                       restSeconds = restBeforeThisSet,
-                                       timeStr = currentShortTimeString(),
-                                       timeMillis = nowMillis
-                                  )
-                               )
-                               exerciseRecords = updateExerciseRecord(
-                                   context = context,
-                                   currentMap = exerciseRecords,
-                                   exercise = exName,
-                                   reps = targetValue,
-                                   weightKg = weightKg,
-                                   timestampMillis = nowMillis
-                               )
-                               if (weightKg > 0.0) {
-                                   exerciseWeightUsage = updateExerciseWeightUsage(
+                                accumulatedActiveWorkSec += workSec.coerceAtLeast(0)
+                                if (restBeforeThisSet > 0) {
+                                    accumulatedPauseSec += restBeforeThisSet
+                                }
+                                liveSessionSec = computeExercisesTimerSec()
+
+                                sets.add(
+                                    SetEntry(
+                                        muscle = "Abdominaux",
+                                        exercise = exName,
+                                        reps = targetValue,
+                                        weightKg = weightKg,
+                                        restSeconds = restBeforeThisSet,
+                                        timeStr = currentShortTimeString(),
+                                        timeMillis = nowMillis
+                                    )
+                                )
+                                exerciseRecords = updateExerciseRecord(
+                                    context = context,
+                                    currentMap = exerciseRecords,
+                                    exercise = exName,
+                                    reps = targetValue,
+                                    weightKg = weightKg,
+                                    timestampMillis = nowMillis
+                                )
+                                if (weightKg > 0.0) {
+                                    exerciseWeightUsage = updateExerciseWeightUsage(
                                         context = context,
                                         currentUsage = exerciseWeightUsage,
                                         exercise = exName,
                                         weightKg = weightKg
-                                  )
+                                    )
                                 }
                                 persistCurrentState()
                                 WorkoutForegroundService.startOrUpdate(context, sets.size, sets.sumOf { it.reps * it.weightKg })
                                 TodaySessionsWidgetUpdater.refresh(context)
                                 Toast.makeText(context, "Ajouté : $exName ($targetValue)", Toast.LENGTH_SHORT).show()
-                     },
-                     onBackToWorkout = { currentScreen = "workout" }
-                  )
-                 }
-
-
-                "profile" -> {
-                    val currentRecipientId = remember {
-                        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
-                            .orEmpty()
+                            },
+                            onBackToWorkout = { currentScreen = "workout" }
+                        )
                     }
-                    ProfileScreen(
-                        currentProfile = profile,
-                        currentPrivateRecipientId = currentRecipientId,
-                        myChatSenderId = myChatSenderId,
-                        palette = palette,
-                        directoryRepository = chatDirectoryRepository,
-                        onSaveProfile = { updated, recipientId ->
-                            saveUserProfile(context, updated)
+
+                    "profile" -> {
+                        val currentRecipientId = remember {
                             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                                .edit()
-                                .putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, recipientId.trim())
-                                .apply()
-                            profile = updated
-                            profileConfigured = true
-                            registerUserPresence(context, updated.firstName)
-                                                        scope.launch {
-                                runCatching {
-                                    chatDirectoryRepository.publishMember(
-                                        senderId = myChatSenderId,
-                                        displayName = updated.firstName
-                                    )
+                                .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
+                                .orEmpty()
+                        }
+                        ProfileScreen(
+                            currentProfile = profile,
+                            currentPrivateRecipientId = currentRecipientId,
+                            myChatSenderId = myChatSenderId,
+                            palette = palette,
+                            directoryRepository = chatDirectoryRepository,
+                            onSaveProfile = { updated, recipientId ->
+                                saveUserProfile(context, updated)
+                                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                    .edit()
+                                    .putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, recipientId.trim())
+                                    .apply()
+                                profile = updated
+                                profileConfigured = true
+                                registerUserPresence(context, updated.firstName)
+                                scope.launch {
+                                    runCatching {
+                                        chatDirectoryRepository.publishMember(
+                                            senderId = myChatSenderId,
+                                            displayName = updated.firstName
+                                        )
+                                    }
                                 }
-                            }
-
-                            currentScreen = "workout"
-                            Toast.makeText(context, "Profil enregistré", Toast.LENGTH_SHORT).show()
-                        },
-                        onCancel = { currentScreen = "workout" }
-                    )
-                }
-
+                                currentScreen = "workout"
+                                Toast.makeText(context, "Profil enregistré", Toast.LENGTH_SHORT).show()
+                            },
+                            onCancel = { currentScreen = "workout" }
+                        )
+                    }
 
                     "summary" -> {
                         SummaryScreen(
@@ -3888,6 +3884,7 @@ LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, curren
                             )
                         }
                     }
+
                     "private_chat" -> {
                         val savedRecipientId = remember(currentScreen) {
                             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -3918,7 +3915,6 @@ LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, curren
                             authorAvatarPath = profile.avatarPath
                         )
                     }
-
 
                     "guide" -> {
                         GuideScreen(
@@ -4157,70 +4153,70 @@ LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, curren
                                                     )
                                                 )
                                             }
+
                                             val recipientId = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                                                 .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
                                                 .orEmpty()
                                                 .trim()
 
-                            if (summarySets.isNotEmpty() && recipientId.isNotBlank()) {
-        val summaryText = buildString {
-            appendLine("Bilan $finalName")
-            appendLine("${summarySets.size} séries • ${summarySets.sumOf { it.reps }} rép. • ${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg • $estimatedCalories kcal")
-            append("Total ${formatDurationHms(finalTotalSec)} (travail ${formatDurationHms(finalWorkSec)}, repos ${formatDurationHms(finalPauseSec)})")
-        }
-        val fitFileName = "muscu_${currentFileStamp()}.fit"
-        val fitBase64 = runCatching {
-            val bytes = buildWorkoutFit(context, summarySets.toList(), profile)
-            val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-            if (encoded.length <= 700_000) encoded else null
-        }.getOrNull()
+                                            if (summarySets.isNotEmpty() && recipientId.isNotBlank()) {
+                                                val summaryText = buildString {
+                                                    appendLine("Bilan $finalName")
+                                                    appendLine("${summarySets.size} séries • ${summarySets.sumOf { it.reps }} rép. • ${String.format(Locale.FRANCE, "%.0f", totalVolume)} kg • $estimatedCalories kcal")
+                                                    append("Total ${formatDurationHms(finalTotalSec)} (travail ${formatDurationHms(finalWorkSec)}, repos ${formatDurationHms(finalPauseSec)})")
+                                                }
+                                                val fitFileName = "muscu_${currentFileStamp()}.fit"
+                                                val fitBase64 = runCatching {
+                                                    val bytes = buildWorkoutFit(context, summarySets.toList(), profile)
+                                                    val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                                                    if (encoded.length <= 700_000) encoded else null
+                                                }.getOrNull()
 
-        scope.launch {
-            runCatching {
-                val avatarB64 = encodeAvatarBase64FromPath(profile.avatarPath)
-                privateChatRepository.sendPrivateMessage(
-                    mySenderId = myChatSenderId,
-                    recipientSenderId = recipientId,
-                    message = ChatMessage(
-                        id = java.util.UUID.randomUUID().toString(),
-                        senderId = myChatSenderId,
-                        author = profile.firstName.ifBlank { "Athlète" },
-                        text = summaryText,
-                        timestampMs = now,
-                        authorAvatarBase64 = avatarB64,
-                        attachmentName = if (fitBase64 != null) fitFileName else null,
-                        attachmentBase64 = fitBase64
-                    )
-                )
-            }
-        }
-    }
+                                                scope.launch {
+                                                    runCatching {
+                                                        val avatarB64 = encodeAvatarBase64FromPath(profile.avatarPath)
+                                                        privateChatRepository.sendPrivateMessage(
+                                                            mySenderId = myChatSenderId,
+                                                            recipientSenderId = recipientId,
+                                                            message = ChatMessage(
+                                                                id = java.util.UUID.randomUUID().toString(),
+                                                                senderId = myChatSenderId,
+                                                                author = profile.firstName.ifBlank { "Athlète" },
+                                                                text = summaryText,
+                                                                timestampMs = now,
+                                                                authorAvatarBase64 = avatarB64,
+                                                                attachmentName = if (fitBase64 != null) fitFileName else null,
+                                                                attachmentBase64 = fitBase64
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            }
 
-            if (summarySets.isNotEmpty()) {
-                val fitFileName = "muscu_${currentFileStamp()}.fit"
-                val setsSnapshot = summarySets.toList()
-                scope.launch(Dispatchers.IO) {
-                    val savedPath = runCatching {
-                        val fitBytes = buildWorkoutFit(context, setsSnapshot, profile)
-                        saveFitBytesToDocuments(
-                            context = context,
-                            bytes = fitBytes,
-                            fileName = fitFileName,
-                            subFolder = "MuscuTracker"
-                        )
-                    }.getOrNull()
+                                            if (summarySets.isNotEmpty()) {
+                                                val fitFileName = "muscu_${currentFileStamp()}.fit"
+                                                val setsSnapshot = summarySets.toList()
+                                                scope.launch(Dispatchers.IO) {
+                                                    val savedPath = runCatching {
+                                                        val fitBytes = buildWorkoutFit(context, setsSnapshot, profile)
+                                                        saveFitBytesToDocuments(
+                                                            context = context,
+                                                            bytes = fitBytes,
+                                                            fileName = fitFileName,
+                                                            subFolder = "MuscuTracker"
+                                                        )
+                                                    }.getOrNull()
 
-                    withContext(Dispatchers.Main) {
-                        if (savedPath != null) {
-                            Toast.makeText(context, "FIT enregistré : $savedPath", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Échec sauvegarde auto .FIT dans Documents", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            }
+                                                    withContext(Dispatchers.Main) {
+                                                        if (savedPath != null) {
+                                                            Toast.makeText(context, "FIT enregistré : $savedPath", Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            Toast.makeText(context, "Échec sauvegarde auto .FIT dans Documents", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                }
+                                            }
 
-            
                                             resetSessionForNextWorkout(startImmediately = false)
                                             clearActiveSession(context)
                                             WorkoutForegroundService.stop(context)
@@ -4983,7 +4979,14 @@ private fun RecordsScreen(
 @Composable
 private fun HomeAbsProgramScreen(
     palette: AppPalette,
-    onLogAbsSet: (exercise: String, targetValue: Int, weightKg: Double, restSec: Int, timestampMillis: Long) -> Unit,
+    onLogAbsSet: (
+        exercise: String,
+        targetValue: Int,
+        weightKg: Double,
+        restSec: Int,
+        workSec: Int,
+        timestampMillis: Long
+    ) -> Unit,
     onBackToWorkout: () -> Unit
 ) {
     var roundIndex by remember { mutableIntStateOf(1) }
@@ -5039,9 +5042,14 @@ private fun HomeAbsProgramScreen(
         } else {
             customTarget
         }
+        val loggedWorkSec = if (exercise.isTimedSeconds && !isBonus) {
+            workElapsedSec.coerceAtLeast(1)
+        } else {
+            workElapsedSec.coerceAtLeast(0)
+        }
 
         playGongSound(GongCue.END_SET)
-        onLogAbsSet(exercise.name, loggedTarget, customWeightKg, customRestSec, now)
+        onLogAbsSet(exercise.name, loggedTarget, customWeightKg, customRestSec, loggedWorkSec, now)
         completedSetsCount += 1
 
         if (isBonus) {
@@ -5069,7 +5077,6 @@ private fun HomeAbsProgramScreen(
         }
     }
 
-    // Tick horloge pour le temps total
     LaunchedEffect(phase, circuitStartMillis) {
         while (phase == "WORK" || phase == "REST") {
             nowTickMillis = System.currentTimeMillis()
@@ -5078,7 +5085,6 @@ private fun HomeAbsProgramScreen(
         nowTickMillis = System.currentTimeMillis()
     }
 
-    // Chrono de travail (auto-validation sur gainage chronométré)
     LaunchedEffect(phase, exercise.isTimedSeconds, customTarget) {
         if (phase != "WORK") return@LaunchedEffect
         while (phase == "WORK") {
@@ -5092,7 +5098,6 @@ private fun HomeAbsProgramScreen(
         }
     }
 
-    // Chrono de repos entre exercices -> démarrage automatique de la série suivante à 0s
     LaunchedEffect(phase) {
         if (phase != "REST") return@LaunchedEffect
         while (phase == "REST" && restRemainingSec > 0) {
@@ -5131,7 +5136,6 @@ private fun HomeAbsProgramScreen(
             color = WhiteText
         )
 
-        // Barre de sélection rapide des exercices
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -5162,7 +5166,6 @@ private fun HomeAbsProgramScreen(
             }
         }
 
-        // Carte principale : exercice, phase, chrono
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -5221,7 +5224,6 @@ private fun HomeAbsProgramScreen(
                     }
                 }
 
-                // Réglage objectif (reps ou secondes)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = palette.innerSurface,
@@ -5272,7 +5274,6 @@ private fun HomeAbsProgramScreen(
                     }
                 }
 
-                // Réglage repos inter-exercices
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = palette.innerSurface,
@@ -5422,7 +5423,6 @@ private fun HomeAbsProgramScreen(
             }
         }
 
-        // Résultat : temps total, temps de travail, temps de repos
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -5491,7 +5491,6 @@ private fun HomeAbsProgramScreen(
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
-
 
 @Composable
 private fun GuideScreen(
@@ -5853,7 +5852,6 @@ private fun AvatarCropDialog(
             }
         }
     }
-
 }
 
 @Composable
@@ -5866,7 +5864,6 @@ private fun ProfileScreen(
     onSaveProfile: (UserProfile, String) -> Unit,
     onCancel: () -> Unit
 ) {
-
     val context = LocalContext.current
 
     var firstName by remember { mutableStateOf(currentProfile.firstName) }
@@ -5885,8 +5882,6 @@ private fun ProfileScreen(
     val directoryMembers by remember(directoryRepository, myChatSenderId) {
         directoryRepository.observeMembers(excludeSenderId = myChatSenderId)
     }.collectAsState(initial = emptyList())
-
-
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -6083,66 +6078,66 @@ private fun ProfileScreen(
                 }
             }
         }
-               Text(
-    text = "Choisir un membre (annuaire)",
-    style = MaterialTheme.typography.labelLarge,
-    fontWeight = FontWeight.Bold,
-    color = WhiteText
-)
-if (directoryMembers.isEmpty()) {
-    Text(
-        text = "Aucun autre membre détecté pour l'instant.",
-        style = MaterialTheme.typography.bodySmall,
-        color = CreamSurface
-    )
-} else {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        directoryMembers.forEach { member ->
-            val isSelected = privateRecipientId == member.senderId
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isSelected) GoldPill else CreamSurface,
-                border = BorderStroke(if (isSelected) 2.dp else 1.dp, InkBlack),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { privateRecipientId = member.senderId }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = member.displayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Black,
-                        color = InkBlack
-                    )
-                    Text(
-                        text = member.senderId.take(8),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkBlack.copy(alpha = 0.7f)
-                    )
+
+        Text(
+            text = "Choisir un membre (annuaire)",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = WhiteText
+        )
+        if (directoryMembers.isEmpty()) {
+            Text(
+                text = "Aucun autre membre détecté pour l'instant.",
+                style = MaterialTheme.typography.bodySmall,
+                color = CreamSurface
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                directoryMembers.forEach { member ->
+                    val isSelected = privateRecipientId == member.senderId
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) GoldPill else CreamSurface,
+                        border = BorderStroke(if (isSelected) 2.dp else 1.dp, InkBlack),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { privateRecipientId = member.senderId }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = member.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Black,
+                                color = InkBlack
+                            )
+                            Text(
+                                text = member.senderId.take(8),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkBlack.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
                 }
             }
         }
-    }
-}
-             
-        OutlinedTextField(
-                    value = privateRecipientId,
-                    onValueChange = { privateRecipientId = it.trim() },
-                    label = { Text("ID destinataire privé (bilan auto)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "Mon ID tchat : $myChatSenderId",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CreamSurface
-                )
 
+        OutlinedTextField(
+            value = privateRecipientId,
+            onValueChange = { privateRecipientId = it.trim() },
+            label = { Text("ID destinataire privé (bilan auto)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = "Mon ID tchat : $myChatSenderId",
+            style = MaterialTheme.typography.bodySmall,
+            color = CreamSurface
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CreamSelectorPill(
@@ -6156,7 +6151,7 @@ if (directoryMembers.isEmpty()) {
                     val weight = weightText.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg
                     val height = heightText.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm
                     val age = ageText.toIntOrNull() ?: currentProfile.ageYears
-                                        onSaveProfile(
+                    onSaveProfile(
                         UserProfile(
                             firstName = firstName.trim(),
                             weightKg = weight.coerceIn(35.0, 250.0),
@@ -6167,14 +6162,13 @@ if (directoryMembers.isEmpty()) {
                         ),
                         privateRecipientId
                     )
-
                 },
                 modifier = Modifier.weight(1f)
             )
         }
         Spacer(modifier = Modifier.height(16.dp))
     }
-  }
+}
 
 @Composable
 private fun SummaryScreen(
