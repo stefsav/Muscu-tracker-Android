@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 
+private const val FIREBASE_DB_URL =
+    "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
+
 data class ChatDirectoryEntry(
     val senderId: String = "",
     val displayName: String = "Athlète",
@@ -16,7 +19,7 @@ data class ChatDirectoryEntry(
 )
 
 class ChatDirectoryRepository(
-    private val database: FirebaseDatabase = FirebaseDatabase.getInstance()
+    private val database: FirebaseDatabase = FirebaseDatabase.getInstance(FIREBASE_DB_URL)
 ) {
     private val directoryRef = database.reference.child("chat_directory")
 
