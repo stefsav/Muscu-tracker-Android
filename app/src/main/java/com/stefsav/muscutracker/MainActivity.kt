@@ -130,8 +130,6 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"
 private const val GARMIN_SUBFOLDER = "MuscuTracker"
