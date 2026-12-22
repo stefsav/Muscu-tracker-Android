@@ -23,6 +23,7 @@ import com.stefsav.muscutracker.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val FIREBASE_DB_URL = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
+private fun dbInstance(): FirebaseDatabase = FirebaseDatabase.getInstance(FIREBASE_DB_URL)
 private const val FCM_TOKENS_NODE = "fcm_tokens"
 private const val PRESENCE_NODE = "presence"
 private const val CHAT_CHANNEL_ID = "muscu_tracker_chat_channel"
