@@ -27,8 +27,10 @@ private fun dbInstance(): FirebaseDatabase = FirebaseDatabase.getInstance(FIREBA
 private const val FCM_TOKENS_NODE = "fcm_tokens"
 private const val PRESENCE_NODE = "presence"
 private const val CHAT_CHANNEL_ID = "muscu_tracker_chat_channel"
+private const val PRIVATE_CHAT_CHANNEL_ID = "muscu_tracker_private_chat_channel"
 private const val CHAT_PREFS_NAME = "muscu_tracker_chat_prefs"
 private const val KEY_LAST_NOTIFIED_TS = "last_notified_chat_timestamp_ms"
+private const val KEY_LAST_NOTIFIED_PRIVATE_TS = "last_notified_private_chat_timestamp_ms"
 
 private val foregroundNotifSeq = AtomicInteger(2000)
 
@@ -49,6 +51,21 @@ private fun ensureChatNotificationChannel(context: Context) {
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "Notifications lors de la réception d'un message dans le tchat"
+            enableVibration(true)
+        }
+        nm.createNotificationChannel(channel)
+    }
+}
+
+private fun ensurePrivateChatNotificationChannel(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            PRIVATE_CHAT_CHANNEL_ID,
+            "Messages Tchat privé",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Notifications lors de la réception d'un message privé ou d'un fichier .FIT"
             enableVibration(true)
         }
         nm.createNotificationChannel(channel)
@@ -161,6 +178,88 @@ fun notifyIncomingChatMessage(
 
         if (ts > 0L) {
             prefs.edit().putLong(KEY_LAST_NOTIFIED_TS, ts).apply()
+        }
+    } catch (_: Exception) {
+    }
+}
+
+fun notifyIncomingPrivateChatMessage(
+    context: Context,
+    message: Any,
+    mySenderId: String,
+    mainActivityClass: Class<*>,
+    themeColorInt: Int,
+    isBlueTheme: Boolean
+) {
+    try {
+        val senderId = extractStringProp(message, listOf("senderId", "authorId", "userId"))
+        if (senderId.isNotBlank() && senderId == mySenderId) return
+
+        val text = extractStringProp(message, listOf("text", "body", "message"))
+        val attachmentName = extractStringProp(message, listOf("attachmentName"))
+        val body = when {
+            text.isNotBlank() && attachmentName.isNotBlank() -> "$text • $attachmentName"
+            text.isNotBlank() -> text
+            attachmentName.isNotBlank() -> "Fichier .FIT reçu : $attachmentName"
+            else -> return
+        }
+
+        val ts = extractLongProp(message, listOf("timestampMs", "timestamp", "createdAt"))
+        val prefs = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        val lastTs = prefs.getLong(KEY_LAST_NOTIFIED_PRIVATE_TS, 0L)
+        if (ts > 0L && ts <= lastTs) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        ensurePrivateChatNotificationChannel(context)
+
+        val author = extractStringProp(
+            message,
+            listOf("authorName", "author", "senderName", "sender", "userName", "pseudo", "name")
+        ).ifBlank { "Membre" }
+
+        val notifId = if (ts > 0L) {
+            ((ts % 1_000_000_000L).toInt() + 500_000_000)
+        } else {
+            foregroundNotifSeq.incrementAndGet()
+        }
+
+        val openIntent = Intent(context, mainActivityClass).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_screen", "private_chat")
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, PRIVATE_CHAT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("MP • $author")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setColor(themeColorInt)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+
+        if (isBlueTheme) {
+            builder.setSubText("Thème bleu")
+        }
+
+        NotificationManagerCompat.from(context).notify(notifId, builder.build())
+
+        if (ts > 0L) {
+            prefs.edit().putLong(KEY_LAST_NOTIFIED_PRIVATE_TS, ts).apply()
         }
     } catch (_: Exception) {
     }
@@ -316,29 +415,57 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
 
         if (senderId.isNotBlank() && senderId == mySenderId) return
 
-        val title = data["author"]?.takeIf { it.isNotBlank() }
-            ?.let { "Tchat • $it" }
-            ?: remoteMessage.notification?.title
-            ?: "Tchat général"
+        val isPrivate = data["chat_type"] == "private" || data["open_screen"] == "private_chat"
+        val openScreen = if (isPrivate) "private_chat" else "chat"
+        val channelId = if (isPrivate) PRIVATE_CHAT_CHANNEL_ID else CHAT_CHANNEL_ID
+        val prefix = if (isPrivate) "MP" else "Tchat"
 
-        val body = data["text"]?.takeIf { it.isNotBlank() }
+        val title = data["author"]?.takeIf { it.isNotBlank() }
+            ?.let { "$prefix • $it" }
+            ?: remoteMessage.notification?.title
+            ?: if (isPrivate) "Tchat privé" else "Tchat général"
+
+        val attachmentName = data["attachmentName"].orEmpty()
+        val rawBody = data["text"]?.takeIf { it.isNotBlank() }
             ?: remoteMessage.notification?.body
-            ?: return
+        val body = when {
+            !rawBody.isNullOrBlank() && attachmentName.isNotBlank() -> "$rawBody • $attachmentName"
+            !rawBody.isNullOrBlank() -> rawBody
+            attachmentName.isNotBlank() -> "Fichier .FIT reçu : $attachmentName"
+            else -> return
+        }
 
         val ts = data["timestampMs"]?.toLongOrNull() ?: 0L
-        val notifId = if (ts > 0L) (ts % 1_000_000_000L).toInt() else notifSeq.incrementAndGet()
+        val notifId = if (ts > 0L) {
+            (ts % 1_000_000_000L).toInt() + if (isPrivate) 500_000_000 else 0
+        } else {
+            notifSeq.incrementAndGet()
+        }
 
-        showPushNotification(this, title, body, notifId)
+        showPushNotification(
+            context = this,
+            title = title,
+            body = body,
+            notificationId = notifId,
+            channelId = channelId,
+            openScreen = openScreen
+        )
     }
 
     private fun showPushNotification(
         context: Context,
         title: String,
         body: String,
-        notificationId: Int
+        notificationId: Int,
+        channelId: String = CHAT_CHANNEL_ID,
+        openScreen: String = "chat"
     ) {
         try {
-            ensureChatNotificationChannel(context)
+            if (openScreen == "private_chat") {
+                ensurePrivateChatNotificationChannel(context)
+            } else {
+                ensureChatNotificationChannel(context)
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val granted = ContextCompat.checkSelfPermission(
@@ -350,7 +477,7 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra("open_screen", "chat")
+                putExtra("open_screen", openScreen)
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,
@@ -359,7 +486,7 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val notif = NotificationCompat.Builder(context, CHAT_CHANNEL_ID)
+            val notif = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentTitle(title)
                 .setContentText(body)
