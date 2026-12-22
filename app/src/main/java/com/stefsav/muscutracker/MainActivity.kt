@@ -152,6 +152,7 @@ private const val KEY_AGE_YEARS = "profile_age_years"
 private const val KEY_IS_MALE = "profile_is_male"
 private const val KEY_AVATAR_PATH = "profile_avatar_path"
 private const val KEY_PROFILE_CONFIGURED = "profile_configured"
+private const val KEY_USER_GYM_NAME = "profile_gym_name"
 private const val KEY_ACTIVE_SESSION = "active_session_json"
 private const val KEY_BLUE_THEME = "pref_blue_theme"
 private const val KEY_WIDGET_CHAT = "widget_recent_chat_json"
@@ -523,15 +524,47 @@ private fun formatRecordDate(millis: Long): String {
         .format(DateTimeFormatter.ofPattern("dd/MM/yy", Locale.FRANCE))
 }
 
+private fun loadUserGymName(context: Context): String =
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_USER_GYM_NAME, "")
+        .orEmpty()
+
+private fun saveUserGymName(context: Context, gymName: String) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_USER_GYM_NAME, gymName.trim())
+        .apply()
+}
+
+private fun openMapsSearchForGym(context: Context, query: String) {
+    val cleanQuery = query.trim().ifBlank { "salle de sport" }
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(cleanQuery)}"))
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        val webIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encode(cleanQuery)}")
+        )
+        context.startActivity(webIntent)
+    }
+}
+
+private fun shortGymLabel(gymName: String, isAtGym: Boolean): String {
+    val clean = gymName.trim()
+    if (clean.contains("diderot", ignoreCase = true) || isAtGym) return "FP Diderot"
+    return clean.take(18)
+}
+
 private fun loadDiplomaLocation(context: Context, fallbackIsAtGym: Boolean): String {
     val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .getString(KEY_DIPLOMA_LOCATION, null)
-    return if (!saved.isNullOrBlank()) {
-        saved
-    } else if (fallbackIsAtGym) {
-        "Fitness Park Diderot"
-    } else {
-        "Saint-Maurice"
+    val profileGym = loadUserGymName(context)
+    return when {
+        !saved.isNullOrBlank() -> saved
+        fallbackIsAtGym -> "Fitness Park Diderot"
+        profileGym.isNotBlank() -> profileGym
+        else -> "Saint-Maurice"
     }
 }
 
@@ -887,6 +920,7 @@ private val jjMmAaFormatter = DateTimeFormatter.ofPattern("dd MM yy", Locale.FRA
 private fun buildAutoSessionName(
     mode: WorkoutMode,
     isAtGym: Boolean,
+    profileGymName: String = "",
     isAbsProgram: Boolean = false,
     date: LocalDate = LocalDate.now()
 ): String {
@@ -896,7 +930,8 @@ private fun buildAutoSessionName(
         mode == WorkoutMode.LOWER -> "Bas"
         else -> "Libre"
     }
-    val placeSuffix = if (isAtGym) " FP Diderot" else ""
+    val shortPlace = shortGymLabel(profileGymName, isAtGym)
+    val placeSuffix = if (shortPlace.isNotBlank()) " $shortPlace" else ""
     val dateSuffix = date.format(jjMmAaFormatter)
     return "Séance Muscu $label$placeSuffix $dateSuffix"
 }
@@ -2889,6 +2924,7 @@ fun MuscuTrackerApp(
             var initialChatBaselineDone by remember { mutableStateOf(false) }
             var lastSeenMsgTs by remember { mutableLongStateOf(0L) }
             var gymStatus by remember { mutableStateOf(GymPresenceStatus(isAtGym = false)) }
+            var profileGymName by remember { mutableStateOf(loadUserGymName(context)) }
             var diplomaLocation by remember {
                 mutableStateOf(loadDiplomaLocation(context, fallbackIsAtGym = false))
             }
@@ -2926,7 +2962,57 @@ fun MuscuTrackerApp(
             var targetSetsForStep by remember { mutableStateOf(restored?.targetSetsForStep ?: 3) }
             var setsDoneOnStep by remember { mutableStateOf(restored?.setsDoneOnStep ?: 0) }
 
-            fun persistCurrentState() {
+            val initialMuscle = remember(restored) {
+                val candidate = restored?.selectedMuscle
+                if (!candidate.isNullOrBlank() && exercisesByMuscle.containsKey(candidate)) {
+                    candidate
+                } else {
+                    muscles.first()
+                }
+            }
+            var selectedMuscle by remember { mutableStateOf(initialMuscle) }
+            var muscleMenuOpen by remember { mutableStateOf(false) }
+            val muscleExercises = remember(selectedMuscle) {
+                exercisesByMuscle[selectedMuscle].orEmpty()
+            }
+            val initialExercise = remember(restored, initialMuscle) {
+                val available = exercisesByMuscle[initialMuscle].orEmpty()
+                val candidate = restored?.selectedExercise
+                if (!candidate.isNullOrBlank() && available.contains(candidate)) {
+                    candidate
+                } else {
+                    available.firstOrNull() ?: ""
+                }
+            }
+            var selectedExercise by remember { mutableStateOf(initialExercise) }
+            var exerciseMenuOpen by remember { mutableStateOf(false) }
+
+            var repsText by remember { mutableStateOf("") }
+            var repsMenuOpen by remember { mutableStateOf(false) }
+            var weightText by remember { mutableStateOf("") }
+            var weightMenuOpen by remember { mutableStateOf(false) }
+
+            var pauseStartMillis by remember { mutableStateOf(restored?.pauseStartMillis) }
+            var pauseRunning by remember { mutableStateOf(restored?.pauseRunning ?: false) }
+            var accumulatedPauseSec by remember { mutableStateOf(restored?.accumulatedPauseSec ?: 0) }
+            var elapsedPauseSec by remember {
+                mutableStateOf(
+                    if (restored?.pauseRunning == true && restored.pauseStartMillis != null) {
+                        ((System.currentTimeMillis() - restored.pauseStartMillis) / 1000L).toInt().coerceAtLeast(0)
+                    } else {
+                        0
+                    }
+                )
+            }
+            var lastCompletedRestSec by remember { mutableStateOf(restored?.lastCompletedRestSec) }
+
+            val sets = remember {
+                mutableStateListOf<SetEntry>().apply {
+                    if (restored != null) addAll(restored.sets)
+                }
+            }
+
+            fun persistFullState() {
                 saveActiveSession(
                     context,
                     PersistedSession(
@@ -2937,10 +3023,10 @@ fun MuscuTrackerApp(
                         endTime = endTime,
                         endMillis = endMillis,
                         lastSetMillis = lastSetMillis,
-                        pauseStartMillis = null,
-                        pauseRunning = false,
-                        accumulatedPauseSec = 0,
-                        lastCompletedRestSec = null,
+                        pauseStartMillis = pauseStartMillis,
+                        pauseRunning = pauseRunning,
+                        accumulatedPauseSec = accumulatedPauseSec,
+                        lastCompletedRestSec = lastCompletedRestSec,
                         accumulatedActiveWorkSec = accumulatedActiveWorkSec,
                         activeSegmentStartMillis = activeSegmentStartMillis,
                         sessionTimerRunning = sessionTimerRunning,
@@ -2948,9 +3034,9 @@ fun MuscuTrackerApp(
                         programStepIndex = programStepIndex,
                         targetSetsForStep = targetSetsForStep,
                         setsDoneOnStep = setsDoneOnStep,
-                        selectedMuscle = null,
-                        selectedExercise = null,
-                        sets = emptyList()
+                        selectedMuscle = selectedMuscle,
+                        selectedExercise = selectedExercise,
+                        sets = sets.toList()
                     )
                 )
             }
@@ -3007,11 +3093,19 @@ fun MuscuTrackerApp(
                             diplomaLocation = "Fitness Park Diderot"
                         }
                         if (!sessionNameCustomizedByUser) {
-                            sessionName = buildAutoSessionName(workoutMode, isAtGym = true)
-                            persistCurrentState()
+                            sessionName = buildAutoSessionName(
+                                mode = workoutMode,
+                                isAtGym = true,
+                                profileGymName = profileGymName
+                            )
+                            persistFullState()
                         }
                     } else if (!sessionNameCustomizedByUser && restored == null && startTime == null) {
-                        sessionName = buildAutoSessionName(workoutMode, isAtGym = false)
+                        sessionName = buildAutoSessionName(
+                            mode = workoutMode,
+                            isAtGym = false,
+                            profileGymName = profileGymName
+                        )
                     }
                 }
             }
@@ -3121,56 +3215,6 @@ fun MuscuTrackerApp(
                     }
             }
 
-            val initialMuscle = remember(restored) {
-                val candidate = restored?.selectedMuscle
-                if (!candidate.isNullOrBlank() && exercisesByMuscle.containsKey(candidate)) {
-                    candidate
-                } else {
-                    muscles.first()
-                }
-            }
-            var selectedMuscle by remember { mutableStateOf(initialMuscle) }
-            var muscleMenuOpen by remember { mutableStateOf(false) }
-            val muscleExercises = remember(selectedMuscle) {
-                exercisesByMuscle[selectedMuscle].orEmpty()
-            }
-            val initialExercise = remember(restored, initialMuscle) {
-                val available = exercisesByMuscle[initialMuscle].orEmpty()
-                val candidate = restored?.selectedExercise
-                if (!candidate.isNullOrBlank() && available.contains(candidate)) {
-                    candidate
-                } else {
-                    available.firstOrNull() ?: ""
-                }
-            }
-            var selectedExercise by remember { mutableStateOf(initialExercise) }
-            var exerciseMenuOpen by remember { mutableStateOf(false) }
-
-            var repsText by remember { mutableStateOf("") }
-            var repsMenuOpen by remember { mutableStateOf(false) }
-            var weightText by remember { mutableStateOf("") }
-            var weightMenuOpen by remember { mutableStateOf(false) }
-
-            var pauseStartMillis by remember { mutableStateOf(restored?.pauseStartMillis) }
-            var pauseRunning by remember { mutableStateOf(restored?.pauseRunning ?: false) }
-            var accumulatedPauseSec by remember { mutableStateOf(restored?.accumulatedPauseSec ?: 0) }
-            var elapsedPauseSec by remember {
-                mutableStateOf(
-                    if (restored?.pauseRunning == true && restored.pauseStartMillis != null) {
-                        ((System.currentTimeMillis() - restored.pauseStartMillis) / 1000L).toInt().coerceAtLeast(0)
-                    } else {
-                        0
-                    }
-                )
-            }
-            var lastCompletedRestSec by remember { mutableStateOf(restored?.lastCompletedRestSec) }
-
-            val sets = remember {
-                mutableStateListOf<SetEntry>().apply {
-                    if (restored != null) addAll(restored.sets)
-                }
-            }
-
             var summarySessionName by remember { mutableStateOf(sessionName) }
             var summarySessionDateStr by remember { mutableStateOf(sessionDateStr) }
             var summaryStartTime by remember { mutableStateOf(startTime) }
@@ -3183,35 +3227,6 @@ fun MuscuTrackerApp(
             var summaryPauseTimeSec by remember { mutableStateOf(0) }
 
             var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
-
-            fun persistFullState() {
-                saveActiveSession(
-                    context,
-                    PersistedSession(
-                        sessionName = sessionName,
-                        sessionDateStr = sessionDateStr,
-                        startTime = startTime,
-                        startMillis = startMillis,
-                        endTime = endTime,
-                        endMillis = endMillis,
-                        lastSetMillis = lastSetMillis,
-                        pauseStartMillis = pauseStartMillis,
-                        pauseRunning = pauseRunning,
-                        accumulatedPauseSec = accumulatedPauseSec,
-                        lastCompletedRestSec = lastCompletedRestSec,
-                        accumulatedActiveWorkSec = accumulatedActiveWorkSec,
-                        activeSegmentStartMillis = activeSegmentStartMillis,
-                        sessionTimerRunning = sessionTimerRunning,
-                        workoutModeName = workoutMode.name,
-                        programStepIndex = programStepIndex,
-                        targetSetsForStep = targetSetsForStep,
-                        setsDoneOnStep = setsDoneOnStep,
-                        selectedMuscle = selectedMuscle,
-                        selectedExercise = selectedExercise,
-                        sets = sets.toList()
-                    )
-                )
-            }
 
             fun applyExerciseDefaults(exercise: String, fallbackValue: Int? = null) {
                 if (isGainageExercise(exercise)) {
@@ -3260,7 +3275,11 @@ fun MuscuTrackerApp(
             fun activateProgramMode(mode: WorkoutMode) {
                 workoutMode = mode
                 if (!sessionNameCustomizedByUser) {
-                    sessionName = buildAutoSessionName(mode, isAtGym = gymStatus.isAtGym)
+                    sessionName = buildAutoSessionName(
+                        mode = mode,
+                        isAtGym = gymStatus.isAtGym,
+                        profileGymName = profileGymName
+                    )
                 }
                 if (mode != WorkoutMode.FREE) {
                     loadStepAt(0, mode)
@@ -3433,7 +3452,11 @@ fun MuscuTrackerApp(
                 val now = System.currentTimeMillis()
                 sessionDateStr = currentDateShortString()
                 sessionNameCustomizedByUser = false
-                sessionName = buildAutoSessionName(workoutMode, isAtGym = gymStatus.isAtGym)
+                sessionName = buildAutoSessionName(
+                    mode = workoutMode,
+                    isAtGym = gymStatus.isAtGym,
+                    profileGymName = profileGymName
+                )
                 startTime = if (startImmediately) currentTimeString() else null
                 startMillis = if (startImmediately) now else null
                 endTime = if (startImmediately) "En cours" else null
@@ -3543,7 +3566,12 @@ fun MuscuTrackerApp(
                                 selected = currentScreen == "abs_program",
                                 onClick = {
                                     if (!sessionNameCustomizedByUser) {
-                                        sessionName = buildAutoSessionName(workoutMode, isAtGym = gymStatus.isAtGym, isAbsProgram = true)
+                                        sessionName = buildAutoSessionName(
+                                            mode = workoutMode,
+                                            isAtGym = gymStatus.isAtGym,
+                                            profileGymName = profileGymName,
+                                            isAbsProgram = true
+                                        )
                                     }
                                     currentScreen = "abs_program"
                                     scope.launch { drawerState.close() }
@@ -3800,17 +3828,31 @@ fun MuscuTrackerApp(
                         }
                         ProfileScreen(
                             currentProfile = profile,
+                            currentGymName = profileGymName,
                             currentPrivateRecipientId = currentRecipientId,
                             myChatSenderId = myChatSenderId,
                             palette = palette,
                             directoryRepository = chatDirectoryRepository,
-                            onSaveProfile = { updated, recipientId ->
+                            onSaveProfile = { updated, gymName, recipientId ->
                                 saveUserProfile(context, updated)
+                                saveUserGymName(context, gymName)
                                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                                     .edit()
                                     .putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, recipientId.trim())
                                     .apply()
                                 profile = updated
+                                profileGymName = gymName.trim()
+                                if (profileGymName.isNotBlank()) {
+                                    diplomaLocation = profileGymName
+                                    saveDiplomaLocation(context, profileGymName)
+                                    if (!sessionNameCustomizedByUser && startTime == null) {
+                                        sessionName = buildAutoSessionName(
+                                            mode = workoutMode,
+                                            isAtGym = gymStatus.isAtGym,
+                                            profileGymName = profileGymName
+                                        )
+                                    }
+                                }
                                 profileConfigured = true
                                 registerUserPresence(context, updated.firstName)
                                 scope.launch {
@@ -4056,9 +4098,13 @@ fun MuscuTrackerApp(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = CreamSurface
                                             )
-                                            if (gymStatus.isAtGym) {
+                                            if (gymStatus.isAtGym || profileGymName.isNotBlank()) {
                                                 Text(
-                                                    text = "À la salle • Fitness Park Diderot",
+                                                    text = if (gymStatus.isAtGym) {
+                                                        "À la salle • Fitness Park Diderot"
+                                                    } else {
+                                                        "Salle : $profileGymName"
+                                                    },
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Black,
                                                     color = GoldPill
@@ -5967,16 +6013,18 @@ private fun AvatarCropDialog(
 @Composable
 private fun ProfileScreen(
     currentProfile: UserProfile,
+    currentGymName: String,
     currentPrivateRecipientId: String,
     myChatSenderId: String,
     palette: AppPalette,
     directoryRepository: ChatDirectoryRepository = remember { ChatDirectoryRepository() },
-    onSaveProfile: (UserProfile, String) -> Unit,
+    onSaveProfile: (UserProfile, String, String) -> Unit,
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
 
     var firstName by remember { mutableStateOf(currentProfile.firstName) }
+    var gymName by remember { mutableStateOf(currentGymName) }
     var weightText by remember {
         mutableStateOf(String.format(Locale.US, "%.1f", currentProfile.weightKg))
     }
@@ -6144,6 +6192,27 @@ private fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                OutlinedTextField(
+                    value = gymName,
+                    onValueChange = { gymName = it },
+                    label = { Text("Ma salle de sport") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CreamSelectorPill(
+                        text = "Chercher sur Maps",
+                        onClick = { openMapsSearchForGym(context, gymName) },
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    )
+                    CreamSelectorPill(
+                        text = "FP Diderot",
+                        onClick = { gymName = "Fitness Park Diderot" },
+                        modifier = Modifier.height(40.dp)
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = weightText,
@@ -6270,6 +6339,7 @@ private fun ProfileScreen(
                             isMale = isMale,
                             avatarPath = avatarPath
                         ),
+                        gymName.trim(),
                         privateRecipientId
                     )
                 },
