@@ -743,7 +743,7 @@ private fun estimateCaloriesWithModel(
         )
     }
     val totalSec = totalTimeSec.coerceAtLeast(workTimeSec).coerceAtLeast(sets.size * perSetSec)
-    val kcal = kcalSeance(
+    val baseKcal = kcalSeance(
         series = series,
         dureeTotaleSec = totalSec,
         poidsKg = profile.weightKg,
@@ -752,7 +752,15 @@ private fun estimateCaloriesWithModel(
         homme = profile.isMale,
         rpe = 6
     )
-    return kcal.roundToInt().coerceAtLeast(0)
+
+    val bodyweightSets = sets.count {
+        it.weightKg <= 0.0 || it.muscle.equals("Abdominaux", ignoreCase = true)
+    }
+    val weightFactor = (profile.weightKg / 63.0).coerceIn(0.75, 1.45)
+    val circuitBonusKcal = bodyweightSets * 1.15 * weightFactor
+
+    val calibrated = (baseKcal * 1.12) + circuitBonusKcal
+    return calibrated.roundToInt().coerceAtLeast(0)
 }
 
 private fun loadExerciseRecords(context: Context): Map<String, ExerciseMaxRecord> {
