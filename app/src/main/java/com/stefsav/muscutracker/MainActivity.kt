@@ -96,7 +96,7 @@ import com.stefsav.muscutracker.chat.registerCurrentFcmToken
 import com.stefsav.muscutracker.chat.registerUserPresence
 import com.stefsav.muscutracker.chat.ChatMessage
 import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
-import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPat
+import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
 import com.stefsav.muscutracker.chat.ChatDirectoryRepository
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
@@ -2739,7 +2739,7 @@ fun MuscuTrackerApp(
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
     val chatRepository = remember { FirebaseGeneralChatRepository() }
-    val privateChatRepository = remember { FirebasePrivateChatRepository() 
+    val privateChatRepository = remember { FirebasePrivateChatRepository() }
     val chatDirectoryRepository = remember { ChatDirectoryRepository() }
     val myChatSenderId = remember(context) { getOrCreateChatSenderId(context) }
 
