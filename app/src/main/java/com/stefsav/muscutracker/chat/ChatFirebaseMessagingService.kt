@@ -32,8 +32,6 @@ private const val KEY_LAST_NOTIFIED_TS = "last_notified_chat_timestamp_ms"
 
 private val foregroundNotifSeq = AtomicInteger(2000)
 
-private fun dbInstance(): FirebaseDatabase = FirebaseDatabase.getInstance(FIREBASE_DB_URL)
-
 data class OnlineUser(
     val senderId: String,
     val author: String,
