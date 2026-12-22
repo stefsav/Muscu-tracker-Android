@@ -186,6 +186,7 @@ private fun PrivateAuthorAvatar(
 @Composable
 fun PrivateChatScreen(
     recipientSenderId: String,
+    recipientName: String = "",
     defaultAuthorName: String,
     cardSurfaceColor: Color,
     creamSurfaceColor: Color,
@@ -260,8 +261,11 @@ fun PrivateChatScreen(
                     color = whiteTextColor
                 )
                 Text(
-                    text = if (cleanRecipientId.isBlank()) "Aucun destinataire configuré"
-                    else "Avec ${cleanRecipientId.take(10)}…",
+                    text = when {
+                        cleanRecipientId.isBlank() -> "Aucun destinataire configuré"
+                        recipientName.isNotBlank() -> "Avec $recipientName (${cleanRecipientId.take(6)})"
+                        else -> "Avec ${cleanRecipientId.take(10)}…"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = creamSurfaceColor
                 )
