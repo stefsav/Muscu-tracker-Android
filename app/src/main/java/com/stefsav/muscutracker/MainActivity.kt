@@ -3631,6 +3631,7 @@ fun MuscuTrackerApp(
                         currentPrivateRecipientId = currentRecipientId,
                         myChatSenderId = myChatSenderId,
                         palette = palette,
+                        directoryRepository = chatDirectoryRepository,
                         onSaveProfile = { updated, recipientId ->
                             saveUserProfile(context, updated)
                             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -5741,6 +5742,7 @@ private fun ProfileScreen(
     currentPrivateRecipientId: String,
     myChatSenderId: String,
     palette: AppPalette,
+    directoryRepository: ChatDirectoryRepository = remember { ChatDirectoryRepository() },
     onSaveProfile: (UserProfile, String) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -5760,6 +5762,10 @@ private fun ProfileScreen(
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var privateRecipientId by remember { mutableStateOf(currentPrivateRecipientId) }
+        val directoryMembers by remember(directoryRepository, myChatSenderId) {
+        directoryRepository.observeMembers(excludeSenderId = myChatSenderId)
+    }.collectAsState(initial = emptyList())
+
 
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -5957,7 +5963,54 @@ private fun ProfileScreen(
                 }
             }
         }
-                        OutlinedTextField(
+               Text(
+    text = "Choisir un membre (annuaire)",
+    style = MaterialTheme.typography.labelLarge,
+    fontWeight = FontWeight.Bold,
+    color = WhiteText
+)
+if (directoryMembers.isEmpty()) {
+    Text(
+        text = "Aucun autre membre détecté pour l'instant.",
+        style = MaterialTheme.typography.bodySmall,
+        color = CreamSurface
+    )
+} else {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        directoryMembers.forEach { member ->
+            val isSelected = privateRecipientId == member.senderId
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSelected) GoldPill else CreamSurface,
+                border = BorderStroke(if (isSelected) 2.dp else 1.dp, InkBlack),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { privateRecipientId = member.senderId }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = member.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Black,
+                        color = InkBlack
+                    )
+                    Text(
+                        text = member.senderId.take(8),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkBlack.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+    }
+}
+             
+        OutlinedTextField(
                     value = privateRecipientId,
                     onValueChange = { privateRecipientId = it.trim() },
                     label = { Text("ID destinataire privé (bilan auto)") },
