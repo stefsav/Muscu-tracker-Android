@@ -137,6 +137,7 @@ import kotlin.math.sin
 
 private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"
 private const val GARMIN_SUBFOLDER = "MuscuTracker"
+private const val DEFAULT_GYM_SEARCH_RADIUS_KM = 25.0
 
 // Liens directs Google Drive pour les mises à jour
 private const val DRIVE_VERSION_JSON_URL = "https://drive.google.com/uc?export=download&id=1zvZLAP2tjKPWNj4V3MwTyY1l1YQFSWBU"
@@ -312,6 +313,11 @@ private data class GymSearchSuggestion(
     val distanceMeters: Float? = null,
     val lat: Double? = null,
     val lon: Double? = null
+)
+
+private data class GymSearchOutcome(
+    val suggestions: List<GymSearchSuggestion>,
+    val gpsAnchored: Boolean
 )
 
 private sealed class UpdateCheckResult {
@@ -604,16 +610,16 @@ private fun isGymLikeQuery(text: String): Boolean {
 private suspend fun searchGymsByQuery(
     context: Context,
     query: String,
-    radiusKm: Double = 10.0
-): List<GymSearchSuggestion> = withContext(Dispatchers.IO) {
+    radiusKm: Double = DEFAULT_GYM_SEARCH_RADIUS_KM
+): GymSearchOutcome = withContext(Dispatchers.IO) {
     val clean = query.trim()
-    if (clean.length < 2) return@withContext emptyList()
+    if (clean.length < 2) return@withContext GymSearchOutcome(emptyList(), gpsAnchored = false)
 
     val anchor = getLastKnownLocationSafe(context)
     val latDelta = radiusKm / 111.0
     val lonDelta = if (anchor != null) {
         radiusKm / (111.0 * cos(Math.toRadians(anchor.latitude)).coerceAtLeast(0.25))
-    } else 0.14
+    } else 0.25
 
     val queriesToTry = buildList {
         add(clean)
@@ -625,7 +631,7 @@ private suspend fun searchGymsByQuery(
         }
     }.distinct()
 
-    runCatching {
+    val suggestions = runCatching {
         @Suppress("DEPRECATION")
         val geocoder = Geocoder(context, Locale.FRANCE)
         val collected = mutableListOf<GymSearchSuggestion>()
@@ -635,14 +641,14 @@ private suspend fun searchGymsByQuery(
             val results = if (anchor != null) {
                 geocoder.getFromLocationName(
                     q,
-                    8,
+                    10,
                     anchor.latitude - latDelta,
                     anchor.longitude - lonDelta,
                     anchor.latitude + latDelta,
                     anchor.longitude + lonDelta
                 )
             } else {
-                geocoder.getFromLocationName(q, 8)
+                geocoder.getFromLocationName(q, 10)
             }.orEmpty()
 
             results.forEach { addr ->
@@ -685,21 +691,23 @@ private suspend fun searchGymsByQuery(
         collected
             .distinctBy { "${it.title.lowercase(Locale.FRANCE)}|${it.subtitle.lowercase(Locale.FRANCE)}" }
             .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
-            .take(10)
+            .take(12)
     }.getOrElse { emptyList() }
+
+    GymSearchOutcome(suggestions = suggestions, gpsAnchored = anchor != null)
 }
 
 private suspend fun searchGymsAroundMe(
     context: Context,
-    radiusKm: Double = 10.0
-): List<GymSearchSuggestion> = withContext(Dispatchers.IO) {
-    if (!hasLocationPermission(context)) return@withContext emptyList()
-    val loc = getLastKnownLocationSafe(context) ?: return@withContext emptyList()
+    radiusKm: Double = DEFAULT_GYM_SEARCH_RADIUS_KM
+): GymSearchOutcome = withContext(Dispatchers.IO) {
+    if (!hasLocationPermission(context)) return@withContext GymSearchOutcome(emptyList(), gpsAnchored = false)
+    val loc = getLastKnownLocationSafe(context) ?: return@withContext GymSearchOutcome(emptyList(), gpsAnchored = false)
 
     val latDelta = radiusKm / 111.0
     val lonDelta = radiusKm / (111.0 * cos(Math.toRadians(loc.latitude)).coerceAtLeast(0.25))
 
-    runCatching {
+    val suggestions = runCatching {
         @Suppress("DEPRECATION")
         val geocoder = Geocoder(context, Locale.FRANCE)
         @Suppress("DEPRECATION")
@@ -720,7 +728,7 @@ private suspend fun searchGymsAroundMe(
             @Suppress("DEPRECATION")
             val matches = geocoder.getFromLocationName(
                 gq,
-                5,
+                6,
                 loc.latitude - latDelta,
                 loc.longitude - lonDelta,
                 loc.latitude + latDelta,
@@ -756,8 +764,10 @@ private suspend fun searchGymsAroundMe(
 
         out.distinctBy { "${it.title.lowercase(Locale.FRANCE)}|${it.subtitle.lowercase(Locale.FRANCE)}" }
             .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
-            .take(10)
+            .take(12)
     }.getOrElse { emptyList() }
+
+    GymSearchOutcome(suggestions = suggestions, gpsAnchored = true)
 }
 
 private suspend fun resolveLiveLocationLabel(context: Context, status: GymPresenceStatus): String =
@@ -6244,6 +6254,8 @@ private fun ProfileScreen(
     var diplomaLocationDraft by remember { mutableStateOf(currentDiplomaLocation) }
     var selectedSuggestionTitle by remember { mutableStateOf(currentGymName.trim()) }
     var gymSuggestions by remember { mutableStateOf<List<GymSearchSuggestion>>(emptyList()) }
+    var gpsAnchoredSearch by remember { mutableStateOf(true) }
+    var hasSearchedGyms by remember { mutableStateOf(false) }
     var searchingGyms by remember { mutableStateOf(false) }
     var weightText by remember {
         mutableStateOf(String.format(Locale.US, "%.1f", currentProfile.weightKg))
@@ -6442,8 +6454,15 @@ private fun ProfileScreen(
                                 .clickable {
                                     scope.launch {
                                         searchingGyms = true
+                                        hasSearchedGyms = true
                                         val seed = gymName.trim().ifBlank { "Paris" }
-                                        gymSuggestions = searchGymsByQuery(context, "$brand $seed", radiusKm = 10.0)
+                                        val outcome = searchGymsByQuery(
+                                            context = context,
+                                            query = "$brand $seed",
+                                            radiusKm = DEFAULT_GYM_SEARCH_RADIUS_KM
+                                        )
+                                        gymSuggestions = outcome.suggestions
+                                        gpsAnchoredSearch = outcome.gpsAnchored
                                         searchingGyms = false
                                     }
                                 }
@@ -6465,18 +6484,31 @@ private fun ProfileScreen(
                         onClick = {
                             scope.launch {
                                 searchingGyms = true
-                                gymSuggestions = searchGymsByQuery(context, gymName, radiusKm = 10.0)
+                                hasSearchedGyms = true
+                                val outcome = searchGymsByQuery(
+                                    context = context,
+                                    query = gymName,
+                                    radiusKm = DEFAULT_GYM_SEARCH_RADIUS_KM
+                                )
+                                gymSuggestions = outcome.suggestions
+                                gpsAnchoredSearch = outcome.gpsAnchored
                                 searchingGyms = false
                             }
                         },
                         modifier = Modifier.weight(1f).height(40.dp)
                     )
                     CreamSelectorPill(
-                        text = "10 km",
+                        text = "25 km",
                         onClick = {
                             scope.launch {
                                 searchingGyms = true
-                                gymSuggestions = searchGymsAroundMe(context, radiusKm = 10.0)
+                                hasSearchedGyms = true
+                                val outcome = searchGymsAroundMe(
+                                    context = context,
+                                    radiusKm = DEFAULT_GYM_SEARCH_RADIUS_KM
+                                )
+                                gymSuggestions = outcome.suggestions
+                                gpsAnchoredSearch = outcome.gpsAnchored
                                 searchingGyms = false
                             }
                         },
@@ -6486,6 +6518,15 @@ private fun ProfileScreen(
                         text = "Maps",
                         onClick = { openMapsSearchForGym(context, gymName) },
                         modifier = Modifier.height(40.dp)
+                    )
+                }
+
+                if (hasSearchedGyms && !gpsAnchoredSearch) {
+                    Text(
+                        text = "Position GPS indisponible : recherche élargie sans filtre de distance.",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = GoldPill
                     )
                 }
 
