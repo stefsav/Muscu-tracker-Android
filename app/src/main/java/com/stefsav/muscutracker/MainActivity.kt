@@ -3802,36 +3802,35 @@ fun MuscuTrackerApp(
                         }
                     }
                     "private_chat" -> {
-    val savedRecipientId = remember(currentScreen) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
-            .orEmpty()
+                        val savedRecipientId = remember(currentScreen) {
+                            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
+                                .orEmpty()
+                        }
+                        val directoryMembers by remember(chatDirectoryRepository, myChatSenderId) {
+                            chatDirectoryRepository.observeMembers(excludeSenderId = myChatSenderId)
+                        }.collectAsState(initial = emptyList())
+                        val recipientDisplayName = directoryMembers
+                            .firstOrNull { it.senderId == savedRecipientId }
+                            ?.displayName
+                            ?.ifBlank { null }
+                            ?: savedRecipientId.take(8).ifBlank { "Destinataire" }
 
-                    val directoryMembers by remember(chatDirectoryRepository, myChatSenderId) {
-                    chatDirectoryRepository.observeMembers(excludeSenderId = myChatSenderId)
-                }.collectAsState(initial = emptyList())
-                val recipientDisplayName = directoryMembers
-                    .firstOrNull { it.senderId == savedRecipientId }
-                    ?.displayName
-                    ?.ifBlank { null }
-                    ?: savedRecipientId.take(8).ifBlank { "Destinataire" }
-
-    
-    PrivateChatScreen(
-        recipientSenderId = savedRecipientId,
-        recipientName = recipientDisplayName, 
-        defaultAuthorName = profile.firstName,
-        cardSurfaceColor = palette.cardSurface,
-        creamSurfaceColor = CreamSurface,
-        goldPillColor = GoldPill,
-        inkBlackColor = InkBlack,
-        whiteTextColor = WhiteText,
-        onBackToWorkout = { currentScreen = "workout" },
-        onOpenProfile = { currentScreen = "profile" },
-        repository = privateChatRepository,
-        authorAvatarPath = profile.avatarPath
-    )
-}
+                        PrivateChatScreen(
+                            recipientSenderId = savedRecipientId,
+                            recipientName = recipientDisplayName,
+                            defaultAuthorName = profile.firstName,
+                            cardSurfaceColor = palette.cardSurface,
+                            creamSurfaceColor = CreamSurface,
+                            goldPillColor = GoldPill,
+                            inkBlackColor = InkBlack,
+                            whiteTextColor = WhiteText,
+                            onBackToWorkout = { currentScreen = "workout" },
+                            onOpenProfile = { currentScreen = "profile" },
+                            repository = privateChatRepository,
+                            authorAvatarPath = profile.avatarPath
+                        )
+                    }
 
 
                     "guide" -> {
@@ -5775,7 +5774,7 @@ private fun ProfileScreen(
     var privateRecipientId by remember { mutableStateOf(currentPrivateRecipientId) }
     val directoryMembers by remember(directoryRepository, myChatSenderId) {
         directoryRepository.observeMembers(excludeSenderId = myChatSenderId)
-        }.collectAsState(initial = emptyList())
+    }.collectAsState(initial = emptyList())
 
 
 
