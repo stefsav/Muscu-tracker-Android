@@ -884,6 +884,23 @@ private fun setManualExerciseRecord(
 
 private val jjMmAaFormatter = DateTimeFormatter.ofPattern("dd MM yy", Locale.FRANCE)
 
+private fun buildAutoSessionName(
+    mode: WorkoutMode,
+    isAtGym: Boolean,
+    isAbsProgram: Boolean = false,
+    date: LocalDate = LocalDate.now()
+): String {
+    val label = when {
+        isAbsProgram -> "Abdos"
+        mode == WorkoutMode.UPPER -> "Haut"
+        mode == WorkoutMode.LOWER -> "Bas"
+        else -> "Libre"
+    }
+    val placeSuffix = if (isAtGym) " FP Diderot" else ""
+    val dateSuffix = date.format(jjMmAaFormatter)
+    return "Séance Muscu $label$placeSuffix $dateSuffix"
+}
+
 private fun finalizeSessionName(
     rawName: String,
     date: LocalDate = LocalDate.now()
@@ -2881,6 +2898,63 @@ fun MuscuTrackerApp(
             var exerciseRecords by remember { mutableStateOf(loadExerciseRecords(context)) }
             var exerciseWeightUsage by remember { mutableStateOf(loadExerciseWeightUsage(context)) }
 
+            var sessionName by remember { mutableStateOf(restored?.sessionName ?: "Séance Muscu") }
+            var sessionNameCustomizedByUser by remember { mutableStateOf(false) }
+            var sessionDateStr by remember { mutableStateOf(restored?.sessionDateStr ?: currentDateShortString()) }
+
+            var startTime by remember { mutableStateOf(restored?.startTime) }
+            var startMillis by remember { mutableStateOf(restored?.startMillis) }
+            var endTime by remember { mutableStateOf(restored?.endTime) }
+            var endMillis by remember { mutableStateOf(restored?.endMillis) }
+            var lastSetMillis by remember { mutableStateOf(restored?.lastSetMillis) }
+
+            var accumulatedActiveWorkSec by remember { mutableStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
+            var activeSegmentStartMillis by remember { mutableStateOf(restored?.activeSegmentStartMillis) }
+            var sessionTimerRunning by remember { mutableStateOf(restored?.sessionTimerRunning ?: false) }
+            var currentSetStartSec by remember { mutableStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
+            var plankAutoRestTriggeredForSet by remember { mutableStateOf(false) }
+
+            val restoredMode = remember(restored) {
+                try {
+                    WorkoutMode.valueOf(restored?.workoutModeName ?: WorkoutMode.FREE.name)
+                } catch (_: Exception) {
+                    WorkoutMode.FREE
+                }
+            }
+            var workoutMode by remember { mutableStateOf(restoredMode) }
+            var programStepIndex by remember { mutableStateOf(restored?.programStepIndex ?: 0) }
+            var targetSetsForStep by remember { mutableStateOf(restored?.targetSetsForStep ?: 3) }
+            var setsDoneOnStep by remember { mutableStateOf(restored?.setsDoneOnStep ?: 0) }
+
+            fun persistCurrentState() {
+                saveActiveSession(
+                    context,
+                    PersistedSession(
+                        sessionName = sessionName,
+                        sessionDateStr = sessionDateStr,
+                        startTime = startTime,
+                        startMillis = startMillis,
+                        endTime = endTime,
+                        endMillis = endMillis,
+                        lastSetMillis = lastSetMillis,
+                        pauseStartMillis = null,
+                        pauseRunning = false,
+                        accumulatedPauseSec = 0,
+                        lastCompletedRestSec = null,
+                        accumulatedActiveWorkSec = accumulatedActiveWorkSec,
+                        activeSegmentStartMillis = activeSegmentStartMillis,
+                        sessionTimerRunning = sessionTimerRunning,
+                        workoutModeName = workoutMode.name,
+                        programStepIndex = programStepIndex,
+                        targetSetsForStep = targetSetsForStep,
+                        setsDoneOnStep = setsDoneOnStep,
+                        selectedMuscle = null,
+                        selectedExercise = null,
+                        sets = emptyList()
+                    )
+                )
+            }
+
             LaunchedEffect(requestedScreen) {
                 if (!requestedScreen.isNullOrBlank()) {
                     currentScreen = requestedScreen
@@ -2932,6 +3006,12 @@ fun MuscuTrackerApp(
                         if (saved.isNullOrBlank()) {
                             diplomaLocation = "Fitness Park Diderot"
                         }
+                        if (!sessionNameCustomizedByUser) {
+                            sessionName = buildAutoSessionName(workoutMode, isAtGym = true)
+                            persistCurrentState()
+                        }
+                    } else if (!sessionNameCustomizedByUser && restored == null && startTime == null) {
+                        sessionName = buildAutoSessionName(workoutMode, isAtGym = false)
                     }
                 }
             }
@@ -3041,33 +3121,6 @@ fun MuscuTrackerApp(
                     }
             }
 
-            var sessionName by remember { mutableStateOf(restored?.sessionName ?: "Séance Muscu") }
-            var sessionDateStr by remember { mutableStateOf(restored?.sessionDateStr ?: currentDateShortString()) }
-
-            var startTime by remember { mutableStateOf(restored?.startTime) }
-            var startMillis by remember { mutableStateOf(restored?.startMillis) }
-            var endTime by remember { mutableStateOf(restored?.endTime) }
-            var endMillis by remember { mutableStateOf(restored?.endMillis) }
-            var lastSetMillis by remember { mutableStateOf(restored?.lastSetMillis) }
-
-            var accumulatedActiveWorkSec by remember { mutableStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
-            var activeSegmentStartMillis by remember { mutableStateOf(restored?.activeSegmentStartMillis) }
-            var sessionTimerRunning by remember { mutableStateOf(restored?.sessionTimerRunning ?: false) }
-            var currentSetStartSec by remember { mutableStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
-            var plankAutoRestTriggeredForSet by remember { mutableStateOf(false) }
-
-            val restoredMode = remember(restored) {
-                try {
-                    WorkoutMode.valueOf(restored?.workoutModeName ?: WorkoutMode.FREE.name)
-                } catch (_: Exception) {
-                    WorkoutMode.FREE
-                }
-            }
-            var workoutMode by remember { mutableStateOf(restoredMode) }
-            var programStepIndex by remember { mutableStateOf(restored?.programStepIndex ?: 0) }
-            var targetSetsForStep by remember { mutableStateOf(restored?.targetSetsForStep ?: 3) }
-            var setsDoneOnStep by remember { mutableStateOf(restored?.setsDoneOnStep ?: 0) }
-
             val initialMuscle = remember(restored) {
                 val candidate = restored?.selectedMuscle
                 if (!candidate.isNullOrBlank() && exercisesByMuscle.containsKey(candidate)) {
@@ -3131,7 +3184,7 @@ fun MuscuTrackerApp(
 
             var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
 
-            fun persistCurrentState() {
+            fun persistFullState() {
                 saveActiveSession(
                     context,
                     PersistedSession(
@@ -3201,15 +3254,18 @@ fun MuscuTrackerApp(
                 selectedExercise = firstEx
                 val stepDefault = if (isGainageExercise(firstEx)) 30 else step.defaultReps
                 applyExerciseDefaults(firstEx, fallbackValue = stepDefault)
-                persistCurrentState()
+                persistFullState()
             }
 
             fun activateProgramMode(mode: WorkoutMode) {
                 workoutMode = mode
+                if (!sessionNameCustomizedByUser) {
+                    sessionName = buildAutoSessionName(mode, isAtGym = gymStatus.isAtGym)
+                }
                 if (mode != WorkoutMode.FREE) {
                     loadStepAt(0, mode)
                 } else {
-                    persistCurrentState()
+                    persistFullState()
                 }
             }
 
@@ -3336,7 +3392,7 @@ fun MuscuTrackerApp(
                         Toast.makeText(context, finalToast, Toast.LENGTH_SHORT).show()
                     }
 
-                    persistCurrentState()
+                    persistFullState()
                     val newVol = sets.sumOf { it.reps * it.weightKg }
                     WorkoutForegroundService.startOrUpdate(context, sets.size, newVol)
                     TodaySessionsWidgetUpdater.refresh(context)
@@ -3358,6 +3414,10 @@ fun MuscuTrackerApp(
                 ) {
                     val targetSec = repsText.toIntOrNull() ?: 0
                     val activeSetElapsedSec = (liveSessionSec - currentSetStartSec).coerceAtLeast(0)
+                    val remaining = targetSec - activeSetElapsedSec
+                    if (targetSec > 0 && remaining in 1..5) {
+                        playGongSound(GongCue.COUNTDOWN_BEEP)
+                    }
                     if (targetSec > 0 && activeSetElapsedSec >= targetSec) {
                         plankAutoRestTriggeredForSet = true
                         playGongSound(GongCue.PLANK_DONE)
@@ -3372,6 +3432,8 @@ fun MuscuTrackerApp(
             fun resetSessionForNextWorkout(startImmediately: Boolean = false) {
                 val now = System.currentTimeMillis()
                 sessionDateStr = currentDateShortString()
+                sessionNameCustomizedByUser = false
+                sessionName = buildAutoSessionName(workoutMode, isAtGym = gymStatus.isAtGym)
                 startTime = if (startImmediately) currentTimeString() else null
                 startMillis = if (startImmediately) now else null
                 endTime = if (startImmediately) "En cours" else null
@@ -3480,6 +3542,9 @@ fun MuscuTrackerApp(
                                 label = { Text("Programme abdos maison", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "abs_program",
                                 onClick = {
+                                    if (!sessionNameCustomizedByUser) {
+                                        sessionName = buildAutoSessionName(workoutMode, isAtGym = gymStatus.isAtGym, isAbsProgram = true)
+                                    }
                                     currentScreen = "abs_program"
                                     scope.launch { drawerState.close() }
                                 }
@@ -3663,7 +3728,7 @@ fun MuscuTrackerApp(
                                 selectedMuscle = muscle
                                 selectedExercise = exercise
                                 applyExerciseDefaults(exercise)
-                                persistCurrentState()
+                                persistFullState()
                                 currentScreen = "workout"
                             },
                             onBackToWorkout = { currentScreen = "workout" }
@@ -3718,7 +3783,7 @@ fun MuscuTrackerApp(
                                         weightKg = weightKg
                                     )
                                 }
-                                persistCurrentState()
+                                persistFullState()
                                 WorkoutForegroundService.startOrUpdate(context, sets.size, sets.sumOf { it.reps * it.weightKg })
                                 TodaySessionsWidgetUpdater.refresh(context)
                                 Toast.makeText(context, "Ajouté : $exName ($targetValue)", Toast.LENGTH_SHORT).show()
@@ -4053,7 +4118,8 @@ fun MuscuTrackerApp(
                                             value = sessionName,
                                             onValueChange = {
                                                 sessionName = it
-                                                persistCurrentState()
+                                                sessionNameCustomizedByUser = true
+                                                persistFullState()
                                             },
                                             singleLine = true,
                                             textStyle = TextStyle(
@@ -4114,7 +4180,7 @@ fun MuscuTrackerApp(
                                         text = "Démarrer la séance",
                                         onClick = {
                                             resetSessionForNextWorkout(startImmediately = true)
-                                            persistCurrentState()
+                                            persistFullState()
                                             WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
                                             TodaySessionsWidgetUpdater.refresh(context)
                                         },
@@ -4380,7 +4446,7 @@ fun MuscuTrackerApp(
                                                                 .clickable {
                                                                     if (targetSetsForStep > 1) {
                                                                         targetSetsForStep -= 1
-                                                                        persistCurrentState()
+                                                                        persistFullState()
                                                                     }
                                                                 }
                                                         ) {
@@ -4408,7 +4474,7 @@ fun MuscuTrackerApp(
                                                                 .clickable {
                                                                     if (targetSetsForStep < 10) {
                                                                         targetSetsForStep += 1
-                                                                        persistCurrentState()
+                                                                        persistFullState()
                                                                     }
                                                                 }
                                                         ) {
@@ -4455,7 +4521,7 @@ fun MuscuTrackerApp(
                                                         val firstEx = exercisesByMuscle[muscle].orEmpty().firstOrNull() ?: ""
                                                         selectedExercise = firstEx
                                                         applyExerciseDefaults(firstEx)
-                                                        persistCurrentState()
+                                                        persistFullState()
                                                         muscleMenuOpen = false
                                                     }
                                                 )
@@ -4489,7 +4555,7 @@ fun MuscuTrackerApp(
                                                     onClick = {
                                                         selectedExercise = exercise
                                                         applyExerciseDefaults(exercise)
-                                                        persistCurrentState()
+                                                        persistFullState()
                                                         exerciseMenuOpen = false
                                                     }
                                                 )
@@ -4569,7 +4635,7 @@ fun MuscuTrackerApp(
                                                 resumeExercisesTimer(nowMillis)
                                                 liveSessionSec = computeExercisesTimerSec()
                                                 playGongSound(GongCue.START_SET)
-                                                persistCurrentState()
+                                                persistFullState()
                                                 TodaySessionsWidgetUpdater.refresh(context)
                                             },
                                             modifier = Modifier.fillMaxWidth()
