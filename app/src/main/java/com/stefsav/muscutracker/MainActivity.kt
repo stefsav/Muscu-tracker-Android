@@ -21,6 +21,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.location.Geocoder
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -550,11 +551,45 @@ private fun openMapsSearchForGym(context: Context, query: String) {
     }
 }
 
-private fun shortGymLabel(gymName: String, isAtGym: Boolean): String {
-    val clean = gymName.trim()
-    if (clean.contains("diderot", ignoreCase = true) || isAtGym) return "FP Diderot"
-    return clean.take(18)
-}
+private suspend fun resolveLiveLocationLabel(context: Context, status: GymPresenceStatus): String =
+    withContext(Dispatchers.IO) {
+        if (status.isAtGym) return@withContext "FP Diderot"
+
+        val fromStatus = runCatching {
+            val field = status.javaClass.declaredFields.firstOrNull {
+                it.name in listOf("locationLabel", "placeName", "cityName", "locality")
+            }
+            field?.apply { isAccessible = true }?.get(status) as? String
+        }.getOrNull().orEmpty().trim()
+        if (fromStatus.isNotBlank()) return@withContext fromStatus.take(22)
+
+        if (!hasLocationPermission(context)) return@withContext ""
+
+        val loc = runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            val providers = listOfNotNull(
+                android.location.LocationManager.GPS_PROVIDER,
+                android.location.LocationManager.NETWORK_PROVIDER,
+                android.location.LocationManager.PASSIVE_PROVIDER
+            )
+            providers.mapNotNull { p ->
+                runCatching { lm?.getLastKnownLocation(p) }.getOrNull()
+            }.maxByOrNull { it.time }
+        }.getOrNull() ?: return@withContext ""
+
+        val place = runCatching {
+            @Suppress("DEPRECATION")
+            val geocoder = Geocoder(context, Locale.FRANCE)
+            @Suppress("DEPRECATION")
+            val addr = geocoder.getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()
+            addr?.subLocality?.takeIf { it.isNotBlank() }
+                ?: addr?.locality?.takeIf { it.isNotBlank() }
+                ?: addr?.thoroughfare?.takeIf { it.isNotBlank() }
+                ?: ""
+        }.getOrNull().orEmpty().trim()
+
+        place.take(22)
+    }
 
 private fun loadDiplomaLocation(context: Context, fallbackIsAtGym: Boolean): String {
     val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -919,8 +954,7 @@ private val jjMmAaFormatter = DateTimeFormatter.ofPattern("dd MM yy", Locale.FRA
 
 private fun buildAutoSessionName(
     mode: WorkoutMode,
-    isAtGym: Boolean,
-    profileGymName: String = "",
+    liveLocationLabel: String,
     isAbsProgram: Boolean = false,
     date: LocalDate = LocalDate.now()
 ): String {
@@ -930,8 +964,7 @@ private fun buildAutoSessionName(
         mode == WorkoutMode.LOWER -> "Bas"
         else -> "Libre"
     }
-    val shortPlace = shortGymLabel(profileGymName, isAtGym)
-    val placeSuffix = if (shortPlace.isNotBlank()) " $shortPlace" else ""
+    val placeSuffix = if (liveLocationLabel.isNotBlank()) " ${liveLocationLabel.trim()}" else ""
     val dateSuffix = date.format(jjMmAaFormatter)
     return "Séance Muscu $label$placeSuffix $dateSuffix"
 }
@@ -2924,6 +2957,7 @@ fun MuscuTrackerApp(
             var initialChatBaselineDone by remember { mutableStateOf(false) }
             var lastSeenMsgTs by remember { mutableLongStateOf(0L) }
             var gymStatus by remember { mutableStateOf(GymPresenceStatus(isAtGym = false)) }
+            var liveLocationLabel by remember { mutableStateOf("") }
             var profileGymName by remember { mutableStateOf(loadUserGymName(context)) }
             var diplomaLocation by remember {
                 mutableStateOf(loadDiplomaLocation(context, fallbackIsAtGym = false))
@@ -3086,26 +3120,22 @@ fun MuscuTrackerApp(
                     }
                     val status = checkAtFitnessParkDiderot(context)
                     gymStatus = status
+                    val resolvedPlace = resolveLiveLocationLabel(context, status)
+                    liveLocationLabel = resolvedPlace
+
                     if (status.isAtGym) {
                         val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                             .getString(KEY_DIPLOMA_LOCATION, null)
                         if (saved.isNullOrBlank()) {
                             diplomaLocation = "Fitness Park Diderot"
                         }
-                        if (!sessionNameCustomizedByUser) {
-                            sessionName = buildAutoSessionName(
-                                mode = workoutMode,
-                                isAtGym = true,
-                                profileGymName = profileGymName
-                            )
-                            persistFullState()
-                        }
-                    } else if (!sessionNameCustomizedByUser && restored == null && startTime == null) {
+                    }
+                    if (!sessionNameCustomizedByUser && startTime == null) {
                         sessionName = buildAutoSessionName(
                             mode = workoutMode,
-                            isAtGym = false,
-                            profileGymName = profileGymName
+                            liveLocationLabel = resolvedPlace
                         )
+                        persistFullState()
                     }
                 }
             }
@@ -3277,8 +3307,7 @@ fun MuscuTrackerApp(
                 if (!sessionNameCustomizedByUser) {
                     sessionName = buildAutoSessionName(
                         mode = mode,
-                        isAtGym = gymStatus.isAtGym,
-                        profileGymName = profileGymName
+                        liveLocationLabel = liveLocationLabel
                     )
                 }
                 if (mode != WorkoutMode.FREE) {
@@ -3454,8 +3483,7 @@ fun MuscuTrackerApp(
                 sessionNameCustomizedByUser = false
                 sessionName = buildAutoSessionName(
                     mode = workoutMode,
-                    isAtGym = gymStatus.isAtGym,
-                    profileGymName = profileGymName
+                    liveLocationLabel = liveLocationLabel
                 )
                 startTime = if (startImmediately) currentTimeString() else null
                 startMillis = if (startImmediately) now else null
@@ -3565,11 +3593,10 @@ fun MuscuTrackerApp(
                                 label = { Text("Programme abdos maison", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "abs_program",
                                 onClick = {
-                                    if (!sessionNameCustomizedByUser) {
+                                    if (!sessionNameCustomizedByUser && startTime == null) {
                                         sessionName = buildAutoSessionName(
                                             mode = workoutMode,
-                                            isAtGym = gymStatus.isAtGym,
-                                            profileGymName = profileGymName,
+                                            liveLocationLabel = liveLocationLabel,
                                             isAbsProgram = true
                                         )
                                     }
@@ -3845,13 +3872,6 @@ fun MuscuTrackerApp(
                                 if (profileGymName.isNotBlank()) {
                                     diplomaLocation = profileGymName
                                     saveDiplomaLocation(context, profileGymName)
-                                    if (!sessionNameCustomizedByUser && startTime == null) {
-                                        sessionName = buildAutoSessionName(
-                                            mode = workoutMode,
-                                            isAtGym = gymStatus.isAtGym,
-                                            profileGymName = profileGymName
-                                        )
-                                    }
                                 }
                                 profileConfigured = true
                                 registerUserPresence(context, updated.firstName)
@@ -4098,16 +4118,26 @@ fun MuscuTrackerApp(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = CreamSurface
                                             )
-                                            if (gymStatus.isAtGym || profileGymName.isNotBlank()) {
+                                            if (gymStatus.isAtGym) {
                                                 Text(
-                                                    text = if (gymStatus.isAtGym) {
-                                                        "À la salle • Fitness Park Diderot"
-                                                    } else {
-                                                        "Salle : $profileGymName"
-                                                    },
+                                                    text = "À la salle • Fitness Park Diderot",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Black,
                                                     color = GoldPill
+                                                )
+                                            } else if (liveLocationLabel.isNotBlank()) {
+                                                Text(
+                                                    text = "Lieu : $liveLocationLabel",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = CreamSurface
+                                                )
+                                            }
+                                            if (profileGymName.isNotBlank()) {
+                                                Text(
+                                                    text = "Salle enregistrée : $profileGymName",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CreamSurface.copy(alpha = 0.85f)
                                                 )
                                             }
                                         }
@@ -5129,7 +5159,7 @@ private fun HomeAbsProgramScreen(
     var customWeightKg by remember { mutableDoubleStateOf(homeAbsProgram.first().defaultWeightKg) }
     var customRestSec by remember { mutableIntStateOf(homeAbsProgram.first().restAfterSec) }
 
-    var phase by remember { mutableStateOf("IDLE") } // IDLE | WORK | REST | DONE
+    var phase by remember { mutableStateOf("IDLE") }
     var workElapsedSec by remember { mutableIntStateOf(0) }
     var restRemainingSec by remember { mutableIntStateOf(0) }
     var restElapsedSec by remember { mutableIntStateOf(0) }
