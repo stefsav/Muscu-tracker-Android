@@ -96,7 +96,8 @@ import com.stefsav.muscutracker.chat.registerCurrentFcmToken
 import com.stefsav.muscutracker.chat.registerUserPresence
 import com.stefsav.muscutracker.chat.ChatMessage
 import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
-import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
+import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPat
+import com.stefsav.muscutracker.chat.ChatDirectoryRepository
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
@@ -2738,7 +2739,8 @@ fun MuscuTrackerApp(
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
     val palette = remember(blueTheme) { paletteFor(blueTheme) }
     val chatRepository = remember { FirebaseGeneralChatRepository() }
-    val privateChatRepository = remember { FirebasePrivateChatRepository() }
+    val privateChatRepository = remember { FirebasePrivateChatRepository() 
+    val chatDirectoryRepository = remember { ChatDirectoryRepository() }
     val myChatSenderId = remember(context) { getOrCreateChatSenderId(context) }
 
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
@@ -2842,13 +2844,20 @@ fun MuscuTrackerApp(
                 applyUpdateCheckResult(res)
             }
 
-            LaunchedEffect(profile.firstName) {
-                val cleanAuthor = profile.firstName.trim().ifBlank { "Athlète" }.take(28)
-                while (true) {
-                    registerUserPresence(context, cleanAuthor)
-                    delay(45_000L)
-                }
-            }
+             LaunchedEffect(profile.firstName) {
+                 val cleanAuthor = profile.firstName.trim().ifBlank { "Athlète" }.take(28)
+                 while (true) {
+                     registerUserPresence(context, cleanAuthor)
+                     runCatching {
+                           chatDirectoryRepository.publishMember(
+                              senderId = myChatSenderId,
+                              displayName = cleanAuthor
+                          )
+                       }
+                       delay(45_000L)
+                    }
+                 }
+
 
             LaunchedEffect(currentScreen) {
                 if (currentScreen == "workout") {
@@ -3397,13 +3406,13 @@ fun MuscuTrackerApp(
                                 }
                             )
                             NavigationDrawerItem(
-    label = { Text("Tchat privé", fontWeight = FontWeight.Bold, color = InkBlack) },
-    selected = currentScreen == "private_chat",
-    onClick = {
-        currentScreen = "private_chat"
-        scope.launch { drawerState.close() }
-    }
-)
+                                label = { Text("Tchat privé", fontWeight = FontWeight.Bold, color = InkBlack) },
+                                selected = currentScreen == "private_chat",
+                                onClick = {
+                                     currentScreen = "private_chat"
+                                     scope.launch { drawerState.close() }
+                                }
+                            )
 
                             NavigationDrawerItem(
                                 label = { Text("Mode d'emploi", fontWeight = FontWeight.Bold, color = InkBlack) },
