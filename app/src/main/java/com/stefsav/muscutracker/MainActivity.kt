@@ -130,6 +130,8 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"
 private const val GARMIN_SUBFOLDER = "MuscuTracker"
@@ -589,6 +591,42 @@ private fun updateExerciseWeightUsage(
     }
     saveExerciseWeightUsage(context, nextUsage)
     return nextUsage
+}
+private fun saveFitBytesToDocuments(
+    context: Context,
+    bytes: ByteArray,
+    fileName: String,
+    subFolder: String? = "MuscuTracker"
+): String? {
+    val relativePath = if (subFolder.isNullOrBlank()) {
+        Environment.DIRECTORY_DOCUMENTS
+    } else {
+        "${Environment.DIRECTORY_DOCUMENTS}/$subFolder"
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+            put(MediaStore.Files.FileColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.Files.FileColumns.MIME_TYPE, "application/octet-stream")
+            put(MediaStore.Files.FileColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.Files.FileColumns.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Files.getContentUri("external"), values) ?: return null
+        resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
+        values.clear()
+        values.put(MediaStore.Files.FileColumns.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return "$relativePath/$fileName"
+    }
+
+    @Suppress("DEPRECATION")
+    val baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+    val targetDir = if (subFolder.isNullOrBlank()) baseDir else File(baseDir, subFolder)
+    if (!targetDir.exists()) targetDir.mkdirs()
+    val outFile = File(targetDir, fileName)
+    outFile.writeBytes(bytes)
+    return outFile.absolutePath
 }
 
 private fun setReferenceWeightForExercise(
@@ -4160,8 +4198,31 @@ LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, curren
         }
     }
 
+            if (summarySets.isNotEmpty()) {
+                val fitFileName = "muscu_${currentFileStamp()}.fit"
+                val setsSnapshot = summarySets.toList()
+                scope.launch(Dispatchers.IO) {
+                    val savedPath = runCatching {
+                        val fitBytes = buildWorkoutFit(context, setsSnapshot, profile)
+                        saveFitBytesToDocuments(
+                            context = context,
+                            bytes = fitBytes,
+                            fileName = fitFileName,
+                            subFolder = "MuscuTracker"
+                        )
+                    }.getOrNull()
 
+                    withContext(Dispatchers.Main) {
+                        if (savedPath != null) {
+                            Toast.makeText(context, "FIT enregistré : $savedPath", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Échec sauvegarde auto .FIT dans Documents", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
 
+            
                                             resetSessionForNextWorkout(startImmediately = false)
                                             clearActiveSession(context)
                                             WorkoutForegroundService.stop(context)
