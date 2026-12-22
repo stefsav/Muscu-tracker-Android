@@ -46,6 +46,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -165,7 +168,8 @@ private val gongAudioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private enum class GongCue {
     START_SET,
     END_SET,
-    PLANK_DONE
+    PLANK_DONE,
+    COUNTDOWN_BEEP
 }
 
 private fun playGongSound(cue: GongCue) {
@@ -176,6 +180,7 @@ private fun playGongSound(cue: GongCue) {
                 GongCue.START_SET -> 0.85
                 GongCue.END_SET -> 1.05
                 GongCue.PLANK_DONE -> 1.35
+                GongCue.COUNTDOWN_BEEP -> 0.13
             }
             val numSamples = (sampleRate * durationSec).toInt().coerceAtLeast(1)
             val pcm = ShortArray(numSamples)
@@ -184,24 +189,33 @@ private fun playGongSound(cue: GongCue) {
                 GongCue.START_SET -> 196.0
                 GongCue.END_SET -> 164.81
                 GongCue.PLANK_DONE -> 220.0
+                GongCue.COUNTDOWN_BEEP -> 880.0
             }
 
             for (i in 0 until numSamples) {
                 val t = i.toDouble() / sampleRate
-                val attack = (t / 0.012).coerceIn(0.0, 1.0)
-                val decayRate = when (cue) {
-                    GongCue.START_SET -> 4.2
-                    GongCue.END_SET -> 3.6
-                    GongCue.PLANK_DONE -> 2.8
+                val sample = if (cue == GongCue.COUNTDOWN_BEEP) {
+                    val fadeIn = (t / 0.008).coerceIn(0.0, 1.0)
+                    val fadeOut = ((durationSec - t) / 0.03).coerceIn(0.0, 1.0)
+                    val env = fadeIn * fadeOut
+                    (sin(2.0 * PI * baseFreq * t) * 0.45 * env).coerceIn(-1.0, 1.0)
+                } else {
+                    val attack = (t / 0.012).coerceIn(0.0, 1.0)
+                    val decayRate = when (cue) {
+                        GongCue.START_SET -> 4.2
+                        GongCue.END_SET -> 3.6
+                        GongCue.PLANK_DONE -> 2.8
+                        GongCue.COUNTDOWN_BEEP -> 4.2
+                    }
+                    val env = attack * exp(-decayRate * t)
+
+                    val f1 = sin(2.0 * PI * baseFreq * t)
+                    val f2 = 0.55 * sin(2.0 * PI * (baseFreq * 1.498) * t + 0.3)
+                    val f3 = 0.30 * sin(2.0 * PI * (baseFreq * 2.412) * t + 0.8)
+                    val shimmer = 0.14 * sin(2.0 * PI * (baseFreq * 3.18) * t) * exp(-7.5 * t)
+
+                    ((f1 + f2 + f3 + shimmer) * 0.42 * env).coerceIn(-1.0, 1.0)
                 }
-                val env = attack * exp(-decayRate * t)
-
-                val f1 = sin(2.0 * PI * baseFreq * t)
-                val f2 = 0.55 * sin(2.0 * PI * (baseFreq * 1.498) * t + 0.3)
-                val f3 = 0.30 * sin(2.0 * PI * (baseFreq * 2.412) * t + 0.8)
-                val shimmer = 0.14 * sin(2.0 * PI * (baseFreq * 3.18) * t) * exp(-7.5 * t)
-
-                val sample = ((f1 + f2 + f3 + shimmer) * 0.42 * env).coerceIn(-1.0, 1.0)
                 pcm[i] = (sample * Short.MAX_VALUE).toInt().toShort()
             }
 
@@ -237,7 +251,7 @@ private fun playGongSound(cue: GongCue) {
 
             track.write(pcm, 0, pcm.size)
             track.play()
-            delay((durationSec * 1000L).toLong() + 120L)
+            delay((durationSec * 1000L).toLong() + 40L)
             track.stop()
             track.release()
         } catch (_: Exception) {
@@ -5008,6 +5022,17 @@ private fun HomeAbsProgramScreen(
     var nowTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val exercise = homeAbsProgram[stepIndex % homeAbsProgram.size]
+    val pillListState = rememberLazyListState()
+    val density = LocalDensity.current
+
+    LaunchedEffect(stepIndex) {
+        val layoutInfo = pillListState.layoutInfo
+        val viewportWidth = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+        val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == stepIndex }
+        val itemSizePx = targetItem?.size ?: with(density) { 220.dp.roundToPx() }
+        val centerOffset = -((viewportWidth - itemSizePx) / 2).coerceAtLeast(0)
+        pillListState.animateScrollToItem(index = stepIndex, scrollOffset = centerOffset)
+    }
 
     fun loadStepDefaults(rIdx: Int, sIdx: Int) {
         val item = homeAbsProgram[sIdx % homeAbsProgram.size]
@@ -5091,9 +5116,15 @@ private fun HomeAbsProgramScreen(
             delay(1000L)
             workElapsedSec += 1
             totalWorkSec += 1
-            if (exercise.isTimedSeconds && workElapsedSec >= customTarget) {
-                playGongSound(GongCue.PLANK_DONE)
-                finishCurrentExerciseAndStartRest(isBonus = false)
+            if (exercise.isTimedSeconds) {
+                val remaining = customTarget - workElapsedSec
+                if (remaining in 1..5) {
+                    playGongSound(GongCue.COUNTDOWN_BEEP)
+                }
+                if (workElapsedSec >= customTarget) {
+                    playGongSound(GongCue.PLANK_DONE)
+                    finishCurrentExerciseAndStartRest(isBonus = false)
+                }
             }
         }
     }
@@ -5105,6 +5136,9 @@ private fun HomeAbsProgramScreen(
             restRemainingSec = (restRemainingSec - 1).coerceAtLeast(0)
             restElapsedSec += 1
             totalRestSec += 1
+            if (restRemainingSec in 1..5) {
+                playGongSound(GongCue.COUNTDOWN_BEEP)
+            }
         }
         if (phase == "REST") {
             val nextRound = if (stepIndex + 1 < homeAbsProgram.size) roundIndex else roundIndex + 1
@@ -5136,13 +5170,13 @@ private fun HomeAbsProgramScreen(
             color = WhiteText
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        LazyRow(
+            state = pillListState,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            homeAbsProgram.forEachIndexed { idx, item ->
+            itemsIndexed(homeAbsProgram) { idx, item ->
                 val selected = idx == stepIndex
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -5160,7 +5194,9 @@ private fun HomeAbsProgramScreen(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Black,
                         color = InkBlack,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
             }
