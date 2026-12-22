@@ -3640,6 +3640,15 @@ fun MuscuTrackerApp(
                             profile = updated
                             profileConfigured = true
                             registerUserPresence(context, updated.firstName)
+                                                        scope.launch {
+                                runCatching {
+                                    chatDirectoryRepository.publishMember(
+                                        senderId = myChatSenderId,
+                                        displayName = updated.firstName
+                                    )
+                                }
+                            }
+
                             currentScreen = "workout"
                             Toast.makeText(context, "Profil enregistré", Toast.LENGTH_SHORT).show()
                         },
