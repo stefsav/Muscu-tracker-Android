@@ -22,6 +22,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.location.Geocoder
+import android.location.Location
 import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -128,6 +129,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -306,7 +308,10 @@ private data class AppUpdateInfo(
 
 private data class GymSearchSuggestion(
     val title: String,
-    val subtitle: String
+    val subtitle: String,
+    val distanceMeters: Float? = null,
+    val lat: Double? = null,
+    val lon: Double? = null
 )
 
 private sealed class UpdateCheckResult {
@@ -557,64 +562,203 @@ private fun openMapsSearchForGym(context: Context, query: String) {
     }
 }
 
-private suspend fun searchGymsByQuery(context: Context, query: String): List<GymSearchSuggestion> =
-    withContext(Dispatchers.IO) {
-        val clean = query.trim()
-        if (clean.length < 2) return@withContext emptyList()
-        runCatching {
+private fun getLastKnownLocationSafe(context: Context): Location? {
+    if (!hasLocationPermission(context)) return null
+    return runCatching {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val providers = listOfNotNull(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        )
+        providers.mapNotNull { p -> runCatching { lm?.getLastKnownLocation(p) }.getOrNull() }
+            .maxByOrNull { it.time }
+    }.getOrNull()
+}
+
+private fun distanceMetersBetween(
+    lat1: Double,
+    lon1: Double,
+    lat2: Double,
+    lon2: Double
+): Float {
+    val out = FloatArray(1)
+    Location.distanceBetween(lat1, lon1, lat2, lon2, out)
+    return out.firstOrNull() ?: Float.MAX_VALUE
+}
+
+private fun formatDistanceKm(meters: Float?): String {
+    if (meters == null || !meters.isFinite()) return ""
+    return if (meters < 1000f) "${meters.roundToInt()} m"
+    else String.format(Locale.FRANCE, "%.1f km", meters / 1000f)
+}
+
+private fun isGymLikeQuery(text: String): Boolean {
+    val q = text.lowercase(Locale.FRANCE)
+    return listOf(
+        "fitness", "park", "basic-fit", "basic fit", "on air", "neoness",
+        "muscu", "musculation", "salle", "sport", "gym", "club", "training"
+    ).any { it in q }
+}
+
+private suspend fun searchGymsByQuery(
+    context: Context,
+    query: String,
+    radiusKm: Double = 10.0
+): List<GymSearchSuggestion> = withContext(Dispatchers.IO) {
+    val clean = query.trim()
+    if (clean.length < 2) return@withContext emptyList()
+
+    val anchor = getLastKnownLocationSafe(context)
+    val latDelta = radiusKm / 111.0
+    val lonDelta = if (anchor != null) {
+        radiusKm / (111.0 * cos(Math.toRadians(anchor.latitude)).coerceAtLeast(0.25))
+    } else 0.14
+
+    val queriesToTry = buildList {
+        add(clean)
+        if (!isGymLikeQuery(clean)) {
+            add("Fitness Park $clean")
+            add("salle de sport musculation $clean")
+        } else {
+            add("$clean musculation")
+        }
+    }.distinct()
+
+    runCatching {
+        @Suppress("DEPRECATION")
+        val geocoder = Geocoder(context, Locale.FRANCE)
+        val collected = mutableListOf<GymSearchSuggestion>()
+
+        for (q in queriesToTry) {
             @Suppress("DEPRECATION")
-            val geocoder = Geocoder(context, Locale.FRANCE)
-            @Suppress("DEPRECATION")
-            val results = geocoder.getFromLocationName(clean, 8).orEmpty()
-            results.mapNotNull { addr ->
+            val results = if (anchor != null) {
+                geocoder.getFromLocationName(
+                    q,
+                    8,
+                    anchor.latitude - latDelta,
+                    anchor.longitude - lonDelta,
+                    anchor.latitude + latDelta,
+                    anchor.longitude + lonDelta
+                )
+            } else {
+                geocoder.getFromLocationName(q, 8)
+            }.orEmpty()
+
+            results.forEach { addr ->
+                val distM = anchor?.let {
+                    distanceMetersBetween(it.latitude, it.longitude, addr.latitude, addr.longitude)
+                }
+                if (distM != null && distM > (radiusKm * 1000.0) * 1.15) return@forEach
+
                 val street = listOfNotNull(addr.subThoroughfare, addr.thoroughfare).joinToString(" ").trim()
                 val city = listOfNotNull(addr.postalCode, addr.locality).joinToString(" ").trim()
-                val subtitle = listOf(street, city).filter { it.isNotBlank() }.joinToString(" • ")
-                val title = addr.featureName?.takeIf {
-                    it.isNotBlank() && !it.equals(addr.subThoroughfare, ignoreCase = true)
-                } ?: clean
-                GymSearchSuggestion(
-                    title = title.take(48),
-                    subtitle = subtitle.ifBlank { addr.adminArea.orEmpty() }
+                val distLabel = distM?.let { formatDistanceKm(it) }.orEmpty()
+                val subtitle = listOfNotNull(
+                    distLabel.ifBlank { null },
+                    street.ifBlank { null },
+                    city.ifBlank { null }
+                ).joinToString(" • ")
+
+                val rawFeature = addr.featureName?.trim().orEmpty()
+                val title = when {
+                    rawFeature.isNotBlank() &&
+                        !rawFeature.equals(addr.subThoroughfare, ignoreCase = true) &&
+                        !rawFeature.equals(addr.thoroughfare, ignoreCase = true) -> rawFeature
+                    q.startsWith("Fitness Park", ignoreCase = true) ->
+                        "Fitness Park ${addr.locality ?: clean}"
+                    else -> clean
+                }
+
+                collected.add(
+                    GymSearchSuggestion(
+                        title = title.take(48),
+                        subtitle = subtitle.ifBlank { addr.adminArea.orEmpty() },
+                        distanceMeters = distM,
+                        lat = addr.latitude,
+                        lon = addr.longitude
+                    )
                 )
-            }.distinctBy { "${it.title}|${it.subtitle}" }
-        }.getOrElse { emptyList() }
-    }
+            }
+        }
 
-private suspend fun searchGymsAroundMe(context: Context): List<GymSearchSuggestion> =
-    withContext(Dispatchers.IO) {
-        if (!hasLocationPermission(context)) return@withContext emptyList()
-        val loc = runCatching {
-            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            val providers = listOfNotNull(
-                LocationManager.GPS_PROVIDER,
-                LocationManager.NETWORK_PROVIDER,
-                LocationManager.PASSIVE_PROVIDER
-            )
-            providers.mapNotNull { p -> runCatching { lm?.getLastKnownLocation(p) }.getOrNull() }
-                .maxByOrNull { it.time }
-        }.getOrNull() ?: return@withContext emptyList()
+        collected
+            .distinctBy { "${it.title.lowercase(Locale.FRANCE)}|${it.subtitle.lowercase(Locale.FRANCE)}" }
+            .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
+            .take(10)
+    }.getOrElse { emptyList() }
+}
 
-        runCatching {
+private suspend fun searchGymsAroundMe(
+    context: Context,
+    radiusKm: Double = 10.0
+): List<GymSearchSuggestion> = withContext(Dispatchers.IO) {
+    if (!hasLocationPermission(context)) return@withContext emptyList()
+    val loc = getLastKnownLocationSafe(context) ?: return@withContext emptyList()
+
+    val latDelta = radiusKm / 111.0
+    val lonDelta = radiusKm / (111.0 * cos(Math.toRadians(loc.latitude)).coerceAtLeast(0.25))
+
+    runCatching {
+        @Suppress("DEPRECATION")
+        val geocoder = Geocoder(context, Locale.FRANCE)
+        @Suppress("DEPRECATION")
+        val baseAddr = geocoder.getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()
+        val area = listOfNotNull(baseAddr?.postalCode, baseAddr?.locality)
+            .map { it.trim() }.filter { it.isNotBlank() }.joinToString(" ")
+            .ifBlank { "Paris" }
+
+        val brands = listOf(
+            "Fitness Park" to "Fitness Park $area",
+            "Basic-Fit" to "Basic-Fit $area",
+            "ON AIR" to "ON AIR $area",
+            "Salle musculation" to "salle de sport musculation $area"
+        )
+
+        val out = mutableListOf<GymSearchSuggestion>()
+        for ((brand, gq) in brands) {
             @Suppress("DEPRECATION")
-            val geocoder = Geocoder(context, Locale.FRANCE)
-            @Suppress("DEPRECATION")
-            val list = geocoder.getFromLocation(loc.latitude, loc.longitude, 5).orEmpty()
-            list.mapNotNull { addr ->
+            val matches = geocoder.getFromLocationName(
+                gq,
+                5,
+                loc.latitude - latDelta,
+                loc.longitude - lonDelta,
+                loc.latitude + latDelta,
+                loc.longitude + lonDelta
+            ).orEmpty()
+
+            matches.forEach { addr ->
+                val distM = distanceMetersBetween(loc.latitude, loc.longitude, addr.latitude, addr.longitude)
+                if (distM > (radiusKm * 1000.0) * 1.15) return@forEach
+
                 val street = listOfNotNull(addr.subThoroughfare, addr.thoroughfare).joinToString(" ").trim()
-                val city = addr.locality.orEmpty().trim()
-                val label = listOfNotNull(
-                    addr.featureName?.takeIf { it.isNotBlank() },
-                    city.takeIf { it.isNotBlank() }
-                ).distinct().joinToString(" - ")
-                if (label.isBlank()) return@mapNotNull null
-                GymSearchSuggestion(
-                    title = label.take(48),
-                    subtitle = street.ifBlank { "Position actuelle" }
+                val addrCity = listOfNotNull(addr.postalCode, addr.locality).joinToString(" ").trim()
+                val feature = addr.featureName?.trim()
+                    ?.takeIf { it.isNotBlank() && it != addr.subThoroughfare && it != addr.thoroughfare }
+                val title = feature ?: listOfNotNull(brand, addr.locality.orEmpty().ifBlank { null })
+                    .joinToString(" - ")
+
+                out.add(
+                    GymSearchSuggestion(
+                        title = title.take(48),
+                        subtitle = listOfNotNull(
+                            formatDistanceKm(distM),
+                            street.ifBlank { null },
+                            addrCity.ifBlank { null }
+                        ).joinToString(" • "),
+                        distanceMeters = distM,
+                        lat = addr.latitude,
+                        lon = addr.longitude
+                    )
                 )
-            }.distinctBy { "${it.title}|${it.subtitle}" }
-        }.getOrElse { emptyList() }
-    }
+            }
+        }
+
+        out.distinctBy { "${it.title.lowercase(Locale.FRANCE)}|${it.subtitle.lowercase(Locale.FRANCE)}" }
+            .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
+            .take(10)
+    }.getOrElse { emptyList() }
+}
 
 private suspend fun resolveLiveLocationLabel(context: Context, status: GymPresenceStatus): String =
     withContext(Dispatchers.IO) {
@@ -628,19 +772,7 @@ private suspend fun resolveLiveLocationLabel(context: Context, status: GymPresen
         }.getOrNull().orEmpty().trim()
         if (fromStatus.isNotBlank()) return@withContext fromStatus.take(22)
 
-        if (!hasLocationPermission(context)) return@withContext ""
-
-        val loc = runCatching {
-            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            val providers = listOfNotNull(
-                LocationManager.GPS_PROVIDER,
-                LocationManager.NETWORK_PROVIDER,
-                LocationManager.PASSIVE_PROVIDER
-            )
-            providers.mapNotNull { p ->
-                runCatching { lm?.getLastKnownLocation(p) }.getOrNull()
-            }.maxByOrNull { it.time }
-        }.getOrNull() ?: return@withContext ""
+        val loc = getLastKnownLocationSafe(context) ?: return@withContext ""
 
         val place = runCatching {
             @Suppress("DEPRECATION")
@@ -3921,23 +4053,25 @@ fun MuscuTrackerApp(
                         ProfileScreen(
                             currentProfile = profile,
                             currentGymName = profileGymName,
+                            currentDiplomaLocation = diplomaLocation,
                             currentPrivateRecipientId = currentRecipientId,
                             myChatSenderId = myChatSenderId,
                             palette = palette,
                             directoryRepository = chatDirectoryRepository,
-                            onSaveProfile = { updated, gymName, recipientId ->
+                            onSaveProfile = { updated, gymName, selectedDiplomaLocation, recipientId ->
                                 saveUserProfile(context, updated)
                                 saveUserGymName(context, gymName)
+                                val cleanDiploma = selectedDiplomaLocation.trim().ifBlank { gymName.trim() }
+                                if (cleanDiploma.isNotBlank()) {
+                                    diplomaLocation = cleanDiploma
+                                    saveDiplomaLocation(context, cleanDiploma)
+                                }
                                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                                     .edit()
                                     .putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, recipientId.trim())
                                     .apply()
                                 profile = updated
                                 profileGymName = gymName.trim()
-                                if (profileGymName.isNotBlank()) {
-                                    diplomaLocation = profileGymName
-                                    saveDiplomaLocation(context, profileGymName)
-                                }
                                 profileConfigured = true
                                 registerUserPresence(context, updated.firstName)
                                 scope.launch {
@@ -6094,11 +6228,12 @@ private fun AvatarCropDialog(
 private fun ProfileScreen(
     currentProfile: UserProfile,
     currentGymName: String,
+    currentDiplomaLocation: String,
     currentPrivateRecipientId: String,
     myChatSenderId: String,
     palette: AppPalette,
     directoryRepository: ChatDirectoryRepository = remember { ChatDirectoryRepository() },
-    onSaveProfile: (UserProfile, String, String) -> Unit,
+    onSaveProfile: (UserProfile, String, String, String) -> Unit,
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
@@ -6106,6 +6241,8 @@ private fun ProfileScreen(
 
     var firstName by remember { mutableStateOf(currentProfile.firstName) }
     var gymName by remember { mutableStateOf(currentGymName) }
+    var diplomaLocationDraft by remember { mutableStateOf(currentDiplomaLocation) }
+    var selectedSuggestionTitle by remember { mutableStateOf(currentGymName.trim()) }
     var gymSuggestions by remember { mutableStateOf<List<GymSearchSuggestion>>(emptyList()) }
     var searchingGyms by remember { mutableStateOf(false) }
     var weightText by remember {
@@ -6278,10 +6415,49 @@ private fun ProfileScreen(
                 OutlinedTextField(
                     value = gymName,
                     onValueChange = { gymName = it },
-                    label = { Text("Ma salle de sport") },
+                    label = { Text("Ma salle préférée") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                OutlinedTextField(
+                    value = diplomaLocationDraft,
+                    onValueChange = { diplomaLocationDraft = it },
+                    label = { Text("Lieu du moment / diplôme") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Fitness Park", "Basic-Fit", "ON AIR", "Muscu").forEach { brand ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = CreamSurface,
+                            border = BorderStroke(1.dp, InkBlack),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    scope.launch {
+                                        searchingGyms = true
+                                        val seed = gymName.trim().ifBlank { "Paris" }
+                                        gymSuggestions = searchGymsByQuery(context, "$brand $seed", radiusKm = 10.0)
+                                        searchingGyms = false
+                                    }
+                                }
+                        ) {
+                            Text(
+                                text = brand,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = InkBlack,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CreamSelectorPill(
@@ -6289,18 +6465,18 @@ private fun ProfileScreen(
                         onClick = {
                             scope.launch {
                                 searchingGyms = true
-                                gymSuggestions = searchGymsByQuery(context, gymName)
+                                gymSuggestions = searchGymsByQuery(context, gymName, radiusKm = 10.0)
                                 searchingGyms = false
                             }
                         },
                         modifier = Modifier.weight(1f).height(40.dp)
                     )
                     CreamSelectorPill(
-                        text = "Autour de moi",
+                        text = "10 km",
                         onClick = {
                             scope.launch {
                                 searchingGyms = true
-                                gymSuggestions = searchGymsAroundMe(context)
+                                gymSuggestions = searchGymsAroundMe(context, radiusKm = 10.0)
                                 searchingGyms = false
                             }
                         },
@@ -6316,31 +6492,84 @@ private fun ProfileScreen(
                 if (gymSuggestions.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         gymSuggestions.forEach { s ->
+                            val isSelected = selectedSuggestionTitle.equals(s.title, ignoreCase = true)
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = CreamSurface,
-                                border = BorderStroke(1.5.dp, InkBlack),
+                                color = if (isSelected) GoldPill else CreamSurface,
+                                border = BorderStroke(if (isSelected) 2.dp else 1.5.dp, InkBlack),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         gymName = s.title
-                                        gymSuggestions = emptyList()
+                                        selectedSuggestionTitle = s.title
                                     }
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Text(
-                                        text = s.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Black,
-                                        color = InkBlack
-                                    )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = s.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Black,
+                                            color = InkBlack,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSelected) {
+                                            Text(
+                                                text = "Sélectionnée",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Black,
+                                                color = InkBlack
+                                            )
+                                        }
+                                    }
                                     if (s.subtitle.isNotBlank()) {
                                         Text(
                                             text = s.subtitle,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = InkBlack.copy(alpha = 0.75f)
                                         )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = palette.innerSurface,
+                                            modifier = Modifier.clickable {
+                                                gymName = s.title
+                                                selectedSuggestionTitle = s.title
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "Salle préférée",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = GoldPill,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = InkBlack,
+                                            modifier = Modifier.clickable {
+                                                diplomaLocationDraft = s.title
+                                                selectedSuggestionTitle = s.title
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "Lieu du moment",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = WhiteText,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -6475,6 +6704,7 @@ private fun ProfileScreen(
                             avatarPath = avatarPath
                         ),
                         gymName.trim(),
+                        diplomaLocationDraft.trim(),
                         privateRecipientId
                     )
                 },
