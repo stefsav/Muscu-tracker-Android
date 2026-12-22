@@ -3806,9 +3806,20 @@ fun MuscuTrackerApp(
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
             .orEmpty()
-    }
+
+                    val directoryMembers by remember(chatDirectoryRepository, myChatSenderId) {
+                    chatDirectoryRepository.observeMembers(excludeSenderId = myChatSenderId)
+                }.collectAsState(initial = emptyList())
+                val recipientDisplayName = directoryMembers
+                    .firstOrNull { it.senderId == savedRecipientId }
+                    ?.displayName
+                    ?.ifBlank { null }
+                    ?: savedRecipientId.take(8).ifBlank { "Destinataire" }
+
+    
     PrivateChatScreen(
         recipientSenderId = savedRecipientId,
+        recipientName = recipientDisplayName, 
         defaultAuthorName = profile.firstName,
         cardSurfaceColor = palette.cardSurface,
         creamSurfaceColor = CreamSurface,
@@ -5762,9 +5773,9 @@ private fun ProfileScreen(
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var privateRecipientId by remember { mutableStateOf(currentPrivateRecipientId) }
-        val directoryMembers by remember(directoryRepository, myChatSenderId) {
+    val directoryMembers by remember(directoryRepository, myChatSenderId) {
         directoryRepository.observeMembers(excludeSenderId = myChatSenderId)
-    }.collectAsState(initial = emptyList())
+        }.collectAsState(initial = emptyList())
 
 
 
