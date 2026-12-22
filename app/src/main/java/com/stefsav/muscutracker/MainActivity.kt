@@ -607,6 +607,92 @@ private fun isGymLikeQuery(text: String): Boolean {
     ).any { it in q }
 }
 
+private fun escapeOverpassRegex(raw: String): String =
+    raw.trim().replace(Regex("""[.*+?^${'$'}()|\[\]\\]"""), "")
+
+private suspend fun searchGymsOverpassAround(
+    lat: Double,
+    lon: Double,
+    radiusMeters: Int,
+    queryFilter: String = ""
+): List<GymSearchSuggestion> = withContext(Dispatchers.IO) {
+    runCatching {
+        val safeFilter = escapeOverpassRegex(queryFilter)
+        val nameRegex = if (safeFilter.length >= 2) {
+            """["name"~"$safeFilter",i]"""
+        } else {
+            ""
+        }
+        val ql = """
+            [out:json][timeout:10];
+            (
+              nwr(around:$radiusMeters,$lat,$lon)["leisure"="fitness_centre"]$nameRegex;
+              nwr(around:$radiusMeters,$lat,$lon)["amenity"="gym"]$nameRegex;
+              nwr(around:$radiusMeters,$lat,$lon)["name"~"Fitness Park|Basic-Fit|ON AIR|Neoness",i];
+            );
+            out center 30;
+        """.trimIndent()
+
+        val conn = (URL("https://overpass-api.de/api/interpreter").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 8000
+            readTimeout = 10000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            setRequestProperty("User-Agent", "MuscuTracker-Android")
+        }
+        conn.outputStream.use { it.write("data=${Uri.encode(ql)}".toByteArray(Charsets.UTF_8)) }
+        if (conn.responseCode !in 200..299) {
+            conn.disconnect()
+            return@withContext emptyList()
+        }
+        val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        conn.disconnect()
+
+        val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext emptyList()
+        val list = mutableListOf<GymSearchSuggestion>()
+        for (i in 0 until elements.length()) {
+            val el = elements.optJSONObject(i) ?: continue
+            val tags = el.optJSONObject("tags") ?: continue
+            val name = tags.optString("name", "").trim()
+            if (name.isBlank()) continue
+
+            val center = el.optJSONObject("center")
+            val elLat = el.optDouble("lat", center?.optDouble("lat", Double.NaN) ?: Double.NaN)
+            val elLon = el.optDouble("lon", center?.optDouble("lon", Double.NaN) ?: Double.NaN)
+            val distM = if (!elLat.isNaN() && !elLon.isNaN()) {
+                distanceMetersBetween(lat, lon, elLat, elLon)
+            } else null
+
+            val street = listOfNotNull(
+                tags.optString("addr:housenumber", "").ifBlank { null },
+                tags.optString("addr:street", "").ifBlank { null }
+            ).joinToString(" ")
+            val city = listOfNotNull(
+                tags.optString("addr:postcode", "").ifBlank { null },
+                tags.optString("addr:city", "").ifBlank { null }
+            ).joinToString(" ")
+            val subtitle = listOfNotNull(
+                distM?.let { formatDistanceKm(it) }?.ifBlank { null },
+                street.ifBlank { null },
+                city.ifBlank { null }
+            ).joinToString(" • ")
+
+            list.add(
+                GymSearchSuggestion(
+                    title = name.take(48),
+                    subtitle = subtitle.ifBlank { "Salle de sport" },
+                    distanceMeters = distM,
+                    lat = if (!elLat.isNaN()) elLat else null,
+                    lon = if (!elLon.isNaN()) elLon else null
+                )
+            )
+        }
+        list.distinctBy { "${it.title.lowercase(Locale.FRANCE)}|${it.subtitle.lowercase(Locale.FRANCE)}" }
+            .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
+    }.getOrElse { emptyList() }
+}
+
 private suspend fun searchGymsByQuery(
     context: Context,
     query: String,
@@ -616,6 +702,19 @@ private suspend fun searchGymsByQuery(
     if (clean.length < 2) return@withContext GymSearchOutcome(emptyList(), gpsAnchored = false)
 
     val anchor = getLastKnownLocationSafe(context)
+    val radiusMeters = (radiusKm * 1000.0).roundToInt()
+
+    val overpassList = if (anchor != null) {
+        val filterToken = if (isGymLikeQuery(clean)) clean.substringBefore(" ") else ""
+        searchGymsOverpassAround(anchor.latitude, anchor.longitude, radiusMeters, filterToken)
+            .filter { s ->
+                !isGymLikeQuery(clean) ||
+                    s.title.contains(clean, ignoreCase = true) ||
+                    s.subtitle.contains(clean, ignoreCase = true) ||
+                    clean.equals("muscu", ignoreCase = true)
+            }
+    } else emptyList()
+
     val latDelta = radiusKm / 111.0
     val lonDelta = if (anchor != null) {
         radiusKm / (111.0 * cos(Math.toRadians(anchor.latitude)).coerceAtLeast(0.25))
@@ -631,7 +730,7 @@ private suspend fun searchGymsByQuery(
         }
     }.distinct()
 
-    val suggestions = runCatching {
+    val geocoderList = runCatching {
         @Suppress("DEPRECATION")
         val geocoder = Geocoder(context, Locale.FRANCE)
         val collected = mutableListOf<GymSearchSuggestion>()
@@ -687,14 +786,15 @@ private suspend fun searchGymsByQuery(
                 )
             }
         }
-
         collected
-            .distinctBy { "${it.title.lowercase(Locale.FRANCE)}|${it.subtitle.lowercase(Locale.FRANCE)}" }
-            .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
-            .take(12)
     }.getOrElse { emptyList() }
 
-    GymSearchOutcome(suggestions = suggestions, gpsAnchored = anchor != null)
+    val merged = (overpassList + geocoderList)
+        .distinctBy { it.title.lowercase(Locale.FRANCE) }
+        .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
+        .take(20)
+
+    GymSearchOutcome(suggestions = merged, gpsAnchored = anchor != null)
 }
 
 private suspend fun searchGymsAroundMe(
@@ -704,70 +804,76 @@ private suspend fun searchGymsAroundMe(
     if (!hasLocationPermission(context)) return@withContext GymSearchOutcome(emptyList(), gpsAnchored = false)
     val loc = getLastKnownLocationSafe(context) ?: return@withContext GymSearchOutcome(emptyList(), gpsAnchored = false)
 
-    val latDelta = radiusKm / 111.0
-    val lonDelta = radiusKm / (111.0 * cos(Math.toRadians(loc.latitude)).coerceAtLeast(0.25))
+    val radiusMeters = (radiusKm * 1000.0).roundToInt()
+    val overpassList = searchGymsOverpassAround(loc.latitude, loc.longitude, radiusMeters)
 
-    val suggestions = runCatching {
-        @Suppress("DEPRECATION")
-        val geocoder = Geocoder(context, Locale.FRANCE)
-        @Suppress("DEPRECATION")
-        val baseAddr = geocoder.getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()
-        val area = listOfNotNull(baseAddr?.postalCode, baseAddr?.locality)
-            .map { it.trim() }.filter { it.isNotBlank() }.joinToString(" ")
-            .ifBlank { "Paris" }
-
-        val brands = listOf(
-            "Fitness Park" to "Fitness Park $area",
-            "Basic-Fit" to "Basic-Fit $area",
-            "ON AIR" to "ON AIR $area",
-            "Salle musculation" to "salle de sport musculation $area"
-        )
-
-        val out = mutableListOf<GymSearchSuggestion>()
-        for ((brand, gq) in brands) {
+    val geocoderList = if (overpassList.size < 8) {
+        val latDelta = radiusKm / 111.0
+        val lonDelta = radiusKm / (111.0 * cos(Math.toRadians(loc.latitude)).coerceAtLeast(0.25))
+        runCatching {
             @Suppress("DEPRECATION")
-            val matches = geocoder.getFromLocationName(
-                gq,
-                6,
-                loc.latitude - latDelta,
-                loc.longitude - lonDelta,
-                loc.latitude + latDelta,
-                loc.longitude + lonDelta
-            ).orEmpty()
+            val geocoder = Geocoder(context, Locale.FRANCE)
+            @Suppress("DEPRECATION")
+            val baseAddr = geocoder.getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()
+            val area = listOfNotNull(baseAddr?.postalCode, baseAddr?.locality)
+                .map { it.trim() }.filter { it.isNotBlank() }.joinToString(" ")
+                .ifBlank { "Paris" }
 
-            matches.forEach { addr ->
-                val distM = distanceMetersBetween(loc.latitude, loc.longitude, addr.latitude, addr.longitude)
-                if (distM > (radiusKm * 1000.0) * 1.15) return@forEach
+            val brands = listOf(
+                "Fitness Park" to "Fitness Park $area",
+                "Basic-Fit" to "Basic-Fit $area",
+                "ON AIR" to "ON AIR $area",
+                "Salle musculation" to "salle de sport musculation $area"
+            )
 
-                val street = listOfNotNull(addr.subThoroughfare, addr.thoroughfare).joinToString(" ").trim()
-                val addrCity = listOfNotNull(addr.postalCode, addr.locality).joinToString(" ").trim()
-                val feature = addr.featureName?.trim()
-                    ?.takeIf { it.isNotBlank() && it != addr.subThoroughfare && it != addr.thoroughfare }
-                val title = feature ?: listOfNotNull(brand, addr.locality.orEmpty().ifBlank { null })
-                    .joinToString(" - ")
+            val out = mutableListOf<GymSearchSuggestion>()
+            for ((brand, gq) in brands) {
+                @Suppress("DEPRECATION")
+                val matches = geocoder.getFromLocationName(
+                    gq,
+                    6,
+                    loc.latitude - latDelta,
+                    loc.longitude - lonDelta,
+                    loc.latitude + latDelta,
+                    loc.longitude + lonDelta
+                ).orEmpty()
 
-                out.add(
-                    GymSearchSuggestion(
-                        title = title.take(48),
-                        subtitle = listOfNotNull(
-                            formatDistanceKm(distM),
-                            street.ifBlank { null },
-                            addrCity.ifBlank { null }
-                        ).joinToString(" • "),
-                        distanceMeters = distM,
-                        lat = addr.latitude,
-                        lon = addr.longitude
+                matches.forEach { addr ->
+                    val distM = distanceMetersBetween(loc.latitude, loc.longitude, addr.latitude, addr.longitude)
+                    if (distM > (radiusKm * 1000.0) * 1.15) return@forEach
+
+                    val street = listOfNotNull(addr.subThoroughfare, addr.thoroughfare).joinToString(" ").trim()
+                    val addrCity = listOfNotNull(addr.postalCode, addr.locality).joinToString(" ").trim()
+                    val feature = addr.featureName?.trim()
+                        ?.takeIf { it.isNotBlank() && it != addr.subThoroughfare && it != addr.thoroughfare }
+                    val title = feature ?: listOfNotNull(brand, addr.locality.orEmpty().ifBlank { null })
+                        .joinToString(" - ")
+
+                    out.add(
+                        GymSearchSuggestion(
+                            title = title.take(48),
+                            subtitle = listOfNotNull(
+                                formatDistanceKm(distM),
+                                street.ifBlank { null },
+                                addrCity.ifBlank { null }
+                            ).joinToString(" • "),
+                            distanceMeters = distM,
+                            lat = addr.latitude,
+                            lon = addr.longitude
+                        )
                     )
-                )
+                }
             }
-        }
+            out
+        }.getOrElse { emptyList() }
+    } else emptyList()
 
-        out.distinctBy { "${it.title.lowercase(Locale.FRANCE)}|${it.subtitle.lowercase(Locale.FRANCE)}" }
-            .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
-            .take(12)
-    }.getOrElse { emptyList() }
+    val merged = (overpassList + geocoderList)
+        .distinctBy { it.title.lowercase(Locale.FRANCE) }
+        .sortedBy { it.distanceMeters ?: Float.MAX_VALUE }
+        .take(20)
 
-    GymSearchOutcome(suggestions = suggestions, gpsAnchored = true)
+    GymSearchOutcome(suggestions = merged, gpsAnchored = true)
 }
 
 private suspend fun resolveLiveLocationLabel(context: Context, status: GymPresenceStatus): String =
@@ -6455,10 +6561,11 @@ private fun ProfileScreen(
                                     scope.launch {
                                         searchingGyms = true
                                         hasSearchedGyms = true
-                                        val seed = gymName.trim().ifBlank { "Paris" }
+                                        val seed = gymName.trim().ifBlank { brand }
+                                        val query = if (seed.contains(brand, ignoreCase = true)) seed else "$brand $seed"
                                         val outcome = searchGymsByQuery(
                                             context = context,
-                                            query = "$brand $seed",
+                                            query = query,
                                             radiusKm = DEFAULT_GYM_SEARCH_RADIUS_KM
                                         )
                                         gymSuggestions = outcome.suggestions
