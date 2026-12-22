@@ -92,6 +92,8 @@ import com.stefsav.muscutracker.chat.GeneralChatScreen
 import com.stefsav.muscutracker.chat.OnlineUsersBanner
 import com.stefsav.muscutracker.chat.getOrCreateChatSenderId
 import com.stefsav.muscutracker.chat.notifyIncomingChatMessage
+import com.stefsav.muscutracker.chat.notifyIncomingPrivateChatMessage
+import kotlinx.coroutines.flow.collectLatest
 import com.stefsav.muscutracker.chat.registerCurrentFcmToken
 import com.stefsav.muscutracker.chat.registerUserPresence
 import com.stefsav.muscutracker.chat.ChatMessage
@@ -2936,6 +2938,55 @@ fun MuscuTrackerApp(
                     }
                 }
             }
+
+            val privateRecipientId by remember(currentScreen, profileConfigured) {
+    mutableStateOf(
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "")
+            .orEmpty()
+            .trim()
+    )
+}
+
+LaunchedEffect(privateChatRepository, myChatSenderId, privateRecipientId, currentScreen, blueTheme, palette) {
+    if (privateRecipientId.isBlank()) return@LaunchedEffect
+    var baselineDone = false
+    var lastSeenPrivateTs = 0L
+
+    privateChatRepository.observePrivateMessages(myChatSenderId, privateRecipientId)
+        .collectLatest { latestList ->
+            if (latestList.isEmpty()) return@collectLatest
+            val newestMsg = latestList.maxByOrNull { it.timestampMs } ?: return@collectLatest
+            val prefs = context.getSharedPreferences("muscu_tracker_chat_prefs", Context.MODE_PRIVATE)
+
+            if (!baselineDone) {
+                lastSeenPrivateTs = maxOf(lastSeenPrivateTs, newestMsg.timestampMs)
+                if (prefs.getLong("last_notified_private_chat_timestamp_ms", 0L) == 0L) {
+                    prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs).apply()
+                }
+                baselineDone = true
+                return@collectLatest
+            }
+
+            val isTrulyNew = newestMsg.timestampMs > lastSeenPrivateTs
+            lastSeenPrivateTs = maxOf(lastSeenPrivateTs, newestMsg.timestampMs)
+            if (!isTrulyNew) return@collectLatest
+
+            if (currentScreen != "private_chat" && newestMsg.senderId != myChatSenderId) {
+                prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs - 1L).apply()
+                notifyIncomingPrivateChatMessage(
+                    context = context,
+                    message = newestMsg,
+                    mySenderId = myChatSenderId,
+                    mainActivityClass = MainActivity::class.java,
+                    themeColorInt = palette.bgTop.toArgb(),
+                    isBlueTheme = blueTheme
+                )
+            } else {
+                prefs.edit().putLong("last_notified_private_chat_timestamp_ms", newestMsg.timestampMs).apply()
+            }
+        }
+}
 
             var sessionName by remember { mutableStateOf(restored?.sessionName ?: "Séance Muscu") }
             var sessionDateStr by remember { mutableStateOf(restored?.sessionDateStr ?: currentDateShortString()) }
