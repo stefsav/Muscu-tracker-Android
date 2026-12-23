@@ -35,6 +35,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.HapticFeedbackConstants
+import android.view.SoundEffectConstants
+import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -76,6 +79,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -258,6 +262,64 @@ private fun playGongSound(cue: GongCue) {
             track.write(pcm, 0, pcm.size)
             track.play()
             delay((durationSec * 1000L).toLong() + 40L)
+            track.stop()
+            track.release()
+        } catch (_: Exception) {
+        }
+    }
+}
+
+private fun playChoiceClick(view: View? = null) {
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            view?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        }
+        view?.playSoundEffect(SoundEffectConstants.CLICK)
+    }
+    gongAudioScope.launch {
+        try {
+            val sampleRate = 22050
+            val durationSec = 0.035
+            val numSamples = (sampleRate * durationSec).toInt().coerceAtLeast(1)
+            val pcm = ShortArray(numSamples)
+            for (i in 0 until numSamples) {
+                val t = i.toDouble() / sampleRate
+                val env = exp(-85.0 * t)
+                val wave = sin(2.0 * PI * 1250.0 * t) * 0.35 * env
+                pcm[i] = (wave * Short.MAX_VALUE).toInt().toShort()
+            }
+            val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+            } else {
+                @Suppress("DEPRECATION")
+                AudioTrack(
+                    android.media.AudioManager.STREAM_MUSIC,
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    pcm.size * 2,
+                    AudioTrack.MODE_STATIC
+                )
+            }
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            delay(45L)
             track.stop()
             track.release()
         } catch (_: Exception) {
@@ -2876,13 +2938,18 @@ private fun PillActionButton(
     contentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    playClick: Boolean = true
 ) {
+    val view = LocalView.current
     Surface(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(999.dp))
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled) {
+                if (playClick) playChoiceClick(view)
+                onClick()
+            },
         shape = RoundedCornerShape(999.dp),
         color = if (enabled) containerColor else DisabledGreyPill,
         border = BorderStroke(2.5.dp, InkBlack)
@@ -2905,7 +2972,8 @@ private fun GoldPillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    playClick: Boolean = true
 ) {
     PillActionButton(
         text = text,
@@ -2913,7 +2981,8 @@ private fun GoldPillButton(
         contentColor = InkBlack,
         onClick = onClick,
         modifier = modifier,
-        enabled = enabled
+        enabled = enabled,
+        playClick = playClick
     )
 }
 
@@ -2922,7 +2991,8 @@ private fun GreenPillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    playClick: Boolean = true
 ) {
     PillActionButton(
         text = text,
@@ -2930,7 +3000,8 @@ private fun GreenPillButton(
         contentColor = WhiteText,
         onClick = onClick,
         modifier = modifier,
-        enabled = enabled
+        enabled = enabled,
+        playClick = playClick
     )
 }
 
@@ -2939,7 +3010,8 @@ private fun RedPillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    playClick: Boolean = true
 ) {
     PillActionButton(
         text = text,
@@ -2947,7 +3019,8 @@ private fun RedPillButton(
         contentColor = WhiteText,
         onClick = onClick,
         modifier = modifier,
-        enabled = enabled
+        enabled = enabled,
+        playClick = playClick
     )
 }
 
@@ -2955,13 +3028,18 @@ private fun RedPillButton(
 private fun CreamSelectorPill(
     text: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playClick: Boolean = true
 ) {
+    val view = LocalView.current
     Surface(
         modifier = modifier
             .height(46.dp)
             .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
+            .clickable {
+                if (playClick) playChoiceClick(view)
+                onClick()
+            },
         shape = RoundedCornerShape(999.dp),
         color = CreamSurface,
         border = BorderStroke(1.5.dp, CreamMuted)
@@ -3178,6 +3256,7 @@ fun MuscuTrackerApp(
     onConsumeRequestedScreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
 
     DisposableEffect(context) {
@@ -3894,6 +3973,7 @@ fun MuscuTrackerApp(
                                 label = { Text("Références & Records", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "records",
                                 onClick = {
+                                    playChoiceClick(view)
                                     currentScreen = "records"
                                     scope.launch { drawerState.close() }
                                 }
@@ -3902,6 +3982,7 @@ fun MuscuTrackerApp(
                                 label = { Text("Programme abdos maison", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "abs_program",
                                 onClick = {
+                                    playChoiceClick(view)
                                     if (!sessionNameCustomizedByUser && startTime == null) {
                                         sessionName = buildAutoSessionName(
                                             mode = workoutMode,
@@ -3917,6 +3998,7 @@ fun MuscuTrackerApp(
                                 label = { Text("Profil", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "profile",
                                 onClick = {
+                                    playChoiceClick(view)
                                     currentScreen = "profile"
                                     scope.launch { drawerState.close() }
                                 }
@@ -3925,6 +4007,7 @@ fun MuscuTrackerApp(
                                 label = { Text("Compte rendu", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "summary",
                                 onClick = {
+                                    playChoiceClick(view)
                                     currentScreen = "summary"
                                     scope.launch { drawerState.close() }
                                 }
@@ -3933,6 +4016,7 @@ fun MuscuTrackerApp(
                                 label = { Text("Story & Partage", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "story_share",
                                 onClick = {
+                                    playChoiceClick(view)
                                     currentScreen = "story_share"
                                     scope.launch { drawerState.close() }
                                 }
@@ -3941,6 +4025,7 @@ fun MuscuTrackerApp(
                                 label = { Text("Tchat général", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "chat",
                                 onClick = {
+                                    playChoiceClick(view)
                                     currentScreen = "chat"
                                     scope.launch { drawerState.close() }
                                 }
@@ -3949,6 +4034,7 @@ fun MuscuTrackerApp(
                                 label = { Text("Tchat privé", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "private_chat",
                                 onClick = {
+                                    playChoiceClick(view)
                                     currentScreen = "private_chat"
                                     scope.launch { drawerState.close() }
                                 }
@@ -3957,6 +4043,7 @@ fun MuscuTrackerApp(
                                 label = { Text("Mode d'emploi", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "guide",
                                 onClick = {
+                                    playChoiceClick(view)
                                     currentScreen = "guide"
                                     scope.launch { drawerState.close() }
                                 }
@@ -3984,6 +4071,7 @@ fun MuscuTrackerApp(
                                 Switch(
                                     checked = blueTheme,
                                     onCheckedChange = { checked ->
+                                        playChoiceClick(view)
                                         blueTheme = checked
                                         saveBlueTheme(context, checked)
                                         TodaySessionsWidgetUpdater.refresh(context)
@@ -4028,6 +4116,7 @@ fun MuscuTrackerApp(
                             OutlinedButton(
                                 enabled = !checkingUpdate,
                                 onClick = {
+                                    playChoiceClick(view)
                                     scope.launch {
                                         checkingUpdate = true
                                         updateStatusText = "Vérification sur Drive..."
@@ -4586,7 +4675,8 @@ fun MuscuTrackerApp(
                                         WorkoutForegroundService.startOrUpdate(context, 0, 0.0)
                                         TodaySessionsWidgetUpdater.refresh(context)
                                     },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth(),
+                                    playClick = false
                                 )
                             } else {
                                 RedPillButton(
@@ -4713,7 +4803,8 @@ fun MuscuTrackerApp(
                                         TodaySessionsWidgetUpdater.refresh(context)
                                         currentScreen = "summary"
                                     },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth(),
+                                    playClick = false
                                 )
                             }
 
@@ -4898,7 +4989,8 @@ fun MuscuTrackerApp(
                                         CreamSelectorPill(
                                             text = "Muscle : $selectedMuscle",
                                             onClick = { muscleMenuOpen = true },
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.fillMaxWidth(),
+                                            playClick = false
                                         )
                                         DropdownMenu(
                                             expanded = muscleMenuOpen,
@@ -4934,7 +5026,8 @@ fun MuscuTrackerApp(
                                         CreamSelectorPill(
                                             text = "Exercice : ${selectedExercise.ifBlank { "Choisir" }}",
                                             onClick = { exerciseMenuOpen = true },
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.fillMaxWidth(),
+                                            playClick = false
                                         )
                                         DropdownMenu(
                                             expanded = exerciseMenuOpen,
@@ -5039,7 +5132,8 @@ fun MuscuTrackerApp(
                                                 persistFullState()
                                                 TodaySessionsWidgetUpdater.refresh(context)
                                             },
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.fillMaxWidth(),
+                                            playClick = false
                                         )
                                     } else {
                                         RedPillButton(
@@ -5047,7 +5141,8 @@ fun MuscuTrackerApp(
                                             onClick = {
                                                 completeCurrentSet(playEndGong = true)
                                             },
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.fillMaxWidth(),
+                                            playClick = false
                                         )
                                     }
 
@@ -5155,6 +5250,7 @@ private fun RecordsScreen(
     onSelectExerciseForWorkout: (muscle: String, exercise: String) -> Unit,
     onBackToWorkout: () -> Unit
 ) {
+    val view = LocalView.current
     var selectedFilter by remember { mutableStateOf("Utilisés") }
     var editingExercise by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -5291,7 +5387,10 @@ private fun RecordsScreen(
                     border = BorderStroke(if (selected) 2.dp else 1.dp, InkBlack),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { selectedFilter = filter }
+                        .clickable {
+                            playChoiceClick(view)
+                            selectedFilter = filter
+                        }
                 ) {
                     Text(
                         text = filter,
@@ -5374,7 +5473,10 @@ private fun RecordsScreen(
                             border = BorderStroke(1.5.dp, InkBlack),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { editingExercise = muscle to exercise }
+                                .clickable {
+                                    playChoiceClick(view)
+                                    editingExercise = muscle to exercise
+                                }
                         ) {
                             Text(
                                 text = "Modifier",
@@ -5440,7 +5542,10 @@ private fun RecordsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelectExerciseForWorkout(muscle, exercise) }
+                            .clickable {
+                                playChoiceClick(view)
+                                onSelectExerciseForWorkout(muscle, exercise)
+                            }
                     ) {
                         Text(
                             text = "Utiliser dans la séance →",
@@ -5478,6 +5583,7 @@ private fun HomeAbsProgramScreen(
     ) -> Unit,
     onBackToWorkout: () -> Unit
 ) {
+    val view = LocalView.current
     var roundIndex by remember { mutableIntStateOf(1) }
     var stepIndex by remember { mutableIntStateOf(0) }
     var customTarget by remember { mutableIntStateOf(homeAbsProgram.first().defaultTarget) }
@@ -5660,6 +5766,7 @@ private fun HomeAbsProgramScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .clickable {
+                            playChoiceClick(view)
                             phase = "IDLE"
                             loadStepDefaults(roundIndex, idx)
                         }
@@ -5767,6 +5874,7 @@ private fun HomeAbsProgramScreen(
                                         .height(40.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
+                                            playChoiceClick(view)
                                             val minVal = if (exercise.isTimedSeconds) 10 else 1
                                             customTarget = (customTarget + delta).coerceIn(minVal, 300)
                                         }
@@ -5809,6 +5917,7 @@ private fun HomeAbsProgramScreen(
                                 shape = RoundedCornerShape(999.dp),
                                 color = CreamSurface,
                                 modifier = Modifier.clickable {
+                                    playChoiceClick(view)
                                     customRestSec = exercise.restAfterSec
                                     if (phase == "REST") restRemainingSec = customRestSec
                                 }
@@ -5837,6 +5946,7 @@ private fun HomeAbsProgramScreen(
                                         .height(38.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
+                                            playChoiceClick(view)
                                             customRestSec = (customRestSec + delta).coerceIn(0, 300)
                                             if (phase == "REST") restRemainingSec = customRestSec
                                         }
@@ -5887,7 +5997,8 @@ private fun HomeAbsProgramScreen(
                         RedPillButton(
                             text = "Valider la série → Repos (${customRestSec}s)",
                             onClick = { finishCurrentExerciseAndStartRest(isBonus = false) },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            playClick = false
                         )
                     }
                     "REST" -> {
@@ -5899,7 +6010,8 @@ private fun HomeAbsProgramScreen(
                                 loadStepDefaults(nextRound, nextStep)
                                 startCurrentExercise()
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            playClick = false
                         )
                     }
                     "DONE" -> {
@@ -5914,14 +6026,16 @@ private fun HomeAbsProgramScreen(
                                 loadStepDefaults(1, 0)
                                 startCurrentExercise()
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            playClick = false
                         )
                     }
                     else -> {
                         GreenPillButton(
                             text = "Démarrer le programme abdos",
                             onClick = { startCurrentExercise() },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            playClick = false
                         )
                     }
                 }
@@ -5929,7 +6043,8 @@ private fun HomeAbsProgramScreen(
                 GoldPillButton(
                     text = "Ajouter série bonus ($customTarget ${if (exercise.isTimedSeconds) "s" else "rép."})",
                     onClick = { finishCurrentExerciseAndStartRest(isBonus = true) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    playClick = false
                 )
             }
         }
@@ -6157,6 +6272,7 @@ private fun AvatarCropDialog(
     onConfirm: (savedPath: String, outputSizePx: Int) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val density = LocalDensity.current
 
     var zoom by remember(source) { mutableFloatStateOf(1f) }
@@ -6271,7 +6387,10 @@ private fun AvatarCropDialog(
                     listOf(512 to "512 px", 768 to "768 px").forEach { (px, label) ->
                         FilterChip(
                             selected = outputSizePx == px,
-                            onClick = { outputSizePx = px },
+                            onClick = {
+                                playChoiceClick(view)
+                                outputSizePx = px
+                            },
                             label = { Text(label) }
                         )
                     }
@@ -6280,6 +6399,7 @@ private fun AvatarCropDialog(
                         shape = RoundedCornerShape(999.dp),
                         color = innerSurfaceColor,
                         modifier = Modifier.clickable {
+                            playChoiceClick(view)
                             zoom = 1f
                             panOffsetPx = Offset.Zero
                         }
@@ -6376,6 +6496,7 @@ private fun ProfileScreen(
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
 
     var firstName by remember { mutableStateOf(currentProfile.firstName) }
@@ -6520,7 +6641,10 @@ private fun ProfileScreen(
                     ProfileAvatarBadge(
                         firstName = firstName,
                         avatarPath = avatarPath,
-                        onClick = { imagePickerLauncher.launch("image/*") },
+                        onClick = {
+                            playChoiceClick(view)
+                            imagePickerLauncher.launch("image/*")
+                        },
                         modifier = Modifier.size(64.dp)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -6581,6 +6705,7 @@ private fun ProfileScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .clickable {
+                                    playChoiceClick(view)
                                     scope.launch {
                                         searchingGyms = true
                                         hasSearchedGyms = true
@@ -6672,6 +6797,7 @@ private fun ProfileScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
+                                        playChoiceClick(view)
                                         gymName = s.title
                                         selectedSuggestionTitle = s.title
                                     }
@@ -6713,6 +6839,7 @@ private fun ProfileScreen(
                                             shape = RoundedCornerShape(8.dp),
                                             color = palette.innerSurface,
                                             modifier = Modifier.clickable {
+                                                playChoiceClick(view)
                                                 gymName = s.title
                                                 selectedSuggestionTitle = s.title
                                             }
@@ -6729,6 +6856,7 @@ private fun ProfileScreen(
                                             shape = RoundedCornerShape(8.dp),
                                             color = InkBlack,
                                             modifier = Modifier.clickable {
+                                                playChoiceClick(view)
                                                 diplomaLocationDraft = s.title
                                                 selectedSuggestionTitle = s.title
                                             }
@@ -6779,13 +6907,19 @@ private fun ProfileScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = isMale,
-                        onClick = { isMale = true },
+                        onClick = {
+                            playChoiceClick(view)
+                            isMale = true
+                        },
                         label = { Text("Homme") },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = !isMale,
-                        onClick = { isMale = false },
+                        onClick = {
+                            playChoiceClick(view)
+                            isMale = false
+                        },
                         label = { Text("Femme") },
                         modifier = Modifier.weight(1f)
                     )
@@ -6816,7 +6950,10 @@ private fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { privateRecipientId = member.senderId }
+                            .clickable {
+                                playChoiceClick(view)
+                                privateRecipientId = member.senderId
+                            }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -6910,6 +7047,7 @@ private fun SummaryScreen(
     onOpenStoryShare: () -> Unit,
     onBackToWorkout: () -> Unit
 ) {
+    val view = LocalView.current
     val totalReps = sets.sumOf { it.reps }
 
     Column(
@@ -6951,7 +7089,10 @@ private fun SummaryScreen(
                 color = CreamSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenProfile)
+                    .clickable {
+                        playChoiceClick(view)
+                        onOpenProfile()
+                    }
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -7079,7 +7220,10 @@ private fun SummaryScreen(
                 )
                 Button(
                     enabled = sets.isNotEmpty(),
-                    onClick = onExportAndSendFit,
+                    onClick = {
+                        playChoiceClick(view)
+                        onExportAndSendFit()
+                    },
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(2.5.dp, InkBlack),
                     colors = ButtonDefaults.buttonColors(
@@ -7105,7 +7249,10 @@ private fun SummaryScreen(
                 }
                 Button(
                     enabled = sets.isNotEmpty(),
-                    onClick = onExportForGarminAndOpen,
+                    onClick = {
+                        playChoiceClick(view)
+                        onExportForGarminAndOpen()
+                    },
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(2.dp, InkBlack),
                     colors = ButtonDefaults.buttonColors(
@@ -7170,6 +7317,7 @@ private fun StoryShareScreen(
     onBackToWorkout: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     var selectedFormat by remember { mutableStateOf(ShareFormat.STORY) }
 
     val previewBitmap = remember(
@@ -7256,7 +7404,10 @@ private fun StoryShareScreen(
                     ShareFormat.entries.forEach { fmt ->
                         FilterChip(
                             selected = selectedFormat == fmt,
-                            onClick = { selectedFormat = fmt },
+                            onClick = {
+                                playChoiceClick(view)
+                                selectedFormat = fmt
+                            },
                             label = { Text(fmt.label) },
                             modifier = Modifier.weight(1f)
                         )
