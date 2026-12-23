@@ -3922,10 +3922,18 @@ fun MuscuTrackerApp(
                                 }
                             )
                             NavigationDrawerItem(
-                                label = { Text("Compte rendu & Partage", fontWeight = FontWeight.Bold, color = InkBlack) },
+                                label = { Text("Compte rendu", fontWeight = FontWeight.Bold, color = InkBlack) },
                                 selected = currentScreen == "summary",
                                 onClick = {
                                     currentScreen = "summary"
+                                    scope.launch { drawerState.close() }
+                                }
+                            )
+                            NavigationDrawerItem(
+                                label = { Text("Story & Partage", fontWeight = FontWeight.Bold, color = InkBlack) },
+                                selected = currentScreen == "story_share",
+                                onClick = {
+                                    currentScreen = "story_share"
                                     scope.launch { drawerState.close() }
                                 }
                             )
@@ -4206,11 +4214,6 @@ fun MuscuTrackerApp(
                             profile = profile,
                             profileConfigured = profileConfigured,
                             palette = palette,
-                            locationLabel = diplomaLocation,
-                            onLocationChange = {
-                                diplomaLocation = it
-                                saveDiplomaLocation(context, it)
-                            },
                             onOpenProfile = { currentScreen = "profile" },
                             sessionName = summarySessionName,
                             onSessionNameChange = { summarySessionName = it },
@@ -4227,33 +4230,6 @@ fun MuscuTrackerApp(
                             onEmailChange = {
                                 recipientEmail = it
                                 saveEmail(context, it)
-                            },
-                            onShareImageFormat = { format ->
-                                val bmp = createWorkoutShareBitmap(
-                                    context = context,
-                                    format = format,
-                                    sessionName = summarySessionName,
-                                    sessionDateStr = summarySessionDateStr,
-                                    startTime = summaryStartTime,
-                                    endTime = summaryEndTime,
-                                    sets = summarySets,
-                                    totalVolumeKg = summaryTotalVolumeKg,
-                                    estimatedCalories = summaryEstimatedCalories,
-                                    totalTimeSec = summaryTotalTimeSec,
-                                    workTimeSec = summaryWorkTimeSec,
-                                    pauseTimeSec = summaryPauseTimeSec,
-                                    avatarPath = profile.avatarPath,
-                                    firstName = profile.firstName,
-                                    isMale = profile.isMale,
-                                    blueTheme = blueTheme,
-                                    locationLabel = diplomaLocation
-                                )
-                                val suffix = if (format == ShareFormat.STORY) "story" else "feed"
-                                shareWorkoutImage(
-                                    context = context,
-                                    bitmap = bmp,
-                                    fileName = "muscu_${suffix}_${currentFileStamp()}.png"
-                                )
                             },
                             onExportAndSendFit = {
                                 if (summarySets.isEmpty()) {
@@ -4311,6 +4287,59 @@ fun MuscuTrackerApp(
                                     Toast.makeText(context, "Erreur génération .FIT : ${e.message}", Toast.LENGTH_LONG).show()
                                 }
                             },
+                            onOpenStoryShare = { currentScreen = "story_share" },
+                            onBackToWorkout = { currentScreen = "workout" }
+                        )
+                    }
+
+                    "story_share" -> {
+                        StoryShareScreen(
+                            profile = profile,
+                            palette = palette,
+                            blueTheme = blueTheme,
+                            locationLabel = diplomaLocation,
+                            onLocationChange = {
+                                diplomaLocation = it
+                                saveDiplomaLocation(context, it)
+                            },
+                            sessionName = summarySessionName,
+                            sessionDateStr = summarySessionDateStr,
+                            startTime = summaryStartTime,
+                            endTime = summaryEndTime,
+                            sets = summarySets,
+                            totalVolumeKg = summaryTotalVolumeKg,
+                            estimatedCalories = summaryEstimatedCalories,
+                            totalTimeSec = summaryTotalTimeSec,
+                            workTimeSec = summaryWorkTimeSec,
+                            pauseTimeSec = summaryPauseTimeSec,
+                            onShareImageFormat = { format ->
+                                val bmp = createWorkoutShareBitmap(
+                                    context = context,
+                                    format = format,
+                                    sessionName = summarySessionName,
+                                    sessionDateStr = summarySessionDateStr,
+                                    startTime = summaryStartTime,
+                                    endTime = summaryEndTime,
+                                    sets = summarySets,
+                                    totalVolumeKg = summaryTotalVolumeKg,
+                                    estimatedCalories = summaryEstimatedCalories,
+                                    totalTimeSec = summaryTotalTimeSec,
+                                    workTimeSec = summaryWorkTimeSec,
+                                    pauseTimeSec = summaryPauseTimeSec,
+                                    avatarPath = profile.avatarPath,
+                                    firstName = profile.firstName,
+                                    isMale = profile.isMale,
+                                    blueTheme = blueTheme,
+                                    locationLabel = diplomaLocation
+                                )
+                                val suffix = if (format == ShareFormat.STORY) "story" else "feed"
+                                shareWorkoutImage(
+                                    context = context,
+                                    bitmap = bmp,
+                                    fileName = "muscu_${suffix}_${currentFileStamp()}.png"
+                                )
+                            },
+                            onBackToSummary = { currentScreen = "summary" },
                             onBackToWorkout = { currentScreen = "workout" }
                         )
                     }
@@ -6088,15 +6117,13 @@ private fun GuideScreen(
         )
 
         GuideSectionCard(
-            title = "5. Compte rendu, calories & export .FIT",
+            title = "5. Compte rendu, .FIT & Story",
             surfaceColor = CreamSurface,
             titleColor = InkBlack,
             bodyColor = InkBlack.copy(alpha = 0.85f),
             items = listOf(
-                "Estimation calorique" to "Calculée automatiquement à partir de ton profil (poids, taille, âge, sexe), de l'intensité par exercice, du temps de travail/repos et de l'effet post-effort (EPOC).",
-                "Lieu du diplôme" to "Personnalisable directement dans le compte rendu (pré-rempli avec la salle si détectée).",
-                "Partage d'image" to "Génère un visuel Story (9:16 diplôme) ou Fil d'actualité (1:1) avec avatar, volumes, temps et calories.",
-                "Export .FIT" to "Enregistre dans Téléchargements pour partage e-mail, ou dans Téléchargements/MuscuTracker avant d'ouvrir l'import Garmin Connect."
+                "Compte rendu & export .FIT" to "Regroupe le bilan de la séance, le détail des séries et les boutons d'export vers Téléchargements/E-mail ou Garmin Connect.",
+                "Story & Partage" to "Page dédiée au diplôme (Story 9:16 ou Fil 1:1) avec choix du lieu, aperçu visuel et partage d'image."
             )
         )
 
@@ -6864,8 +6891,6 @@ private fun SummaryScreen(
     profile: UserProfile,
     profileConfigured: Boolean,
     palette: AppPalette,
-    locationLabel: String,
-    onLocationChange: (String) -> Unit,
     onOpenProfile: () -> Unit,
     sessionName: String,
     onSessionNameChange: (String) -> Unit,
@@ -6880,12 +6905,11 @@ private fun SummaryScreen(
     pauseTimeSec: Int,
     recipientEmail: String,
     onEmailChange: (String) -> Unit,
-    onShareImageFormat: (ShareFormat) -> Unit,
     onExportAndSendFit: () -> Unit,
     onExportForGarminAndOpen: () -> Unit,
+    onOpenStoryShare: () -> Unit,
     onBackToWorkout: () -> Unit
 ) {
-    var selectedFormat by remember { mutableStateOf(ShareFormat.STORY) }
     val totalReps = sets.sumOf { it.reps }
 
     Column(
@@ -6968,13 +6992,6 @@ private fun SummaryScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = locationLabel,
-                    onValueChange = onLocationChange,
-                    label = { Text("Lieu du diplôme") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text("Date & heures : $sessionDateStr • ${startTime ?: "—"} → ${endTime ?: "—"}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
                 Text("Séries : ${sets.size}  •  Répétitions : $totalReps", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
@@ -6993,46 +7010,6 @@ private fun SummaryScreen(
                 Text("Temps complet : ${formatDurationHms(totalTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
                 Text("Temps de travail : ${formatDurationHms(workTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
                 Text("Temps de repos : ${formatDurationHms(pauseTimeSec)}", style = MaterialTheme.typography.bodyMedium, color = InkBlack)
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = palette.cardSurface
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "Partager l'image de séance",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WhiteText
-                )
-                Text(
-                    "Choisis le format puis génère l'image avec photo ronde en haut, bandeau Muscu Tracker et statistiques.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CreamSurface
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShareFormat.entries.forEach { fmt ->
-                        FilterChip(
-                            selected = selectedFormat == fmt,
-                            onClick = { selectedFormat = fmt },
-                            label = { Text(fmt.label) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                GoldPillButton(
-                    text = "Partager (${selectedFormat.label})",
-                    onClick = { onShareImageFormat(selectedFormat) },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
 
@@ -7079,7 +7056,7 @@ private fun SummaryScreen(
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     "Exportation & Garmin Connect (.FIT)",
@@ -7100,24 +7077,214 @@ private fun SummaryScreen(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth()
                 )
-                GoldPillButton(
-                    text = "Exporter .FIT (Téléchargements + E-mail)",
+                Button(
                     enabled = sets.isNotEmpty(),
                     onClick = onExportAndSendFit,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(2.5.dp, InkBlack),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GoldPill,
+                        contentColor = InkBlack,
+                        disabledContainerColor = DisabledGreyPill,
+                        disabledContentColor = InkBlack
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                ) {
+                    Text(
+                        text = "Exporter .FIT (Téléchargements + E-mail)",
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 20.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    )
+                }
+                Button(
+                    enabled = sets.isNotEmpty(),
+                    onClick = onExportForGarminAndOpen,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(2.dp, InkBlack),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CreamSurface,
+                        contentColor = InkBlack,
+                        disabledContainerColor = DisabledGreyPill,
+                        disabledContentColor = InkBlack
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                ) {
+                    Text(
+                        text = "Sauvegarder dans MuscuTracker & Ouvrir Garmin",
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 20.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    )
+                }
+            }
+        }
+
+        GoldPillButton(
+            text = "Ouvrir Story & Partage →",
+            onClick = onOpenStoryShare,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        CreamSelectorPill(
+            text = "Retour à la séance",
+            onClick = onBackToWorkout,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun StoryShareScreen(
+    profile: UserProfile,
+    palette: AppPalette,
+    blueTheme: Boolean,
+    locationLabel: String,
+    onLocationChange: (String) -> Unit,
+    sessionName: String,
+    sessionDateStr: String,
+    startTime: String?,
+    endTime: String?,
+    sets: List<SetEntry>,
+    totalVolumeKg: Double,
+    estimatedCalories: Int,
+    totalTimeSec: Int,
+    workTimeSec: Int,
+    pauseTimeSec: Int,
+    onShareImageFormat: (ShareFormat) -> Unit,
+    onBackToSummary: () -> Unit,
+    onBackToWorkout: () -> Unit
+) {
+    val context = LocalContext.current
+    var selectedFormat by remember { mutableStateOf(ShareFormat.STORY) }
+
+    val previewBitmap = remember(
+        selectedFormat,
+        sessionName,
+        sessionDateStr,
+        startTime,
+        endTime,
+        sets.size,
+        totalVolumeKg,
+        estimatedCalories,
+        totalTimeSec,
+        workTimeSec,
+        pauseTimeSec,
+        profile,
+        blueTheme,
+        locationLabel
+    ) {
+        createWorkoutShareBitmap(
+            context = context,
+            format = selectedFormat,
+            sessionName = sessionName,
+            sessionDateStr = sessionDateStr,
+            startTime = startTime,
+            endTime = endTime,
+            sets = sets,
+            totalVolumeKg = totalVolumeKg,
+            estimatedCalories = estimatedCalories,
+            totalTimeSec = totalTimeSec,
+            workTimeSec = workTimeSec,
+            pauseTimeSec = pauseTimeSec,
+            avatarPath = profile.avatarPath,
+            firstName = profile.firstName,
+            isMale = profile.isMale,
+            blueTheme = blueTheme,
+            locationLabel = locationLabel
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            "Story & Partage",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Black,
+            color = WhiteText
+        )
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = palette.cardSurface
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Partager l'image de séance",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = WhiteText
+                )
+                Text(
+                    "Choisis le format puis génère l'image avec photo ronde en haut, bandeau Muscu Tracker et statistiques.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CreamSurface
+                )
+                OutlinedTextField(
+                    value = locationLabel,
+                    onValueChange = onLocationChange,
+                    label = { Text("Lieu du diplôme") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                CreamSelectorPill(
-                    text = "Sauvegarder dans MuscuTracker & Ouvrir Garmin",
-                    onClick = {
-                        if (sets.isNotEmpty()) {
-                            onExportForGarminAndOpen()
-                        }
-                    },
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShareFormat.entries.forEach { fmt ->
+                        FilterChip(
+                            selected = selectedFormat == fmt,
+                            onClick = { selectedFormat = fmt },
+                            label = { Text(fmt.label) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Image(
+                    bitmap = previewBitmap.asImageBitmap(),
+                    contentDescription = "Aperçu du diplôme",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CreamSurface)
+                )
+                GoldPillButton(
+                    text = "Partager (${selectedFormat.label})",
+                    onClick = { onShareImageFormat(selectedFormat) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         }
 
+        CreamSelectorPill(
+            text = "Voir le compte rendu (.FIT)",
+            onClick = onBackToSummary,
+            modifier = Modifier.fillMaxWidth()
+        )
         CreamSelectorPill(
             text = "Retour à la séance",
             onClick = onBackToWorkout,
