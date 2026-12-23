@@ -72,6 +72,11 @@ private fun ensurePrivateChatNotificationChannel(context: Context) {
     }
 }
 
+fun ensureChatNotificationChannels(context: Context) {
+    ensureChatNotificationChannel(context)
+    ensurePrivateChatNotificationChannel(context)
+}
+
 private fun extractStringProp(obj: Any, names: List<String>): String {
     for (prop in names) {
         try {

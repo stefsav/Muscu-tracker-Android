@@ -7,9 +7,14 @@ on:
   push:
     paths:
       - ".github/workflows/fcm-notify.yml"
+      - "scripts/send-chat-notifications.js"
+
+concurrency:
+  group: fcm-chat-notifications
+  cancel-in-progress: false
 
 jobs:
-  send-latest-chat-push:
+  send-new-chat-pushes:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -20,81 +25,11 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Send FCM for latest chat message
+      - name: Send FCM notifications for new chat messages
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           FIREBASE_DB_URL: "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
         run: |
           npm install --no-save firebase-admin
-          node -e '
-            const admin = require("firebase-admin");
-            const serviceAccount = JSON.parse(process.env.SERVICE_ACCOUNT_JSON);
-            const dbUrl = process.env.FIREBASE_DB_URL;
-
-            admin.initializeApp({
-              credential: admin.credential.cert(serviceAccount),
-              databaseURL: dbUrl
-            });
-
-            (async () => {
-              const db = admin.database();
-              const snap = await db.ref("/general_chat_messages").orderByKey().limitToLast(1).get();
-              if (!snap.exists()) {
-                console.log("Aucun message dans /general_chat_messages");
-                process.exit(0);
-              }
-              let lastMsg = null;
-              snap.forEach((child) => { lastMsg = child.val(); });
-              if (!lastMsg || !lastMsg.text) {
-                console.log("Dernier message vide ou sans texte");
-                process.exit(0);
-              }
-
-              const tokensSnap = await db.ref("/fcm_tokens").get();
-              if (!tokensSnap.exists()) {
-                console.log("Aucun token dans /fcm_tokens");
-                process.exit(0);
-              }
-
-              const tokens = [];
-              tokensSnap.forEach((c) => {
-                const val = c.val();
-                const t = typeof val === "string" ? val : val && val.token;
-                if (t && c.key !== lastMsg.senderId) tokens.push(t);
-              });
-
-              if (tokens.length === 0) {
-                console.log("Aucun token cible (hors expéditeur):", lastMsg.senderId);
-                process.exit(0);
-              }
-
-              const res = await admin.messaging().sendEachForMulticast({
-                tokens,
-                notification: {
-                  title: `Tchat • ${String(lastMsg.author || "Membre")}`,
-                  body: String(lastMsg.text || "")
-                },
-                data: {
-                  senderId: String(lastMsg.senderId || ""),
-                  author: String(lastMsg.author || "Membre"),
-                  text: String(lastMsg.text || "")
-                },
-                android: {
-                  priority: "high",
-                  notification: {
-                    channelId: "muscu_tracker_chat_channel"
-                  }
-                }
-              });
-
-              console.log("Envoyé:", res.successCount, "Échecs:", res.failureCount);
-              res.responses.forEach((r, idx) => {
-                if (!r.success) console.error("Erreur token #" + idx, r.error);
-              });
-              process.exit(0);
-            })().catch((err) => {
-              console.error(err);
-              process.exit(1);
-            });
-          '
+          node scripts/send-chat-notifications.js
         shell: bash

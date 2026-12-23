@@ -98,6 +98,7 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
 import com.stefsav.muscutracker.chat.ChatDirectoryRepository
 import com.stefsav.muscutracker.chat.ChatMessage
+import com.stefsav.muscutracker.chat.ensureChatNotificationChannels
 import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
 import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
 import com.stefsav.muscutracker.chat.GeneralChatScreen
@@ -3471,6 +3472,7 @@ fun MuscuTrackerApp(
             }
 
             LaunchedEffect(Unit) {
+                ensureChatNotificationChannels(context)
                 registerCurrentFcmToken(context)
                 registerUserPresence(context, profile.firstName)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
