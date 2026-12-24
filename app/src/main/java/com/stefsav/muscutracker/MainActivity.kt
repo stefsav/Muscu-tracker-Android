@@ -98,6 +98,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.stefsav.muscutracker.chat.ChatDirectoryRepository
 import com.stefsav.muscutracker.chat.ChatMessage
 import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
@@ -388,6 +391,33 @@ private fun loadUserProfile(context: Context): UserProfile {
 }
 private fun saveUserProfile(context: Context, profile: UserProfile) {
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_PROFILE_CONFIGURED, true).putString(KEY_FIRST_NAME, profile.firstName.trim()).putFloat(KEY_WEIGHT_KG, profile.weightKg.toFloat()).putFloat(KEY_HEIGHT_CM, profile.heightCm.toFloat()).putInt(KEY_AGE_YEARS, profile.ageYears).putBoolean(KEY_IS_MALE, profile.isMale).putString(KEY_AVATAR_PATH, profile.avatarPath).apply()
+}
+private fun buildUpdatedUserProfile(
+    base: UserProfile,
+    firstName: String,
+    weightKg: Double,
+    heightCm: Double,
+    ageYears: Int,
+    isMale: Boolean,
+    avatarPath: String?
+): UserProfile = runCatching {
+    base.copy(
+        firstName = firstName,
+        weightKg = weightKg,
+        heightCm = heightCm,
+        ageYears = ageYears,
+        isMale = isMale,
+        avatarPath = avatarPath ?: ""
+    )
+}.getOrElse {
+    UserProfile(
+        firstName = firstName,
+        weightKg = weightKg,
+        heightCm = heightCm,
+        ageYears = ageYears,
+        isMale = isMale,
+        avatarPath = avatarPath
+    )
 }
 private fun loadBlueTheme(context: Context): Boolean = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_BLUE_THEME, false)
 private fun saveBlueTheme(context: Context, enabled: Boolean) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_BLUE_THEME, enabled).apply()
@@ -836,7 +866,7 @@ private fun FullscreenPickerDialog(
     palette: AppPalette,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
-    subtitleForItem: ((String) -> String?)? = null
+    subtitleForItem: ((String) -> String)? = null
 ) {
     val view = LocalView.current
     Dialog(
@@ -1034,6 +1064,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(context) { onDispose { cleanupApkDownloadWatcher(context.applicationContext) } }
 
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
@@ -1154,12 +1185,28 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
 
     LaunchedEffect(requestedScreen) { if (!requestedScreen.isNullOrBlank()) { currentScreen = requestedScreen; onConsumeRequestedScreen() } }
     LaunchedEffect(Unit) {
-        registerCurrentFcmToken(context); registerUserPresence(context, profile.firstName)
+        registerCurrentFcmToken(context)
         val status = checkAtFitnessParkDiderot(context); gymStatus = status
         liveLocationLabel = resolveLiveLocationLabel(context, status)
         if (!sessionNameCustomizedByUser && startTime == null) sessionName = buildAutoSessionName(workoutMode, liveLocationLabel)
         val updRes = checkAppUpdateDiagnostic(context)
         if (updRes is UpdateCheckResult.UpdateFound) availableUpdate = updRes.info
+    }
+    LaunchedEffect(profile.firstName) {
+        registerUserPresence(context, profile.firstName)
+        while (true) {
+            delay(60_000L)
+            registerUserPresence(context, profile.firstName)
+        }
+    }
+    DisposableEffect(lifecycleOwner, profile.firstName) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                registerUserPresence(context, profile.firstName)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(sessionTimerRunning, activeSegmentStartMillis, accumulatedActiveWorkSec) {
         while (sessionTimerRunning && activeSegmentStartMillis != null) {
@@ -1289,7 +1336,9 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                         ProfileScreen(profile, profileGymName, diplomaLocation, savedRecId, myChatSenderId, palette, chatDirectoryRepository, { p, g, loc, recId ->
                             saveUserProfile(context, p); saveUserGymName(context, g); saveDiplomaLocation(context, loc)
                             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, recId.trim()).apply()
-                            profile = p; profileGymName = g; diplomaLocation = loc; profileConfigured = true; currentScreen = "workout"
+                            profile = p; profileGymName = g; diplomaLocation = loc; profileConfigured = true
+                            registerUserPresence(context, p.firstName)
+                            currentScreen = "workout"
                         }, { currentScreen = "workout" })
                     }
                     "summary" -> SummaryScreen(profile, profileConfigured, palette, { currentScreen = "profile" }, summarySessionName, { summarySessionName = it }, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, recipientEmail, { recipientEmail = it; saveEmail(context, it) }, {
@@ -1661,6 +1710,9 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
     var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
     var privateRecipientId by remember { mutableStateOf(currentPrivateRecipientId) }
     val directoryMembers by remember(directoryRepository, myChatSenderId) { directoryRepository.observeMembers(excludeSenderId = myChatSenderId) }.collectAsState(initial = emptyList())
+    val uniqueMembers = remember(directoryMembers, myChatSenderId) {
+        directoryMembers.filter { it.senderId != myChatSenderId }.distinctBy { it.senderId }
+    }
     var suggestions by remember { mutableStateOf<List<GymSearchSuggestion>>(emptyList()) }
     var cropSrc by remember { mutableStateOf<Bitmap?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { loadCorrectedBitmapFromUri(context, it)?.let { b -> cropSrc = b } } }
@@ -1746,7 +1798,7 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                     FilterChip(!isMale, { playChoiceClick(view); isMale = false }, { Text("Femme", style = style) }, modifier = Modifier.weight(1f))
                 }
                 Text("Destinataire tchat privé (bilan auto)", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = WhiteText))
-                directoryMembers.forEach { m ->
+                uniqueMembers.forEach { m ->
                     val sel = privateRecipientId == m.senderId
                     Surface(color = if (sel) GoldPill else CreamSurface, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().clickable { playChoiceClick(view); privateRecipientId = m.senderId }) {
                         Text("${m.displayName} (${m.senderId.take(8)})", style = style, modifier = Modifier.padding(10.dp))
@@ -1757,26 +1809,22 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
             }
         }
         VaselineButton(
-    "Enregistrer",
-    {
-        playChoiceClick(view)
-        onSave(
-            currentProfile.copy(
-                firstName = firstName.trim(),
-                weightKg = weight.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg,
-                heightCm = height.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm,
-                ageYears = age.toIntOrNull() ?: currentProfile.ageYears,
-                isMale = isMale,
-                avatarPath = avatarPath ?: currentProfile.avatarPath.orEmpty()
-            ),
-            gym.trim(),
-            loc.trim(),
-            privateRecipientId
+            "Enregistrer",
+            {
+                playChoiceClick(view)
+                val updated = buildUpdatedUserProfile(
+                    base = currentProfile,
+                    firstName = firstName.trim(),
+                    weightKg = weight.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg,
+                    heightCm = height.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm,
+                    ageYears = age.toIntOrNull() ?: currentProfile.ageYears,
+                    isMale = isMale,
+                    avatarPath = avatarPath
+                )
+                onSave(updated, gym.trim(), loc.trim(), privateRecipientId)
+            },
+            Modifier.fillMaxWidth()
         )
-    },
-    Modifier.fillMaxWidth()
-)
-
         VaselineButton("Retour", { playChoiceClick(view); onBack() }, Modifier.fillMaxWidth(), CreamSurface, InkBlack)
     }
 }
