@@ -1424,7 +1424,18 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                         val currentBoxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f); LaunchedEffect(currentBoxPx) { boxPx = currentBoxPx }
                         Box(Modifier.fillMaxSize().pointerInput(src) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 6f); pan += p } }, contentAlignment = Alignment.Center) {
                             Image(bitmap = imageBitmap, contentDescription = "Aperçu avatar", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = rotationDeg; scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
-                            ComposeCanvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(0.75f), size.minDimension * 0.46f, style = Stroke(3f, PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f))) }
+                            ComposeCanvas(Modifier.fillMaxSize()) {
+    drawCircle(
+        color = Color.White.copy(alpha = 0.75f),
+        radius = size.minDimension * 0.46f,
+        center = center,
+        style = Stroke(
+            width = 3.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+        )
+    )
+}
+
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
