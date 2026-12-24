@@ -998,10 +998,10 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
     var startTime by remember { mutableStateOf(restored?.startTime) }; var startMillis by remember { mutableStateOf(restored?.startMillis) }
     var endTime by remember { mutableStateOf(restored?.endTime) }; var endMillis by remember { mutableStateOf(restored?.endMillis) }
 
-    var selectedMuscle by remember { mutableStateOf(restored?.selectedMuscle?.takeIf { exercisesByMuscle.containsKey(it) } ?: muscles.first()) }
+    var selectedMuscle by remember { mutableStateOf<String>(restored?.selectedMuscle?.takeIf { exercisesByMuscle.containsKey(it) } ?: muscles.first()) }
     var muscleMenuOpen by remember { mutableStateOf(false) }
     val muscleExercises = remember(selectedMuscle) { exercisesByMuscle[selectedMuscle].orEmpty() }
-    var selectedExercise by remember { mutableStateOf(restored?.selectedExercise?.takeIf { it.isNotBlank() } ?: muscleExercises.firstOrNull().orEmpty()) }
+    var selectedExercise by remember { mutableStateOf<String>(restored?.selectedExercise?.takeIf { it.isNotBlank() } ?: muscleExercises.firstOrNull().orEmpty()) }
     var exerciseMenuOpen by remember { mutableStateOf(false) }
     var repsText by remember { mutableStateOf("10") }; var weightText by remember { mutableStateOf("20") }
 
@@ -1203,7 +1203,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                     Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().height(64.dp).clickable { playChoiceClick(view); exerciseMenuOpen = true }) {
                                         Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) { Text("Exercice : $selectedExercise", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = InkBlack), maxLines = 1, softWrap = false) }
                                     }
-                                    if (exerciseMenuOpen) FullscreenPickerDialog("Exercice • $selectedMuscle", muscleExercises, selectedExercise, palette, { ex -> selectedExercise = ex; applyExerciseDefaults(ex); persistCurrentState() }, { exerciseMenuOpen = false }, { ex -> val rec = exerciseRecords[ex]; val refW = getMostUsedWeightForExercise(exerciseWeightUsage, ex) ?: rec?.maxWeightKg; if (refW != null && refW > 0.0) "Réf. ${formatWeightNumber(refW)} kg" else null })
+                                    if (exerciseMenuOpen) FullscreenPickerDialog("Exercice • $selectedMuscle", muscleExercises, selectedExercise, palette, { ex: String -> selectedExercise = ex; applyExerciseDefaults(ex); persistCurrentState() }, { exerciseMenuOpen = false }, { ex: String -> val rec = exerciseRecords[ex]; val refW = getMostUsedWeightForExercise(exerciseWeightUsage, ex) ?: rec?.maxWeightKg; if (refW != null && refW > 0.0) "Réf. ${formatWeightNumber(refW)} kg" else null })
                                     val currentWeightDouble = weightText.replace(",", ".").toDoubleOrNull() ?: 0.0
                                     val dynamicWeightOptions = remember(currentWeightDouble) { weightOptions.toMutableSet().apply { if (currentWeightDouble >= 0.0) add(formatWeightNumber(currentWeightDouble)) }.toList().sortedBy { it.toDoubleOrNull() ?: 0.0 } }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
