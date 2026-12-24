@@ -394,6 +394,103 @@ private fun saveBlueTheme(context: Context, enabled: Boolean) = context.getShare
 private fun loadDiplomaLocation(context: Context, fallbackIsAtGym: Boolean): String = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_DIPLOMA_LOCATION, null)?.takeIf { it.isNotBlank() } ?: if (fallbackIsAtGym) "Fitness Park Diderot" else loadUserGymName(context).ifBlank { "Saint-Maurice" }
 private fun saveDiplomaLocation(context: Context, location: String) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_DIPLOMA_LOCATION, location.trim()).apply()
 
+private fun rotateBitmapDegrees(bitmap: Bitmap, degrees: Float): Bitmap {
+    val norm = ((degrees % 360f) + 360f) % 360f
+    if (norm == 0f) return bitmap
+    val matrix = Matrix().apply { postRotate(norm) }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+}
+
+private fun loadCorrectedBitmapFromUri(context: Context, sourceUri: Uri): Bitmap? {
+    return try {
+        val tempFile = File(context.cacheDir, "temp_avatar_source")
+        context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            tempFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sampleSize = 1
+        while (maxSide / (sampleSize * 2) >= 2048) sampleSize *= 2
+
+        val raw = BitmapFactory.decodeFile(
+            tempFile.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        ) ?: return null
+
+        val exifDeg = try {
+            when (ExifInterface(tempFile.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } catch (_: Exception) {
+            0f
+        }
+        tempFile.delete()
+        rotateBitmapDegrees(raw, exifDeg)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun saveCroppedAvatarBitmap(
+    context: Context,
+    source: Bitmap,
+    rotationDeg: Float,
+    zoom: Float,
+    panOffsetPx: Offset,
+    previewBoxPx: Float,
+    outputSizePx: Int
+): String? {
+    return try {
+        val rotated = rotateBitmapDegrees(source, rotationDeg)
+        val srcW = rotated.width.coerceAtLeast(1).toFloat()
+        val srcH = rotated.height.coerceAtLeast(1).toFloat()
+        val safeBox = previewBoxPx.coerceAtLeast(1f)
+        val safeZoom = zoom.coerceIn(1f, 6f)
+
+        val fitScale = minOf(safeBox / srcW, safeBox / srcH)
+        val fitW = srcW * fitScale
+        val fitH = srcH * fitScale
+
+        val maxPanX = ((fitW * safeZoom - safeBox) / 2f).coerceAtLeast(0f)
+        val maxPanY = ((fitH * safeZoom - safeBox) / 2f).coerceAtLeast(0f)
+        val clampedX = panOffsetPx.x.coerceIn(-maxPanX, maxPanX)
+        val clampedY = panOffsetPx.y.coerceIn(-maxPanY, maxPanY)
+
+        val ratio = outputSizePx.toFloat() / safeBox
+        val outW = fitW * safeZoom * ratio
+        val outH = fitH * safeZoom * ratio
+        val left = (outputSizePx - outW) / 2f + clampedX * ratio
+        val top = (outputSizePx - outH) / 2f + clampedY * ratio
+
+        val outBmp = Bitmap.createBitmap(outputSizePx, outputSizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(outBmp)
+        canvas.drawColor(AndroidColor.BLACK)
+        canvas.drawBitmap(
+            rotated,
+            null,
+            RectF(left, top, left + outW, top + outH),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+        if (rotated !== source) rotated.recycle()
+
+        val outFile = File(context.filesDir, "profile_avatar.jpg")
+        FileOutputStream(outFile).use { out ->
+            outBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        }
+        outBmp.recycle()
+        if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
 private val jjMmAaFormatter = DateTimeFormatter.ofPattern("dd MM yy", Locale.FRANCE)
 private fun buildAutoSessionName(mode: WorkoutMode, liveLocationLabel: String, isAbsProgram: Boolean = false, date: LocalDate = LocalDate.now()): String {
     val label = when { isAbsProgram -> "Abdos"; mode == WorkoutMode.UPPER -> "Haut"; mode == WorkoutMode.LOWER -> "Bas"; else -> "Libre" }
@@ -422,6 +519,17 @@ private fun getLastKnownLocationSafe(context: Context): Location? {
             .mapNotNull { runCatching { lm?.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
     }.getOrNull()
 }
+private suspend fun resolveLiveLocationLabel(context: Context, status: GymPresenceStatus): String = withContext(Dispatchers.IO) {
+    if (status.isAtGym) return@withContext "FP Diderot"
+    val loc = getLastKnownLocationSafe(context) ?: return@withContext ""
+    runCatching { @Suppress("DEPRECATION") Geocoder(context, Locale.FRANCE).getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()?.locality.orEmpty() }.getOrElse { "" }.take(22)
+}
+private fun openMapsSearchForGym(context: Context, query: String) {
+    val q = query.trim().ifBlank { "salle de sport" }
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(q)}"))) }
+        .onFailure { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encode(q)}"))) }
+}
+
 private fun distanceMetersBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
     val out = FloatArray(1); Location.distanceBetween(lat1, lon1, lat2, lon2, out); return out.firstOrNull() ?: Float.MAX_VALUE
 }
@@ -506,16 +614,6 @@ private suspend fun searchGymsAroundMe(context: Context, radiusKm: Double = DEFA
     val overpass = searchGymsOverpassAround(loc.latitude, loc.longitude, (radiusKm * 1000.0).roundToInt())
     val nominatim = if (overpass.size < 8) searchNominatimGyms("Fitness Park musculation", loc.latitude, loc.longitude, radiusKm) else emptyList()
     GymSearchOutcome((overpass + nominatim).distinctBy { normalizeGymKey(it.title, it.subtitle, it.lat, it.lon) }.sortedBy { it.distanceMeters ?: Float.MAX_VALUE }.take(20), true)
-}
-private suspend fun resolveLiveLocationLabel(context: Context, status: GymPresenceStatus): String = withContext(Dispatchers.IO) {
-    if (status.isAtGym) return@withContext "FP Diderot"
-    val loc = getLastKnownLocationSafe(context) ?: return@withContext ""
-    runCatching { @Suppress("DEPRECATION") Geocoder(context, Locale.FRANCE).getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()?.locality.orEmpty() }.getOrElse { "" }.take(22)
-}
-private fun openMapsSearchForGym(context: Context, query: String) {
-    val q = query.trim().ifBlank { "salle de sport" }
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(q)}"))) }
-        .onFailure { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encode(q)}"))) }
 }
 
 private fun loadExerciseWeightUsage(context: Context): Map<String, Map<String, Int>> = runCatching {
@@ -1353,7 +1451,7 @@ private fun HomeAbsProgramScreen(palette: AppPalette, onLog: (String, Int, Doubl
 
 @Composable
 private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, currentDiplomaLocation: String, currentPrivateRecipientId: String, myChatSenderId: String, palette: AppPalette, directoryRepository: ChatDirectoryRepository, onSave: (UserProfile, String, String, String) -> Unit, onBack: () -> Unit) {
-    val context = LocalContext.current; val view = LocalView.current; val scope = rememberCoroutineScope()
+    val context = LocalContext.current; val view = LocalView.current; val scope = rememberCoroutineScope(); val density = LocalDensity.current
     var firstName by remember { mutableStateOf(currentProfile.firstName) }; var gym by remember { mutableStateOf(currentGymName) }; var loc by remember { mutableStateOf(currentDiplomaLocation) }
     var weight by remember { mutableStateOf(formatWeightNumber(currentProfile.weightKg)) }; var height by remember { mutableStateOf(formatWeightNumber(currentProfile.heightCm)) }; var age by remember { mutableStateOf(currentProfile.ageYears.toString()) }; var isMale by remember { mutableStateOf(currentProfile.isMale) }
     var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
@@ -1361,19 +1459,67 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
     val directoryMembers by remember(directoryRepository, myChatSenderId) { directoryRepository.observeMembers(excludeSenderId = myChatSenderId) }.collectAsState(initial = emptyList())
     var suggestions by remember { mutableStateOf<List<GymSearchSuggestion>>(emptyList()) }
     var cropSrc by remember { mutableStateOf<Bitmap?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { runCatching { context.contentResolver.openInputStream(it)?.use { ins -> BitmapFactory.decodeStream(ins) } }.getOrNull()?.let { b -> cropSrc = b } } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { loadCorrectedBitmapFromUri(context, it)?.let { b -> cropSrc = b } } }
     val style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkBlack)
+
     cropSrc?.let { src ->
+        var zoom by remember(src) { mutableFloatStateOf(1f) }
+        var rotationDeg by remember(src) { mutableFloatStateOf(0f) }
+        var pan by remember(src) { mutableStateOf(Offset.Zero) }
+        var outputSizePx by remember(src) { mutableIntStateOf(512) }
+        var boxPx by remember(src) { mutableFloatStateOf(280f) }
+        val imageBitmap = remember(src) { src.asImageBitmap() }
+
         Dialog(onDismissRequest = { cropSrc = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(color = CreamSurface, shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(16.dp)) {
+            Surface(color = CreamSurface, shape = RoundedCornerShape(22.dp), border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                 Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    var zoom by remember { mutableFloatStateOf(1f) }; var pan by remember { mutableStateOf(Offset.Zero) }
-                    Image(bitmap = src.asImageBitmap(), contentDescription = null, modifier = Modifier.size(240.dp).pointerInput(Unit) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 5f); pan += p } }.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
-                    VaselineButton("Valider", { val f = File(context.filesDir, "profile_avatar.jpg"); FileOutputStream(f).use { src.compress(Bitmap.CompressFormat.JPEG, 92, it) }; avatarPath = f.absolutePath; cropSrc = null })
+                    Text("Cadrage & rotation (1:1)", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 22.sp, color = InkBlack))
+                    BoxWithConstraints(modifier = Modifier.size(280.dp).clip(RoundedCornerShape(16.dp)).background(InkBlack).border(2.5.dp, GoldPill, RoundedCornerShape(16.dp))) {
+                        val currentBoxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                        LaunchedEffect(currentBoxPx) { boxPx = currentBoxPx }
+                        Box(
+                            modifier = Modifier.fillMaxSize().pointerInput(src) {
+                                detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 6f); pan += p }
+                            },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = "Aperçu avatar",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = rotationDeg; scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }
+                            )
+                            ComposeCanvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(color = Color.White.copy(alpha = 0.75f), radius = size.minDimension * 0.46f, style = Stroke(width = 3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)))
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        VaselineButton("↺ -90°", { playChoiceClick(view); rotationDeg = (rotationDeg - 90f) % 360f }, Modifier.weight(1f), CreamSurface, InkBlack, 16)
+                        VaselineButton("↻ +90°", { playChoiceClick(view); rotationDeg = (rotationDeg + 90f) % 360f }, Modifier.weight(1f), CreamSurface, InkBlack, 16)
+                        VaselineButton("Centrer", { playChoiceClick(view); zoom = 1f; pan = Offset.Zero; rotationDeg = 0f }, Modifier.weight(1f), palette.innerSurface, WhiteText, 15)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(512 to "512 px", 768 to "768 px").forEach { (px, label) ->
+                            FilterChip(selected = outputSizePx == px, onClick = { playChoiceClick(view); outputSizePx = px }, label = { Text(label, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkBlack)) })
+                        }
+                        Text("${String.format(Locale.FRANCE, "%.1f", zoom)}×", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = InkBlack))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        VaselineButton("Annuler", { playChoiceClick(view); cropSrc = null }, Modifier.weight(1f), CreamSurface, InkBlack, 18)
+                        VaselineButton("Valider", {
+                            playChoiceClick(view)
+                            val saved = saveCroppedAvatarBitmap(context, src, rotationDeg, zoom, pan, boxPx, outputSizePx)
+                            if (saved != null) { avatarPath = saved; Toast.makeText(context, "Avatar enregistré ($outputSizePx px)", Toast.LENGTH_SHORT).show() }
+                            else Toast.makeText(context, "Erreur recadrage avatar", Toast.LENGTH_SHORT).show()
+                            cropSrc = null
+                        }, Modifier.weight(1f), GoldPill, InkBlack, 18)
+                    }
                 }
             }
         }
     }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Profil", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
         Surface(shape = RoundedCornerShape(18.dp), color = palette.cardSurface, modifier = Modifier.fillMaxWidth()) {
