@@ -707,18 +707,185 @@ private fun saveFitToAppFolderAndOpenGarminImport(context: Context, bytes: ByteA
 }
 
 private fun loadVaselineTypeface(context: Context): Typeface = runCatching { ResourcesCompat.getFont(context, R.font.vaseline_extra) }.getOrNull() ?: Typeface.SANS_SERIF
-private fun createDiplomaStoryBitmap(context: Context, sessionName: String, firstName: String, avatarPath: String?, sets: List<SetEntry>, totalVolumeKg: Double, estimatedCalories: Int, totalTimeSec: Int, workTimeSec: Int, pauseTimeSec: Int, isMale: Boolean, blueTheme: Boolean, locationLabel: String): Bitmap {
-    val w = 1080; val h = 1920; val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(bmp); val tf = loadVaselineTypeface(context)
+
+private fun drawRoundedAvatar(canvas: Canvas, avatarPath: String?, cx: Float, cy: Float, radius: Float, borderColor: Int) {
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = borderColor
+        style = Paint.Style.STROKE
+        strokeWidth = 8f
+    }
+    val bmp = avatarPath?.takeIf { it.isNotBlank() }?.let { path ->
+        runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+    }
+    if (bmp != null) {
+        val saveCount = canvas.save()
+        val clipPath = Path().apply { addCircle(cx, cy, radius, Path.Direction.CW) }
+        canvas.clipPath(clipPath)
+        val srcSize = minOf(bmp.width, bmp.height)
+        val srcLeft = (bmp.width - srcSize) / 2
+        val srcTop = (bmp.height - srcSize) / 2
+        val srcRect = Rect(srcLeft, srcTop, srcLeft + srcSize, srcTop + srcSize)
+        val dstRect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+        canvas.drawBitmap(bmp, srcRect, dstRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        canvas.restoreToCount(saveCount)
+        bmp.recycle()
+    } else {
+        canvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.parseColor("#EBD9B7")
+            style = Paint.Style.FILL
+        })
+    }
+    canvas.drawCircle(cx, cy, radius, borderPaint)
+}
+
+private fun drawStatCard(canvas: Canvas, rect: RectF, label: String, value: String, tf: Typeface, accentColor: Int) {
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE; style = Paint.Style.FILL }
+    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.parseColor("#121212"); style = Paint.Style.STROKE; strokeWidth = 5f }
+    canvas.drawRoundRect(rect, 26f, 26f, fill)
+    canvas.drawRoundRect(rect, 26f, 26f, stroke)
+    canvas.drawText(value, rect.centerX(), rect.centerY() + 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor; typeface = tf; textSize = 54f; textAlign = Paint.Align.CENTER })
+    canvas.drawText(label, rect.centerX(), rect.bottom - 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.parseColor("#121212"); typeface = tf; textSize = 26f; textAlign = Paint.Align.CENTER })
+}
+
+private fun createDiplomaStoryBitmap(
+    context: Context,
+    sessionName: String,
+    firstName: String,
+    avatarPath: String?,
+    sets: List<SetEntry>,
+    totalVolumeKg: Double,
+    estimatedCalories: Int,
+    totalTimeSec: Int,
+    workTimeSec: Int,
+    pauseTimeSec: Int,
+    isMale: Boolean,
+    blueTheme: Boolean,
+    locationLabel: String,
+    sessionDateStr: String = "",
+    startTime: String? = null,
+    endTime: String? = null
+): Bitmap = createWorkoutShareBitmap(
+    context = context,
+    format = ShareFormat.STORY,
+    sessionName = sessionName,
+    sessionDateStr = sessionDateStr,
+    startTime = startTime,
+    endTime = endTime,
+    sets = sets,
+    totalVolumeKg = totalVolumeKg,
+    estimatedCalories = estimatedCalories,
+    totalTimeSec = totalTimeSec,
+    workTimeSec = workTimeSec,
+    pauseTimeSec = pauseTimeSec,
+    avatarPath = avatarPath,
+    firstName = firstName,
+    isMale = isMale,
+    blueTheme = blueTheme,
+    locationLabel = locationLabel
+)
+
+private fun createWorkoutShareBitmap(
+    context: Context,
+    format: ShareFormat,
+    sessionName: String,
+    sessionDateStr: String,
+    startTime: String?,
+    endTime: String?,
+    sets: List<SetEntry>,
+    totalVolumeKg: Double,
+    estimatedCalories: Int,
+    totalTimeSec: Int,
+    workTimeSec: Int,
+    pauseTimeSec: Int,
+    avatarPath: String?,
+    firstName: String,
+    isMale: Boolean,
+    blueTheme: Boolean,
+    locationLabel: String
+): Bitmap {
+    val w = format.width
+    val h = format.height
+    val isStory = format == ShareFormat.STORY
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val tf = loadVaselineTypeface(context)
+
     val primary = if (blueTheme) AndroidColor.parseColor("#1E4976") else AndroidColor.parseColor("#A81D17")
-    c.drawColor(AndroidColor.parseColor("#F5E7CE"))
-    c.drawRect(20f, 20f, w - 20f, h - 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; style = Paint.Style.STROKE; strokeWidth = 20f })
-    c.drawText("DIPLÔME", w / 2f, 160f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.BLACK; typeface = tf; textSize = 72f; textAlign = Paint.Align.CENTER })
-    c.drawText(sessionName.uppercase(Locale.FRANCE), w / 2f, 260f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; typeface = tf; textSize = 42f; textAlign = Paint.Align.CENTER })
-    listOf("Volume : ${totalVolumeKg.roundToInt()} kg • Calories : $estimatedCalories kcal", "Séries : ${sets.size} • Rép. : ${sets.sumOf { it.reps }}", "Durée totale : ${formatDurationHms(totalTimeSec)}", "Travail : ${formatDurationHms(workTimeSec)} • Repos : ${formatDurationHms(pauseTimeSec)}", "Lieu : ${locationLabel.ifBlank { "Saint-Maurice" }}").forEachIndexed { i, line -> c.drawText(line, 110f, 920f + i * 80f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.BLACK; typeface = tf; textSize = 34f }) }
+    val darkBg = if (blueTheme) AndroidColor.parseColor("#102A43") else AndroidColor.parseColor("#8C1410")
+    val cream = AndroidColor.parseColor("#F6EAD1")
+    val gold = AndroidColor.parseColor("#F7B500")
+    val ink = AndroidColor.parseColor("#121212")
+
+    c.drawColor(cream)
+    c.drawRect(18f, 18f, w - 18f, h - 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; style = Paint.Style.STROKE; strokeWidth = 24f })
+    c.drawRect(44f, 44f, w - 44f, h - 44f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = gold; style = Paint.Style.STROKE; strokeWidth = 6f })
+
+    val headerH = if (isStory) 270f else 185f
+    c.drawRoundRect(RectF(64f, 64f, w - 64f, 64f + headerH), 34f, 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; style = Paint.Style.FILL })
+    c.drawText("DIPLÔME MUSCU TRACKER", w / 2f, if (isStory) 160f else 135f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = gold; typeface = tf; textSize = if (isStory) 58f else 44f; textAlign = Paint.Align.CENTER })
+    c.drawText(sessionName.uppercase(Locale.FRANCE).take(34), w / 2f, if (isStory) 232f else 192f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE; typeface = tf; textSize = if (isStory) 34f else 26f; textAlign = Paint.Align.CENTER })
+
+    val dateLine = buildString {
+        if (sessionDateStr.isNotBlank()) append(sessionDateStr)
+        if (!startTime.isNullOrBlank() && !endTime.isNullOrBlank()) {
+            if (isNotEmpty()) append(" • ")
+            append("${startTime.take(5)} → ${endTime.take(5)}")
+        }
+    }
+    if (dateLine.isNotBlank()) {
+        c.drawText(dateLine, w / 2f, if (isStory) 292f else 228f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cream; typeface = tf; textSize = if (isStory) 28f else 22f; textAlign = Paint.Align.CENTER })
+    }
+
+    val avatarCy = if (isStory) 480f else 355f
+    val avatarR = if (isStory) 108f else 78f
+    drawRoundedAvatar(c, avatarPath, w / 2f, avatarCy, avatarR, gold)
+
+    val athleteLabel = firstName.trim().ifBlank { "Athlète" }
+    val nameY = avatarCy + avatarR + if (isStory) 62f else 46f
+    c.drawText(athleteLabel.uppercase(Locale.FRANCE), w / 2f, nameY, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; typeface = tf; textSize = if (isStory) 48f else 36f; textAlign = Paint.Align.CENTER })
+    c.drawText("Lieu : ${locationLabel.ifBlank { "Saint-Maurice" }}", w / 2f, nameY + if (isStory) 44f else 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = darkBg; typeface = tf; textSize = if (isStory) 30f else 24f; textAlign = Paint.Align.CENTER })
+
+    val gridTop = nameY + if (isStory) 88f else 62f
+    val cardH = if (isStory) 170f else 128f
+    val gap = 24f; val side = 72f; val cardW = (w - side * 2 - gap) / 2f
+
+    drawStatCard(c, RectF(side, gridTop, side + cardW, gridTop + cardH), "VOLUME TOTAL", "${totalVolumeKg.roundToInt()} kg", tf, primary)
+    drawStatCard(c, RectF(side + cardW + gap, gridTop, w - side, gridTop + cardH), "CALORIES", "$estimatedCalories kcal", tf, primary)
+    drawStatCard(c, RectF(side, gridTop + cardH + gap, side + cardW, gridTop + cardH * 2 + gap), "SÉRIES / RÉP.", "${sets.size} • ${sets.sumOf { it.reps }}", tf, primary)
+    drawStatCard(c, RectF(side + cardW + gap, gridTop + cardH + gap, w - side, gridTop + cardH * 2 + gap), "DURÉE TOTALE", formatDurationHms(totalTimeSec), tf, primary)
+
+    val durY = gridTop + cardH * 2 + gap + if (isStory) 56f else 44f
+    c.drawText("Travail : ${formatDurationHms(workTimeSec)}  •  Repos : ${formatDurationHms(pauseTimeSec)}", w / 2f, durY, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; typeface = tf; textSize = if (isStory) 32f else 24f; textAlign = Paint.Align.CENTER })
+
+    if (isStory) {
+        val listTop = durY + 52f
+        val listRect = RectF(68f, listTop, w - 68f, h - 120f)
+        c.drawRoundRect(listRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE; style = Paint.Style.FILL })
+        c.drawRoundRect(listRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; style = Paint.Style.STROKE; strokeWidth = 5f })
+        c.drawText("DÉTAIL DE LA SÉANCE", w / 2f, listTop + 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; typeface = tf; textSize = 34f; textAlign = Paint.Align.CENTER })
+
+        val grouped = sets.groupBy { it.exercise }.entries.toList().take(12)
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; typeface = tf; textSize = 27f; textAlign = Paint.Align.LEFT }
+        val rightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; typeface = tf; textSize = 27f; textAlign = Paint.Align.RIGHT }
+        if (grouped.isEmpty()) {
+            c.drawText("Aucune série enregistrée", w / 2f, listTop + 140f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.GRAY; typeface = tf; textSize = 30f; textAlign = Paint.Align.CENTER })
+        } else {
+            grouped.forEachIndexed { i, (exo, list) ->
+                val y = listTop + 114f + i * 52f
+                if (y < listRect.bottom - 26f) {
+                    val vol = list.sumOf { it.reps * it.weightKg }.roundToInt()
+                    val bestW = list.maxOfOrNull { it.weightKg } ?: 0.0
+                    c.drawText(exo.take(26), listRect.left + 32f, y, linePaint)
+                    c.drawText("${list.size} sé. • max ${formatWeightNumber(bestW)} kg ($vol kg)", listRect.right - 32f, y, rightPaint)
+                }
+            }
+        }
+    }
+
+    c.drawText("Muscu Tracker", w / 2f, h - 62f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; typeface = tf; textSize = if (isStory) 30f else 24f; textAlign = Paint.Align.CENTER })
     return bmp
 }
-private fun createWorkoutShareBitmap(context: Context, format: ShareFormat, sessionName: String, sessionDateStr: String, startTime: String?, endTime: String?, sets: List<SetEntry>, totalVolumeKg: Double, estimatedCalories: Int, totalTimeSec: Int, workTimeSec: Int, pauseTimeSec: Int, avatarPath: String?, firstName: String, isMale: Boolean, blueTheme: Boolean, locationLabel: String): Bitmap =
-    createDiplomaStoryBitmap(context, sessionName, firstName, avatarPath, sets, totalVolumeKg, estimatedCalories, totalTimeSec, workTimeSec, pauseTimeSec, isMale, blueTheme, locationLabel)
+
 private fun shareWorkoutImage(context: Context, bitmap: Bitmap, fileName: String) {
     val dir = File(context.cacheDir, "shared_images").apply { mkdirs() }
     val outFile = File(dir, fileName); FileOutputStream(outFile).use { bitmap.compress(Bitmap.CompressFormat.PNG, 95, it) }
@@ -787,131 +954,26 @@ private fun OnlineAvatarsBar(directoryRepository: ChatDirectoryRepository, mySen
 }
 
 @Composable
-private fun FullscreenPickerDialog(
-    title: String,
-    items: List<String>,
-    selectedItem: String,
-    palette: AppPalette,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-    subtitleForItem: ((String) -> String)? = null
-) {
+private fun FullscreenPickerDialog(title: String, items: List<String>, selectedItem: String, palette: AppPalette, onSelect: (String) -> Unit, onDismiss: () -> Unit, subtitleForItem: ((String) -> String)? = null) {
     val view = LocalView.current
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom)))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))).statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
             val headerHeight = 62.dp
             val listHeight = (maxHeight - headerHeight - 12.dp).coerceAtLeast(120.dp)
-
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(headerHeight),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = title,
-                        style = TextStyle(
-                            fontFamily = VaselineFontFamily,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 26.sp,
-                            color = WhiteText
-                        ),
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = CreamSurface,
-                        border = BorderStroke(2.5.dp, InkBlack),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .clickable { playChoiceClick(view); onDismiss() }
-                    ) {
-                        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                "Fermer",
-                                style = TextStyle(
-                                    fontFamily = VaselineFontFamily,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 20.sp,
-                                    color = InkBlack
-                                )
-                            )
-                        }
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().height(headerHeight), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 26.sp, color = WhiteText), maxLines = 1, modifier = Modifier.weight(1f))
+                    Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.height(50.dp).clickable { playChoiceClick(view); onDismiss() }) {
+                        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) { Text("Fermer", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 20.sp, color = InkBlack)) }
                     }
                 }
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(listHeight),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp)
-                ) {
+                LazyColumn(Modifier.fillMaxWidth().height(listHeight), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp)) {
                     itemsIndexed(items) { _, item ->
-                        val isSelected = item.equals(selectedItem, ignoreCase = true)
-                        val sub = subtitleForItem?.invoke(item)
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (isSelected) GoldPill else CreamSurface,
-                            border = BorderStroke(if (isSelected) 3.5.dp else 2.5.dp, InkBlack),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 76.dp)
-                                .clickable {
-                                    playChoiceClick(view)
-                                    onSelect(item)
-                                    onDismiss()
-                                }
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = item,
-                                    style = TextStyle(
-                                        fontFamily = VaselineFontFamily,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 28.sp,
-                                        lineHeight = 32.sp,
-                                        color = InkBlack,
-                                        textAlign = TextAlign.Center
-                                    )
-                                )
-                                if (!sub.isNullOrBlank()) {
-                                    Text(
-                                        text = sub,
-                                        style = TextStyle(
-                                            fontFamily = VaselineFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp,
-                                            color = InkBlack.copy(alpha = 0.78f),
-                                            textAlign = TextAlign.Center
-                                        )
-                                    )
-                                }
+                        val isSelected = item.equals(selectedItem, ignoreCase = true); val sub = subtitleForItem?.invoke(item)
+                        Surface(shape = RoundedCornerShape(22.dp), color = if (isSelected) GoldPill else CreamSurface, border = BorderStroke(if (isSelected) 3.5.dp else 2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 76.dp).clickable { playChoiceClick(view); onSelect(item); onDismiss() }) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text(item, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 28.sp, lineHeight = 32.sp, color = InkBlack, textAlign = TextAlign.Center))
+                                if (!sub.isNullOrBlank()) Text(sub, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkBlack.copy(0.78f), textAlign = TextAlign.Center))
                             }
                         }
                     }
@@ -920,7 +982,6 @@ private fun FullscreenPickerDialog(
         }
     }
 }
-
 
 @Composable
 private fun WheelPickerBox(label: String, value: String, options: List<String>, onSelect: (String) -> Unit, innerColor: Color, modifier: Modifier = Modifier, trailingButton: (@Composable () -> Unit)? = null) {
@@ -1363,7 +1424,7 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                         val currentBoxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f); LaunchedEffect(currentBoxPx) { boxPx = currentBoxPx }
                         Box(Modifier.fillMaxSize().pointerInput(src) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 6f); pan += p } }, contentAlignment = Alignment.Center) {
                             Image(bitmap = imageBitmap, contentDescription = "Aperçu avatar", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = rotationDeg; scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
-                            ComposeCanvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(0.75f), size.minDimension * 0.46f, style = Stroke(width = 3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f))) }
+                            ComposeCanvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(0.75f), size.minDimension * 0.46f, style = Stroke(3f, PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f))) }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1439,7 +1500,9 @@ private fun SummaryScreen(profile: UserProfile, profileConfigured: Boolean, pale
 private fun StoryShareScreen(profile: UserProfile, palette: AppPalette, blueTheme: Boolean, locationLabel: String, onLocationChange: (String) -> Unit, sessionName: String, sessionDateStr: String, startTime: String?, endTime: String?, sets: List<SetEntry>, totalVolumeKg: Double, estimatedCalories: Int, totalTimeSec: Int, workTimeSec: Int, pauseTimeSec: Int, onShareImageFormat: (ShareFormat) -> Unit, onBackToSummary: () -> Unit, onBackToWorkout: () -> Unit) {
     val context = LocalContext.current; val view = LocalView.current; var format by remember { mutableStateOf(ShareFormat.STORY) }
     val style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkBlack)
-    val preview = remember(format, sessionName, sets.size, totalVolumeKg, estimatedCalories, blueTheme, locationLabel) { createWorkoutShareBitmap(context, format, sessionName, sessionDateStr, startTime, endTime, sets, totalVolumeKg, estimatedCalories, totalTimeSec, workTimeSec, pauseTimeSec, profile.avatarPath, profile.firstName, profile.isMale, blueTheme, locationLabel) }
+    val preview = remember(format, sessionName, sessionDateStr, startTime, endTime, sets.size, totalVolumeKg, estimatedCalories, blueTheme, locationLabel, profile.avatarPath, profile.firstName) {
+        createWorkoutShareBitmap(context, format, sessionName, sessionDateStr, startTime, endTime, sets, totalVolumeKg, estimatedCalories, totalTimeSec, workTimeSec, pauseTimeSec, profile.avatarPath, profile.firstName, profile.isMale, blueTheme, locationLabel)
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Story & Partage", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
         Surface(shape = RoundedCornerShape(18.dp), color = palette.cardSurface, modifier = Modifier.fillMaxWidth()) {
