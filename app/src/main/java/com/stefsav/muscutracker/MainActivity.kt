@@ -787,7 +787,7 @@ private fun OnlineAvatarsBar(directoryRepository: ChatDirectoryRepository, mySen
 }
 
 @Composable
-private fun FullscreenPickerDialog(title: String, items: List<String>, selectedItem: String, palette: AppPalette, onSelect: (String) -> Unit, onDismiss: () -> Unit, subtitleForItem: ((String) -> String)? = null) {
+private fun FullscreenPickerDialog(title: String, items: List<String>, selectedItem: String, palette: AppPalette, onSelect: (String) -> Unit, onDismiss: () -> Unit, subtitleForItem: ((String) -> String?)? = null) {
     val view = LocalView.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
@@ -1250,7 +1250,7 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                         val currentBoxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f); LaunchedEffect(currentBoxPx) { boxPx = currentBoxPx }
                         Box(Modifier.fillMaxSize().pointerInput(src) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 6f); pan += p } }, contentAlignment = Alignment.Center) {
                             Image(bitmap = imageBitmap, contentDescription = "Aperçu avatar", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = rotationDeg; scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
-                            ComposeCanvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(0.75f), size.minDimension * 0.46f, style = Stroke(3f, PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f))) }
+                            ComposeCanvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(0.75f), size.minDimension * 0.46f, style = Stroke(width = 3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f))) }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
