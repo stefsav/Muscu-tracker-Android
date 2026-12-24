@@ -1756,7 +1756,27 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                 Text("Mon ID tchat : $myChatSenderId", style = TextStyle(fontFamily = VaselineFontFamily, fontSize = 13.sp, color = CreamSurface))
             }
         }
-        VaselineButton("Enregistrer", { playChoiceClick(view); onSave(currentProfile.copy(firstName = firstName.trim(), weightKg = weight.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg, heightCm = height.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm, ageYears = age.toIntOrNull() ?: currentProfile.ageYears, isMale = isMale, avatarPath = avatarPath), gym.trim(), loc.trim(), privateRecipientId) }, Modifier.fillMaxWidth())
+        VaselineButton(
+    "Enregistrer",
+    {
+        playChoiceClick(view)
+        onSave(
+            currentProfile.copy(
+                firstName = firstName.trim(),
+                weightKg = weight.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg,
+                heightCm = height.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm,
+                ageYears = age.toIntOrNull() ?: currentProfile.ageYears,
+                isMale = isMale,
+                avatarPath = avatarPath ?: currentProfile.avatarPath.orEmpty()
+            ),
+            gym.trim(),
+            loc.trim(),
+            privateRecipientId
+        )
+    },
+    Modifier.fillMaxWidth()
+)
+
         VaselineButton("Retour", { playChoiceClick(view); onBack() }, Modifier.fillMaxWidth(), CreamSurface, InkBlack)
     }
 }
