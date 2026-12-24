@@ -787,24 +787,131 @@ private fun OnlineAvatarsBar(directoryRepository: ChatDirectoryRepository, mySen
 }
 
 @Composable
-private fun FullscreenPickerDialog(title: String, items: List<String>, selectedItem: String, palette: AppPalette, onSelect: (String) -> Unit, onDismiss: () -> Unit, subtitleForItem: ((String) -> String?)? = null) {
+private fun FullscreenPickerDialog(
+    title: String,
+    items: List<String>,
+    selectedItem: String,
+    palette: AppPalette,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+    subtitleForItem: ((String) -> String)? = null
+) {
     val view = LocalView.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 26.sp, color = WhiteText), modifier = Modifier.weight(1f))
-                    Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.height(50.dp).clickable { playChoiceClick(view); onDismiss() }) {
-                        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) { Text("Fermer", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 20.sp, color = InkBlack)) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom)))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            val headerHeight = 62.dp
+            val listHeight = (maxHeight - headerHeight - 12.dp).coerceAtLeast(120.dp)
+
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(headerHeight),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 26.sp,
+                            color = WhiteText
+                        ),
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = CreamSurface,
+                        border = BorderStroke(2.5.dp, InkBlack),
+                        modifier = Modifier
+                            .height(50.dp)
+                            .clickable { playChoiceClick(view); onDismiss() }
+                    ) {
+                        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                "Fermer",
+                                style = TextStyle(
+                                    fontFamily = VaselineFontFamily,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 20.sp,
+                                    color = InkBlack
+                                )
+                            )
+                        }
                     }
                 }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(listHeight),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp)
+                ) {
                     itemsIndexed(items) { _, item ->
-                        val isSelected = item.equals(selectedItem, ignoreCase = true); val sub = subtitleForItem?.invoke(item)
-                        Surface(shape = RoundedCornerShape(22.dp), color = if (isSelected) GoldPill else CreamSurface, border = BorderStroke(if (isSelected) 3.5.dp else 2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 76.dp).clickable { playChoiceClick(view); onSelect(item); onDismiss() }) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Text(item, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 28.sp, lineHeight = 32.sp, color = InkBlack, textAlign = TextAlign.Center))
-                                if (!sub.isNullOrBlank()) Text(sub, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkBlack.copy(0.78f), textAlign = TextAlign.Center))
+                        val isSelected = item.equals(selectedItem, ignoreCase = true)
+                        val sub = subtitleForItem?.invoke(item)
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (isSelected) GoldPill else CreamSurface,
+                            border = BorderStroke(if (isSelected) 3.5.dp else 2.5.dp, InkBlack),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 76.dp)
+                                .clickable {
+                                    playChoiceClick(view)
+                                    onSelect(item)
+                                    onDismiss()
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = item,
+                                    style = TextStyle(
+                                        fontFamily = VaselineFontFamily,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 28.sp,
+                                        lineHeight = 32.sp,
+                                        color = InkBlack,
+                                        textAlign = TextAlign.Center
+                                    )
+                                )
+                                if (!sub.isNullOrBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = TextStyle(
+                                            fontFamily = VaselineFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = InkBlack.copy(alpha = 0.78f),
+                                            textAlign = TextAlign.Center
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -813,6 +920,7 @@ private fun FullscreenPickerDialog(title: String, items: List<String>, selectedI
         }
     }
 }
+
 
 @Composable
 private fun WheelPickerBox(label: String, value: String, options: List<String>, onSelect: (String) -> Unit, innerColor: Color, modifier: Modifier = Modifier, trailingButton: (@Composable () -> Unit)? = null) {
