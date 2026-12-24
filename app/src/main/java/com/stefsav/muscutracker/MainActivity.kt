@@ -859,7 +859,7 @@ private fun createWorkoutShareBitmap(
 
     if (isStory) {
         val listTop = durY + 52f
-        val listRect = RectF(68f, listTop, w - 68f, h - 120f)
+        val listRect = RectF(68f, listTop, w - 68f, h - 220f)
         c.drawRoundRect(listRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE; style = Paint.Style.FILL })
         c.drawRoundRect(listRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; style = Paint.Style.STROKE; strokeWidth = 5f })
         c.drawText("DÉTAIL DE LA SÉANCE", w / 2f, listTop + 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; typeface = tf; textSize = 34f; textAlign = Paint.Align.CENTER })
@@ -881,6 +881,24 @@ private fun createWorkoutShareBitmap(
             }
         }
     }
+val sigY = if (isStory) h - 135f else h - 115f
+val sigPath = Path().apply {
+    moveTo(w / 2f - 190f, sigY)
+    cubicTo(w / 2f - 120f, sigY - 42f, w / 2f - 50f, sigY + 34f, w / 2f + 10f, sigY - 12f)
+    cubicTo(w / 2f + 65f, sigY - 48f, w / 2f + 110f, sigY + 18f, w / 2f + 190f, sigY - 6f)
+}
+c.drawPath(sigPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = ink
+    style = Paint.Style.STROKE
+    strokeWidth = 5f
+    strokeCap = Paint.Cap.ROUND
+})
+c.drawText("Signature du coach • Muscu Tracker", w / 2f, sigY + 42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = primary
+    typeface = tf
+    textSize = if (isStory) 24f else 20f
+    textAlign = Paint.Align.CENTER
+})
 
     c.drawText("Muscu Tracker", w / 2f, h - 62f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; typeface = tf; textSize = if (isStory) 30f else 24f; textAlign = Paint.Align.CENTER })
     return bmp
