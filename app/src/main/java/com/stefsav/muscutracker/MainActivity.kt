@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -106,7 +107,6 @@ import com.stefsav.muscutracker.chat.ChatMessage
 import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
 import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
 import com.stefsav.muscutracker.chat.GeneralChatScreen
-import com.stefsav.muscutracker.chat.OnlineUsersBanner
 import com.stefsav.muscutracker.chat.PrivateChatScreen
 import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
 import com.stefsav.muscutracker.chat.getOrCreateChatSenderId
@@ -392,33 +392,24 @@ private fun loadUserProfile(context: Context): UserProfile {
 private fun saveUserProfile(context: Context, profile: UserProfile) {
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_PROFILE_CONFIGURED, true).putString(KEY_FIRST_NAME, profile.firstName.trim()).putFloat(KEY_WEIGHT_KG, profile.weightKg.toFloat()).putFloat(KEY_HEIGHT_CM, profile.heightCm.toFloat()).putInt(KEY_AGE_YEARS, profile.ageYears).putBoolean(KEY_IS_MALE, profile.isMale).putString(KEY_AVATAR_PATH, profile.avatarPath).apply()
 }
-private fun buildUpdatedUserProfile(
-    base: UserProfile,
-    firstName: String,
-    weightKg: Double,
-    heightCm: Double,
-    ageYears: Int,
-    isMale: Boolean,
-    avatarPath: String?
-): UserProfile = runCatching {
-    base.copy(
-        firstName = firstName,
-        weightKg = weightKg,
-        heightCm = heightCm,
-        ageYears = ageYears,
-        isMale = isMale,
-        avatarPath = avatarPath ?: ""
-    )
-}.getOrElse {
-    UserProfile(
-        firstName = firstName,
-        weightKg = weightKg,
-        heightCm = heightCm,
-        ageYears = ageYears,
-        isMale = isMale,
-        avatarPath = avatarPath
-    )
+private fun buildUpdatedUserProfile(base: UserProfile, firstName: String, weightKg: Double, heightCm: Double, ageYears: Int, isMale: Boolean, avatarPath: String?): UserProfile =
+    runCatching { base.copy(firstName = firstName, weightKg = weightKg, heightCm = heightCm, ageYears = ageYears, isMale = isMale, avatarPath = avatarPath ?: "") }
+        .getOrElse { UserProfile(firstName, weightKg, heightCm, ageYears, isMale, avatarPath) }
+
+private fun decodeMemberAvatarBitmap(member: Any): ImageBitmap? {
+    val raw = listOf("avatarBase64", "photoBase64", "avatar", "photoUrl", "avatarPath").firstNotNullOfOrNull { prop ->
+        runCatching {
+            val getter = member.javaClass.getMethod("get${prop.replaceFirstChar { it.uppercase() }}")
+            getter.invoke(member) as? String
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    } ?: return null
+    return runCatching {
+        val clean = raw.substringAfter("base64,", raw)
+        val bytes = Base64.decode(clean, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()
 }
+
 private fun loadBlueTheme(context: Context): Boolean = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_BLUE_THEME, false)
 private fun saveBlueTheme(context: Context, enabled: Boolean) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_BLUE_THEME, enabled).apply()
 private fun loadDiplomaLocation(context: Context, fallbackIsAtGym: Boolean): String = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_DIPLOMA_LOCATION, null)?.takeIf { it.isNotBlank() } ?: if (fallbackIsAtGym) "Fitness Park Diderot" else loadUserGymName(context).ifBlank { "Saint-Maurice" }
@@ -442,83 +433,42 @@ private fun loadCorrectedBitmapFromUri(context: Context, sourceUri: Uri): Bitmap
         val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
         var sampleSize = 1
         while (maxSide / (sampleSize * 2) >= 2048) sampleSize *= 2
-
-        val raw = BitmapFactory.decodeFile(
-            tempFile.absolutePath,
-            BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        ) ?: return null
-
+        val raw = BitmapFactory.decodeFile(tempFile.absolutePath, BitmapFactory.Options().apply { inSampleSize = sampleSize }) ?: return null
         val exifDeg = try {
-            when (ExifInterface(tempFile.absolutePath).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )) {
+            when (ExifInterface(tempFile.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
                 ExifInterface.ORIENTATION_ROTATE_90 -> 90f
                 ExifInterface.ORIENTATION_ROTATE_180 -> 180f
                 ExifInterface.ORIENTATION_ROTATE_270 -> 270f
                 else -> 0f
             }
-        } catch (_: Exception) {
-            0f
-        }
+        } catch (_: Exception) { 0f }
         tempFile.delete()
         rotateBitmapDegrees(raw, exifDeg)
-    } catch (_: Exception) {
-        null
-    }
+    } catch (_: Exception) { null }
 }
 
-private fun saveCroppedAvatarBitmap(
-    context: Context,
-    source: Bitmap,
-    rotationDeg: Float,
-    zoom: Float,
-    panOffsetPx: Offset,
-    previewBoxPx: Float,
-    outputSizePx: Int
-): String? {
+private fun saveCroppedAvatarBitmap(context: Context, source: Bitmap, rotationDeg: Float, zoom: Float, panOffsetPx: Offset, previewBoxPx: Float, outputSizePx: Int): String? {
     return try {
         val rotated = rotateBitmapDegrees(source, rotationDeg)
-        val srcW = rotated.width.coerceAtLeast(1).toFloat()
-        val srcH = rotated.height.coerceAtLeast(1).toFloat()
-        val safeBox = previewBoxPx.coerceAtLeast(1f)
-        val safeZoom = zoom.coerceIn(1f, 6f)
-
+        val srcW = rotated.width.coerceAtLeast(1).toFloat(); val srcH = rotated.height.coerceAtLeast(1).toFloat()
+        val safeBox = previewBoxPx.coerceAtLeast(1f); val safeZoom = zoom.coerceIn(1f, 6f)
         val fitScale = minOf(safeBox / srcW, safeBox / srcH)
-        val fitW = srcW * fitScale
-        val fitH = srcH * fitScale
-
+        val fitW = srcW * fitScale; val fitH = srcH * fitScale
         val maxPanX = ((fitW * safeZoom - safeBox) / 2f).coerceAtLeast(0f)
         val maxPanY = ((fitH * safeZoom - safeBox) / 2f).coerceAtLeast(0f)
-        val clampedX = panOffsetPx.x.coerceIn(-maxPanX, maxPanX)
-        val clampedY = panOffsetPx.y.coerceIn(-maxPanY, maxPanY)
-
+        val clampedX = panOffsetPx.x.coerceIn(-maxPanX, maxPanX); val clampedY = panOffsetPx.y.coerceIn(-maxPanY, maxPanY)
         val ratio = outputSizePx.toFloat() / safeBox
-        val outW = fitW * safeZoom * ratio
-        val outH = fitH * safeZoom * ratio
-        val left = (outputSizePx - outW) / 2f + clampedX * ratio
-        val top = (outputSizePx - outH) / 2f + clampedY * ratio
-
+        val outW = fitW * safeZoom * ratio; val outH = fitH * safeZoom * ratio
+        val left = (outputSizePx - outW) / 2f + clampedX * ratio; val top = (outputSizePx - outH) / 2f + clampedY * ratio
         val outBmp = Bitmap.createBitmap(outputSizePx, outputSizePx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(outBmp)
-        canvas.drawColor(AndroidColor.BLACK)
-        canvas.drawBitmap(
-            rotated,
-            null,
-            RectF(left, top, left + outW, top + outH),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        )
+        val canvas = Canvas(outBmp); canvas.drawColor(AndroidColor.BLACK)
+        canvas.drawBitmap(rotated, null, RectF(left, top, left + outW, top + outH), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         if (rotated !== source) rotated.recycle()
-
         val outFile = File(context.filesDir, "profile_avatar.jpg")
-        FileOutputStream(outFile).use { out ->
-            outBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
-        }
+        FileOutputStream(outFile).use { out -> outBmp.compress(Bitmap.CompressFormat.JPEG, 92, out) }
         outBmp.recycle()
         if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
-    } catch (_: Exception) {
-        null
-    }
+    } catch (_: Exception) { null }
 }
 
 private val jjMmAaFormatter = DateTimeFormatter.ofPattern("dd MM yy", Locale.FRANCE)
@@ -570,13 +520,11 @@ private val gymBrandKeywords = listOf("fitness park", "basic-fit", "basic fit", 
 private fun normalizeGymKey(title: String, subtitle: String, lat: Double?, lon: Double?): String =
     "${title.lowercase(Locale.FRANCE).replace(Regex("""\b(salle de sport|club|centre)\b"""), "").trim()}|${if (lat != null && lon != null) "${String.format(Locale.US, "%.2f", lat)},${String.format(Locale.US, "%.2f", lon)}" else subtitle.lowercase(Locale.FRANCE).take(24)}"
 private fun scoreGymSuggestion(s: GymSearchSuggestion, query: String): Int {
-    var score = 0
-    val t = s.title.lowercase(Locale.FRANCE)
+    var score = 0; val t = s.title.lowercase(Locale.FRANCE)
     if (gymBrandKeywords.any { it in t }) score += 40
     if (query.isNotBlank() && query.lowercase(Locale.FRANCE) in t) score += 30
     if (s.subtitle.contains("•")) score += 10
-    score += (25f - ((s.distanceMeters ?: 25_000f) / 1000f).coerceIn(0f, 25f)).roundToInt()
-    return score
+    score += (25f - ((s.distanceMeters ?: 25_000f) / 1000f).coerceIn(0f, 25f)).roundToInt(); return score
 }
 private suspend fun fetchOverpassJson(ql: String): String? = withContext(Dispatchers.IO) {
     for (endpoint in listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")) {
@@ -592,8 +540,7 @@ private suspend fun fetchOverpassJson(ql: String): String? = withContext(Dispatc
 }
 private suspend fun searchNominatimGyms(query: String, lat: Double?, lon: Double?, radiusKm: Double): List<GymSearchSuggestion> = withContext(Dispatchers.IO) {
     runCatching {
-        val latD = radiusKm / 111.0
-        val lonD = if (lat != null) radiusKm / (111.0 * cos(Math.toRadians(lat)).coerceAtLeast(0.25)) else 0.25
+        val latD = radiusKm / 111.0; val lonD = if (lat != null) radiusKm / (111.0 * cos(Math.toRadians(lat)).coerceAtLeast(0.25)) else 0.25
         val vb = if (lat != null && lon != null) "&viewbox=${lon - lonD},${lat - latD},${lon + lonD},${lat + latD}&bounded=0" else ""
         val url = "https://nominatim.openstreetmap.org/search?q=${Uri.encode(if (isGymLikeQuery(query)) query else "$query salle musculation")}&format=jsonv2&addressdetails=1&limit=12$vb"
         val conn = (URL(url).openConnection() as HttpURLConnection).apply { requestMethod = "GET"; connectTimeout = 6000; readTimeout = 8000; setRequestProperty("User-Agent", "MuscuTracker-Android"); setRequestProperty("Accept-Language", "fr") }
@@ -612,8 +559,7 @@ private suspend fun searchNominatimGyms(query: String, lat: Double?, lon: Double
     }.getOrElse { emptyList() }
 }
 private suspend fun searchGymsOverpassAround(lat: Double, lon: Double, radiusMeters: Int, queryFilter: String = ""): List<GymSearchSuggestion> = withContext(Dispatchers.IO) {
-    val safe = escapeOverpassRegex(queryFilter)
-    val nameRegex = if (safe.length >= 2) """["name"~"$safe",i]""" else ""
+    val safe = escapeOverpassRegex(queryFilter); val nameRegex = if (safe.length >= 2) """["name"~"$safe",i]""" else ""
     val ql = """[out:json][timeout:10];(nwr(around:$radiusMeters,$lat,$lon)["leisure"="fitness_centre"]$nameRegex;nwr(around:$radiusMeters,$lat,$lon)["amenity"="gym"]$nameRegex;nwr(around:$radiusMeters,$lat,$lon)["sport"="fitness"]$nameRegex;nwr(around:$radiusMeters,$lat,$lon)["name"~"Fitness Park|Basic-Fit|ON AIR|Neoness|Keep Cool|GigaGym",i];);out center 40;"""
     val body = fetchOverpassJson(ql) ?: return@withContext emptyList()
     runCatching {
@@ -724,24 +670,15 @@ private fun clearActiveSession(context: Context) = context.getSharedPreferences(
 private fun writeBytesToDownloadsFolder(context: Context, bytes: ByteArray, fileName: String, subFolder: String?): Uri? {
     val rel = if (subFolder.isNullOrBlank()) Environment.DIRECTORY_DOWNLOADS else "${Environment.DIRECTORY_DOWNLOADS}/$subFolder"
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val v = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
-            put(MediaStore.Downloads.RELATIVE_PATH, rel)
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
+        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, fileName); put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream"); put(MediaStore.Downloads.RELATIVE_PATH, rel); put(MediaStore.Downloads.IS_PENDING, 1) }
         val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return null
         context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
-        v.clear(); v.put(MediaStore.Downloads.IS_PENDING, 0)
-        context.contentResolver.update(uri, v, null, null)
-        return uri
+        v.clear(); v.put(MediaStore.Downloads.IS_PENDING, 0); context.contentResolver.update(uri, v, null, null); return uri
     }
-    @Suppress("DEPRECATION")
-    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), subFolder ?: "").apply { mkdirs() }
+    @Suppress("DEPRECATION") val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), subFolder ?: "").apply { mkdirs() }
     val out = File(dir, fileName).apply { writeBytes(bytes) }
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", out)
 }
-
 private fun saveFitBytesToDocuments(context: Context, bytes: ByteArray, fileName: String, subFolder: String? = "MuscuTracker"): String? {
     val rel = if (subFolder.isNullOrBlank()) Environment.DIRECTORY_DOCUMENTS else "${Environment.DIRECTORY_DOCUMENTS}/$subFolder"
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -753,33 +690,20 @@ private fun saveFitBytesToDocuments(context: Context, bytes: ByteArray, fileName
     @Suppress("DEPRECATION") val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), subFolder ?: "").apply { mkdirs() }
     return File(dir, fileName).apply { writeBytes(bytes) }.absolutePath
 }
-
 private fun saveFitToDownloadsAndSendEmail(context: Context, bytes: ByteArray, fileName: String, recipientEmail: String, summaryText: String) {
     runCatching {
         val uri = writeBytesToDownloadsFolder(context, bytes, fileName, null)
         Toast.makeText(context, "Sauvegardé dans Téléchargements : $fileName", Toast.LENGTH_SHORT).show()
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/octet-stream"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Séance Muscu FIT - $fileName")
-            putExtra(Intent.EXTRA_TEXT, summaryText)
-            if (recipientEmail.isNotBlank()) putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail.trim()))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        val intent = Intent(Intent.ACTION_SEND).apply { type = "application/octet-stream"; putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_SUBJECT, "Séance Muscu FIT - $fileName"); putExtra(Intent.EXTRA_TEXT, summaryText); if (recipientEmail.isNotBlank()) putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail.trim())); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         context.startActivity(Intent.createChooser(intent, "Envoyer $fileName"))
-    }.onFailure { e ->
-        Toast.makeText(context, "Erreur export FIT : ${e.message}", Toast.LENGTH_LONG).show()
-    }
+    }.onFailure { e -> Toast.makeText(context, "Erreur export FIT : ${e.message}", Toast.LENGTH_LONG).show() }
 }
-
 private fun saveFitToAppFolderAndOpenGarminImport(context: Context, bytes: ByteArray, fileName: String) {
     runCatching {
         writeBytesToDownloadsFolder(context, bytes, fileName, GARMIN_SUBFOLDER)
         Toast.makeText(context, "Enregistré dans Téléchargements/$GARMIN_SUBFOLDER/$fileName", Toast.LENGTH_LONG).show()
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GARMIN_IMPORT_URL)))
-    }.onFailure { e ->
-        Toast.makeText(context, "Erreur export Garmin : ${e.message}", Toast.LENGTH_LONG).show()
-    }
+    }.onFailure { e -> Toast.makeText(context, "Erreur export Garmin : ${e.message}", Toast.LENGTH_LONG).show() }
 }
 
 private fun loadVaselineTypeface(context: Context): Typeface = runCatching { ResourcesCompat.getFont(context, R.font.vaseline_extra) }.getOrNull() ?: Typeface.SANS_SERIF
@@ -790,13 +714,7 @@ private fun createDiplomaStoryBitmap(context: Context, sessionName: String, firs
     c.drawRect(20f, 20f, w - 20f, h - 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; style = Paint.Style.STROKE; strokeWidth = 20f })
     c.drawText("DIPLÔME", w / 2f, 160f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.BLACK; typeface = tf; textSize = 72f; textAlign = Paint.Align.CENTER })
     c.drawText(sessionName.uppercase(Locale.FRANCE), w / 2f, 260f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; typeface = tf; textSize = 42f; textAlign = Paint.Align.CENTER })
-    listOf(
-        "Volume : ${totalVolumeKg.roundToInt()} kg • Calories : $estimatedCalories kcal",
-        "Séries : ${sets.size} • Rép. : ${sets.sumOf { it.reps }}",
-        "Durée totale : ${formatDurationHms(totalTimeSec)}",
-        "Travail : ${formatDurationHms(workTimeSec)} • Repos : ${formatDurationHms(pauseTimeSec)}",
-        "Lieu : ${locationLabel.ifBlank { "Saint-Maurice" }}"
-    ).forEachIndexed { i, line -> c.drawText(line, 110f, 920f + i * 80f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.BLACK; typeface = tf; textSize = 34f }) }
+    listOf("Volume : ${totalVolumeKg.roundToInt()} kg • Calories : $estimatedCalories kcal", "Séries : ${sets.size} • Rép. : ${sets.sumOf { it.reps }}", "Durée totale : ${formatDurationHms(totalTimeSec)}", "Travail : ${formatDurationHms(workTimeSec)} • Repos : ${formatDurationHms(pauseTimeSec)}", "Lieu : ${locationLabel.ifBlank { "Saint-Maurice" }}").forEachIndexed { i, line -> c.drawText(line, 110f, 920f + i * 80f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.BLACK; typeface = tf; textSize = 34f }) }
     return bmp
 }
 private fun createWorkoutShareBitmap(context: Context, format: ShareFormat, sessionName: String, sessionDateStr: String, startTime: String?, endTime: String?, sets: List<SetEntry>, totalVolumeKg: Double, estimatedCalories: Int, totalTimeSec: Int, workTimeSec: Int, pauseTimeSec: Int, avatarPath: String?, firstName: String, isMale: Boolean, blueTheme: Boolean, locationLabel: String): Bitmap =
@@ -808,18 +726,14 @@ private fun shareWorkoutImage(context: Context, bitmap: Bitmap, fileName: String
     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "image/png"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, "Partager"))
 }
 
-private fun getInstalledAppVersionCode(context: Context): Long = runCatching {
-    val p = context.packageManager.getPackageInfo(context.packageName, 0)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) p.longVersionCode else @Suppress("DEPRECATION") p.versionCode.toLong()
-}.getOrDefault(1L)
+private fun getInstalledAppVersionCode(context: Context): Long = runCatching { val p = context.packageManager.getPackageInfo(context.packageName, 0); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) p.longVersionCode else @Suppress("DEPRECATION") p.versionCode.toLong() }.getOrDefault(1L)
 private fun getInstalledAppVersionName(context: Context): String = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0" }.getOrDefault("1.0")
 private suspend fun checkAppUpdateDiagnostic(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
     runCatching {
         val conn = (URL(DRIVE_VERSION_JSON_URL).openConnection() as HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 8000; instanceFollowRedirects = true }
         val body = conn.inputStream.bufferedReader().use { it.readText() }; conn.disconnect()
         val json = JSONObject(body); val remote = json.optLong("versionCode", 0L); val local = getInstalledAppVersionCode(context)
-        if (remote > local) UpdateCheckResult.UpdateFound(AppUpdateInfo(remote, json.optString("versionName", remote.toString()), DRIVE_DEFAULT_APK_URL, json.optString("notes", "")))
-        else UpdateCheckResult.UpToDate(remote, local)
+        if (remote > local) UpdateCheckResult.UpdateFound(AppUpdateInfo(remote, json.optString("versionName", remote.toString()), DRIVE_DEFAULT_APK_URL, json.optString("notes", ""))) else UpdateCheckResult.UpToDate(remote, local)
     }.getOrElse { UpdateCheckResult.Error(it.message ?: "Erreur") }
 }
 private fun downloadAndInstallApkUpdate(context: Context, update: AppUpdateInfo) {
@@ -830,147 +744,67 @@ private fun downloadAndInstallApkUpdate(context: Context, update: AppUpdateInfo)
 private fun cleanupApkDownloadWatcher(context: Context) { activeApkTimeoutRunnable?.let { apkMainHandler.removeCallbacks(it) }; activeApkReceiver?.let { runCatching { context.unregisterReceiver(it) } } }
 
 @Composable
-private fun VaselineButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    containerColor: Color = GoldPill,
-    contentColor: Color = InkBlack,
-    fontSize: Int = 20
-) {
-    Button(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(2.dp, InkBlack),
-        colors = ButtonDefaults.buttonColors(containerColor = containerColor, contentColor = contentColor),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        modifier = modifier
-    ) {
-        Text(
-            text = text,
-            style = TextStyle(
-                fontFamily = VaselineFontFamily,
-                fontWeight = FontWeight.Black,
-                fontSize = fontSize.sp,
-                textAlign = TextAlign.Center
-            )
-        )
+private fun VaselineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, containerColor: Color = GoldPill, contentColor: Color = InkBlack, fontSize: Int = 20) {
+    Button(onClick = onClick, shape = RoundedCornerShape(999.dp), border = BorderStroke(2.dp, InkBlack), colors = ButtonDefaults.buttonColors(containerColor = containerColor, contentColor = contentColor), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), modifier = modifier) {
+        Text(text, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = fontSize.sp, textAlign = TextAlign.Center))
     }
 }
 
 @Composable
-private fun FullscreenPickerDialog(
-    title: String,
-    items: List<String>,
-    selectedItem: String,
-    palette: AppPalette,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-    subtitleForItem: ((String) -> String)? = null
-) {
+private fun OnlineAvatarsBar(directoryRepository: ChatDirectoryRepository, mySenderId: String, activeRecipientId: String, palette: AppPalette, onSelectMember: (String, String) -> Unit, onOpenGeneralChat: () -> Unit) {
     val view = LocalView.current
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom)))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(16.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = title,
-                        style = TextStyle(
-                            fontFamily = VaselineFontFamily,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 26.sp,
-                            color = WhiteText
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = CreamSurface,
-                        border = BorderStroke(2.5.dp, InkBlack),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .clickable { playChoiceClick(view); onDismiss() }
-                    ) {
-                        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                "Fermer",
-                                style = TextStyle(
-                                    fontFamily = VaselineFontFamily,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 20.sp,
-                                    color = InkBlack
-                                )
-                            )
+    val members by remember(directoryRepository, mySenderId) { directoryRepository.observeMembers(excludeSenderId = mySenderId) }.collectAsState(initial = emptyList())
+    val uniqueMembers = remember(members, mySenderId) { members.filter { it.senderId.isNotBlank() && it.senderId != mySenderId }.distinctBy { it.senderId } }
+    Surface(shape = RoundedCornerShape(16.dp), color = CreamSurface, border = BorderStroke(2.dp, InkBlack), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { playChoiceClick(view); onOpenGeneralChat() }) {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(GoldPill).border(2.dp, InkBlack, CircleShape), contentAlignment = Alignment.Center) {
+                    Text("Tous", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 13.sp, color = InkBlack))
+                }
+                Text("Général", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = InkBlack))
+            }
+            if (uniqueMembers.isEmpty()) {
+                Text("Personne en ligne", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = InkBlack.copy(0.7f)))
+            } else {
+                uniqueMembers.forEach { member ->
+                    val isSelected = member.senderId == activeRecipientId
+                    val avatarBitmap = remember(member) { decodeMemberAvatarBitmap(member) }
+                    val label = member.displayName.trim().ifBlank { member.senderId.take(6) }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { playChoiceClick(view); onSelectMember(member.senderId, label) }) {
+                        Box(Modifier.size(50.dp)) {
+                            Box(Modifier.fillMaxSize().clip(CircleShape).background(if (isSelected) GoldPill else palette.cardSurface).border(if (isSelected) 3.dp else 2.dp, InkBlack, CircleShape), contentAlignment = Alignment.Center) {
+                                if (avatarBitmap != null) Image(bitmap = avatarBitmap, contentDescription = label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                else Text(label.take(2).uppercase(Locale.FRANCE), style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 17.sp, color = WhiteText))
+                            }
+                            Box(Modifier.size(13.dp).align(Alignment.BottomEnd).clip(CircleShape).background(ActionGreen).border(2.dp, CreamSurface, CircleShape))
                         }
+                        Text(label, maxLines = 1, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold, fontSize = 12.sp, color = InkBlack))
                     }
                 }
+            }
+        }
+    }
+}
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp)
-                ) {
+@Composable
+private fun FullscreenPickerDialog(title: String, items: List<String>, selectedItem: String, palette: AppPalette, onSelect: (String) -> Unit, onDismiss: () -> Unit, subtitleForItem: ((String) -> String)? = null) {
+    val view = LocalView.current
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 26.sp, color = WhiteText), modifier = Modifier.weight(1f))
+                    Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.height(50.dp).clickable { playChoiceClick(view); onDismiss() }) {
+                        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) { Text("Fermer", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 20.sp, color = InkBlack)) }
+                    }
+                }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
                     itemsIndexed(items) { _, item ->
-                        val isSelected = item.equals(selectedItem, ignoreCase = true)
-                        val sub = subtitleForItem?.invoke(item)
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (isSelected) GoldPill else CreamSurface,
-                            border = BorderStroke(if (isSelected) 3.5.dp else 2.5.dp, InkBlack),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 76.dp)
-                                .clickable {
-                                    playChoiceClick(view)
-                                    onSelect(item)
-                                    onDismiss()
-                                }
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = item,
-                                    style = TextStyle(
-                                        fontFamily = VaselineFontFamily,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 28.sp,
-                                        lineHeight = 32.sp,
-                                        color = InkBlack,
-                                        textAlign = TextAlign.Center
-                                    )
-                                )
-                                if (!sub.isNullOrBlank()) {
-                                    Text(
-                                        text = sub,
-                                        style = TextStyle(
-                                            fontFamily = VaselineFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp,
-                                            color = InkBlack.copy(alpha = 0.78f),
-                                            textAlign = TextAlign.Center
-                                        )
-                                    )
-                                }
+                        val isSelected = item.equals(selectedItem, ignoreCase = true); val sub = subtitleForItem?.invoke(item)
+                        Surface(shape = RoundedCornerShape(22.dp), color = if (isSelected) GoldPill else CreamSurface, border = BorderStroke(if (isSelected) 3.5.dp else 2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 76.dp).clickable { playChoiceClick(view); onSelect(item); onDismiss() }) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text(item, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 28.sp, lineHeight = 32.sp, color = InkBlack, textAlign = TextAlign.Center))
+                                if (!sub.isNullOrBlank()) Text(sub, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkBlack.copy(0.78f), textAlign = TextAlign.Center))
                             }
                         }
                     }
@@ -981,75 +815,34 @@ private fun FullscreenPickerDialog(
 }
 
 @Composable
-private fun WheelPickerBox(
-    label: String,
-    value: String,
-    options: List<String>,
-    onSelect: (String) -> Unit,
-    innerColor: Color,
-    modifier: Modifier = Modifier,
-    trailingButton: (@Composable () -> Unit)? = null
-) {
-    val view = LocalView.current
-    val scope = rememberCoroutineScope()
-    val initialIndex = options.indexOfFirst {
-        (it.toDoubleOrNull() ?: -999.0) == (value.toDoubleOrNull() ?: -999.0)
-    }.coerceAtLeast(0)
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
-    val fling = rememberSnapFlingBehavior(lazyListState = listState)
+private fun WheelPickerBox(label: String, value: String, options: List<String>, onSelect: (String) -> Unit, innerColor: Color, modifier: Modifier = Modifier, trailingButton: (@Composable () -> Unit)? = null) {
+    val view = LocalView.current; val scope = rememberCoroutineScope()
+    val initialIndex = options.indexOfFirst { (it.toDoubleOrNull() ?: -999.0) == (value.toDoubleOrNull() ?: -999.0) }.coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex); val fling = rememberSnapFlingBehavior(lazyListState = listState)
     var userScrolledWheel by remember { mutableStateOf(false) }
-
     LaunchedEffect(value, options) {
-        val targetDouble = value.toDoubleOrNull()
-        val idx = if (targetDouble != null) {
-            options.indexOfFirst { (it.toDoubleOrNull() ?: -999.0) == targetDouble }
-        } else {
-            options.indexOfFirst { it.equals(value, ignoreCase = true) }
-        }
-        if (idx >= 0 && !listState.isScrollInProgress && listState.firstVisibleItemIndex != idx) {
-            scope.launch { listState.scrollToItem(idx) }
-        }
+        val td = value.toDoubleOrNull()
+        val idx = if (td != null) options.indexOfFirst { (it.toDoubleOrNull() ?: -999.0) == td } else options.indexOfFirst { it.equals(value, ignoreCase = true) }
+        if (idx >= 0 && !listState.isScrollInProgress && listState.firstVisibleItemIndex != idx) scope.launch { listState.scrollToItem(idx) }
     }
-
     LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            userScrolledWheel = true
-        } else if (userScrolledWheel) {
-            userScrolledWheel = false
-            val centerIdx = (listState.firstVisibleItemIndex + 1).coerceIn(0, options.lastIndex)
-            val chosen = options[centerIdx]
-            if (chosen != value) {
-                playChoiceClick(view)
-                onSelect(chosen)
-            }
+        if (listState.isScrollInProgress) userScrolledWheel = true
+        else if (userScrolledWheel) {
+            userScrolledWheel = false; val chosen = options[(listState.firstVisibleItemIndex + 1).coerceIn(0, options.lastIndex)]
+            if (chosen != value) { playChoiceClick(view); onSelect(chosen) }
         }
     }
-
-    Surface(modifier = modifier, shape = RoundedCornerShape(18.dp), color = CreamSurface, border = BorderStroke(2.dp, InkBlack)) {
+    Surface(modifier, shape = RoundedCornerShape(18.dp), color = CreamSurface, border = BorderStroke(2.dp, InkBlack)) {
         Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 18.sp, color = InkBlack))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).height(140.dp).clip(RoundedCornerShape(14.dp)).background(innerColor).border(2.5.dp, GoldPill, RoundedCornerShape(14.dp))) {
                     LazyColumn(state = listState, flingBehavior = fling, contentPadding = PaddingValues(vertical = 46.dp), modifier = Modifier.fillMaxSize()) {
                         itemsIndexed(options) { idx, opt ->
-                            val valueDouble = value.toDoubleOrNull()
-                            val optDouble = opt.toDoubleOrNull()
-                            val sel = (valueDouble != null && optDouble != null && valueDouble == optDouble) ||
-                                opt.equals(value, true) || (value.isBlank() && idx == 0)
-                            Box(Modifier.fillMaxWidth().height(48.dp).clickable {
-                                playChoiceClick(view)
-                                userScrolledWheel = false
-                                onSelect(opt)
-                            }, contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = opt,
-                                    style = TextStyle(
-                                        fontFamily = VaselineFontFamily,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = if (sel) 38.sp else 25.sp,
-                                        color = if (sel) GoldPill else WhiteText.copy(0.55f)
-                                    )
-                                )
+                            val vd = value.toDoubleOrNull(); val od = opt.toDoubleOrNull()
+                            val sel = (vd != null && od != null && vd == od) || opt.equals(value, true) || (value.isBlank() && idx == 0)
+                            Box(Modifier.fillMaxWidth().height(48.dp).clickable { playChoiceClick(view); userScrolledWheel = false; onSelect(opt) }, contentAlignment = Alignment.Center) {
+                                Text(opt, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = if (sel) 38.sp else 25.sp, color = if (sel) GoldPill else WhiteText.copy(0.55f)))
                             }
                         }
                     }
@@ -1061,10 +854,7 @@ private fun WheelPickerBox(
 }
 @Composable
 fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: () -> Unit = {}) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val scope = rememberCoroutineScope()
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current; val view = LocalView.current; val scope = rememberCoroutineScope(); val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(context) { onDispose { cleanupApkDownloadWatcher(context.applicationContext) } }
 
     var blueTheme by remember { mutableStateOf(loadBlueTheme(context)) }
@@ -1077,6 +867,8 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
     val restored = remember { loadActiveSession(context) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var currentScreen by remember { mutableStateOf(requestedScreen ?: "workout") }
+    var activePrivateRecipientId by remember { mutableStateOf(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty()) }
+    var activePrivateRecipientName by remember { mutableStateOf("Destinataire") }
     var gymStatus by remember { mutableStateOf(GymPresenceStatus(false)) }
     var liveLocationLabel by remember { mutableStateOf("") }
     var profileGymName by remember { mutableStateOf(loadUserGymName(context)) }
@@ -1095,131 +887,59 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
     var sessionName by remember { mutableStateOf(restored?.sessionName ?: buildAutoSessionName(WorkoutMode.FREE, "")) }
     var sessionNameCustomizedByUser by remember { mutableStateOf(false) }
     val sessionDateStr = remember { restored?.sessionDateStr ?: currentDateShortString() }
-    var startTime by remember { mutableStateOf(restored?.startTime) }
-    var startMillis by remember { mutableStateOf(restored?.startMillis) }
-    var endTime by remember { mutableStateOf(restored?.endTime) }
-    var endMillis by remember { mutableStateOf(restored?.endMillis) }
+    var startTime by remember { mutableStateOf(restored?.startTime) }; var startMillis by remember { mutableStateOf(restored?.startMillis) }
+    var endTime by remember { mutableStateOf(restored?.endTime) }; var endMillis by remember { mutableStateOf(restored?.endMillis) }
 
     var selectedMuscle by remember { mutableStateOf(restored?.selectedMuscle?.takeIf { exercisesByMuscle.containsKey(it) } ?: muscles.first()) }
     var muscleMenuOpen by remember { mutableStateOf(false) }
     val muscleExercises = remember(selectedMuscle) { exercisesByMuscle[selectedMuscle].orEmpty() }
     var selectedExercise by remember { mutableStateOf(restored?.selectedExercise?.takeIf { it.isNotBlank() } ?: muscleExercises.firstOrNull().orEmpty()) }
     var exerciseMenuOpen by remember { mutableStateOf(false) }
-    var repsText by remember { mutableStateOf("10") }
-    var weightText by remember { mutableStateOf("20") }
+    var repsText by remember { mutableStateOf("10") }; var weightText by remember { mutableStateOf("20") }
 
-    var sessionTimerRunning by remember { mutableStateOf(false) }
-    var activeSegmentStartMillis by remember { mutableStateOf<Long?>(null) }
-    var accumulatedActiveWorkSec by remember { mutableIntStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
-    var liveSessionSec by remember { mutableIntStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
-    var pauseRunning by remember { mutableStateOf(false) }
-    var pauseStartMillis by remember { mutableStateOf<Long?>(null) }
-    var accumulatedPauseSec by remember { mutableIntStateOf(0) }
-    var elapsedPauseSec by remember { mutableIntStateOf(0) }
+    var sessionTimerRunning by remember { mutableStateOf(false) }; var activeSegmentStartMillis by remember { mutableStateOf<Long?>(null) }
+    var accumulatedActiveWorkSec by remember { mutableIntStateOf(restored?.accumulatedActiveWorkSec ?: 0) }; var liveSessionSec by remember { mutableIntStateOf(restored?.accumulatedActiveWorkSec ?: 0) }
+    var pauseRunning by remember { mutableStateOf(false) }; var pauseStartMillis by remember { mutableStateOf<Long?>(null) }
+    var accumulatedPauseSec by remember { mutableIntStateOf(0) }; var elapsedPauseSec by remember { mutableIntStateOf(0) }
     val sets = remember { mutableStateListOf<SetEntry>().apply { if (restored != null) addAll(restored.sets) } }
 
-    var summarySessionName by remember { mutableStateOf(sessionName) }
-    var summaryStartTime by remember { mutableStateOf(startTime) }
-    var summaryEndTime by remember { mutableStateOf(endTime) }
+    var summarySessionName by remember { mutableStateOf(sessionName) }; var summaryStartTime by remember { mutableStateOf(startTime) }; var summaryEndTime by remember { mutableStateOf(endTime) }
     val summarySets = remember { mutableStateListOf<SetEntry>() }
-    var summaryVolume by remember { mutableStateOf(0.0) }
-    var summaryKcal by remember { mutableIntStateOf(0) }
-    var summaryTotalSec by remember { mutableIntStateOf(0) }
-    var summaryWorkSec by remember { mutableIntStateOf(0) }
-    var summaryPauseSec by remember { mutableIntStateOf(0) }
+    var summaryVolume by remember { mutableStateOf(0.0) }; var summaryKcal by remember { mutableIntStateOf(0) }
+    var summaryTotalSec by remember { mutableIntStateOf(0) }; var summaryWorkSec by remember { mutableIntStateOf(0) }; var summaryPauseSec by remember { mutableIntStateOf(0) }
     var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
 
-    fun persistCurrentState() {
-        saveActiveSession(
-            context,
-            PersistedSession(
-                sessionName, sessionDateStr, startTime, startMillis, endTime, endMillis, null,
-                pauseStartMillis, pauseRunning, accumulatedPauseSec, null, accumulatedActiveWorkSec,
-                activeSegmentStartMillis, sessionTimerRunning, workoutMode.name, programStepIndex,
-                targetSetsForStep, setsDoneOnStep, selectedMuscle, selectedExercise, sets.toList()
-            )
-        )
-    }
-
+    fun persistCurrentState() = saveActiveSession(context, PersistedSession(sessionName, sessionDateStr, startTime, startMillis, endTime, endMillis, null, pauseStartMillis, pauseRunning, accumulatedPauseSec, null, accumulatedActiveWorkSec, activeSegmentStartMillis, sessionTimerRunning, workoutMode.name, programStepIndex, targetSetsForStep, setsDoneOnStep, selectedMuscle, selectedExercise, sets.toList()))
     fun applyExerciseDefaults(exercise: String, fallbackReps: Int? = null) {
-        if (isGainageExercise(exercise)) {
-            weightText = "0"
-            repsText = (fallbackReps ?: 30).toString()
-            return
-        }
-        val refW = getMostUsedWeightForExercise(exerciseWeightUsage, exercise)
-            ?: exerciseRecords[exercise]?.maxWeightKg?.takeIf { it > 0.0 }
+        if (isGainageExercise(exercise)) { weightText = "0"; repsText = (fallbackReps ?: 30).toString(); return }
+        val refW = getMostUsedWeightForExercise(exerciseWeightUsage, exercise) ?: exerciseRecords[exercise]?.maxWeightKg?.takeIf { it > 0.0 }
         if (refW != null) weightText = formatWeightNumber(refW)
         if (fallbackReps != null && fallbackReps > 0) repsText = fallbackReps.toString()
     }
-
     fun loadStepAt(index: Int, mode: WorkoutMode) {
-        val steps = when (mode) {
-            WorkoutMode.UPPER -> upperBodyProgram
-            WorkoutMode.LOWER -> lowerBodyProgram
-            WorkoutMode.FREE -> return
-        }
-        val safeIdx = ((index % steps.size) + steps.size) % steps.size
-        programStepIndex = safeIdx
-        val step = steps[safeIdx]
-        targetSetsForStep = step.defaultSets
-        setsDoneOnStep = 0
-        selectedMuscle = step.muscle
-        val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull().orEmpty()
-        selectedExercise = firstEx
-        applyExerciseDefaults(firstEx, fallbackReps = if (isGainageExercise(firstEx)) 30 else step.defaultReps)
-        persistCurrentState()
+        val steps = when (mode) { WorkoutMode.UPPER -> upperBodyProgram; WorkoutMode.LOWER -> lowerBodyProgram; WorkoutMode.FREE -> return }
+        val safeIdx = ((index % steps.size) + steps.size) % steps.size; programStepIndex = safeIdx; val step = steps[safeIdx]
+        targetSetsForStep = step.defaultSets; setsDoneOnStep = 0; selectedMuscle = step.muscle
+        val firstEx = exercisesByMuscle[step.muscle].orEmpty().firstOrNull().orEmpty(); selectedExercise = firstEx
+        applyExerciseDefaults(firstEx, fallbackReps = if (isGainageExercise(firstEx)) 30 else step.defaultReps); persistCurrentState()
     }
-
-    fun activateProgramMode(mode: WorkoutMode) {
-        workoutMode = mode
-        if (!sessionNameCustomizedByUser && startTime == null) {
-            sessionName = buildAutoSessionName(mode, liveLocationLabel)
-        }
-        if (mode != WorkoutMode.FREE) loadStepAt(0, mode) else persistCurrentState()
-    }
-
-    fun advanceProgramStep() {
-        if (workoutMode != WorkoutMode.FREE) loadStepAt(programStepIndex + 1, workoutMode)
-    }
+    fun activateProgramMode(mode: WorkoutMode) { workoutMode = mode; if (!sessionNameCustomizedByUser && startTime == null) sessionName = buildAutoSessionName(mode, liveLocationLabel); if (mode != WorkoutMode.FREE) loadStepAt(0, mode) else persistCurrentState() }
+    fun advanceProgramStep() { if (workoutMode != WorkoutMode.FREE) loadStepAt(programStepIndex + 1, workoutMode) }
 
     LaunchedEffect(requestedScreen) { if (!requestedScreen.isNullOrBlank()) { currentScreen = requestedScreen; onConsumeRequestedScreen() } }
     LaunchedEffect(Unit) {
-        registerCurrentFcmToken(context)
-        val status = checkAtFitnessParkDiderot(context); gymStatus = status
+        registerCurrentFcmToken(context); val status = checkAtFitnessParkDiderot(context); gymStatus = status
         liveLocationLabel = resolveLiveLocationLabel(context, status)
         if (!sessionNameCustomizedByUser && startTime == null) sessionName = buildAutoSessionName(workoutMode, liveLocationLabel)
-        val updRes = checkAppUpdateDiagnostic(context)
-        if (updRes is UpdateCheckResult.UpdateFound) availableUpdate = updRes.info
+        val updRes = checkAppUpdateDiagnostic(context); if (updRes is UpdateCheckResult.UpdateFound) availableUpdate = updRes.info
     }
-    LaunchedEffect(profile.firstName) {
-        registerUserPresence(context, profile.firstName)
-        while (true) {
-            delay(60_000L)
-            registerUserPresence(context, profile.firstName)
-        }
-    }
+    LaunchedEffect(profile.firstName) { registerUserPresence(context, profile.firstName); while (true) { delay(60_000L); registerUserPresence(context, profile.firstName) } }
     DisposableEffect(lifecycleOwner, profile.firstName) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                registerUserPresence(context, profile.firstName)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) registerUserPresence(context, profile.firstName) }
+        lifecycleOwner.lifecycle.addObserver(obs); onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    LaunchedEffect(sessionTimerRunning, activeSegmentStartMillis, accumulatedActiveWorkSec) {
-        while (sessionTimerRunning && activeSegmentStartMillis != null) {
-            liveSessionSec = accumulatedActiveWorkSec + ((System.currentTimeMillis() - activeSegmentStartMillis!!) / 1000L).toInt().coerceAtLeast(0)
-            delay(250L)
-        }
-    }
-    LaunchedEffect(pauseRunning, pauseStartMillis) {
-        while (pauseRunning && pauseStartMillis != null) {
-            elapsedPauseSec = ((System.currentTimeMillis() - pauseStartMillis!!) / 1000L).toInt().coerceAtLeast(0)
-            delay(500L)
-        }
-    }
+    LaunchedEffect(sessionTimerRunning, activeSegmentStartMillis, accumulatedActiveWorkSec) { while (sessionTimerRunning && activeSegmentStartMillis != null) { liveSessionSec = accumulatedActiveWorkSec + ((System.currentTimeMillis() - activeSegmentStartMillis!!) / 1000L).toInt().coerceAtLeast(0); delay(250L) } }
+    LaunchedEffect(pauseRunning, pauseStartMillis) { while (pauseRunning && pauseStartMillis != null) { elapsedPauseSec = ((System.currentTimeMillis() - pauseStartMillis!!) / 1000L).toInt().coerceAtLeast(0); delay(500L) } }
 
     val totalVolume = sets.sumOf { it.reps * it.weightKg }
     val estimatedCalories = estimateCaloriesWithModel(sets, ((System.currentTimeMillis() - (startMillis ?: System.currentTimeMillis())) / 1000L).toInt().coerceAtLeast(0), liveSessionSec, profile)
@@ -1228,53 +948,24 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
         val now = System.currentTimeMillis()
         if (sessionTimerRunning && activeSegmentStartMillis != null) accumulatedActiveWorkSec += ((now - activeSegmentStartMillis!!) / 1000L).toInt().coerceAtLeast(0)
         sessionTimerRunning = false; activeSegmentStartMillis = null; pauseRunning = false
-        val finalName = finalizeSessionName(sessionName)
-        val finalEnd = currentTimeString()
+        val finalName = finalizeSessionName(sessionName); val finalEnd = currentTimeString()
         val totalSec = if (startMillis != null) ((now - startMillis!!) / 1000L).toInt().coerceAtLeast(0) else liveSessionSec
         summarySessionName = finalName; summaryStartTime = startTime ?: currentTimeString(); summaryEndTime = finalEnd
         summarySets.clear(); summarySets.addAll(sets); summaryVolume = totalVolume; summaryKcal = estimatedCalories
         summaryTotalSec = totalSec; summaryWorkSec = liveSessionSec; summaryPauseSec = accumulatedPauseSec + elapsedPauseSec
-
         if (sets.isNotEmpty()) {
             SessionLog.add(context, FinishedSession(LocalDate.now().toString(), finalName, summaryStartTime!!, finalEnd, sets.size, sets.sumOf { it.reps }, totalVolume, estimatedCalories, totalSec))
             val fitBytes = runCatching { buildWorkoutFit(context, sets.toList(), profile) }.getOrNull()
             val fitFileName = "muscu_${currentFileStamp()}.fit"
-            if (fitBytes != null) {
-                scope.launch(Dispatchers.IO) {
-                    saveFitBytesToDocuments(context, fitBytes, fitFileName, GARMIN_SUBFOLDER)
-                }
-            }
-            val recipientId = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty().trim()
+            if (fitBytes != null) scope.launch(Dispatchers.IO) { saveFitBytesToDocuments(context, fitBytes, fitFileName, GARMIN_SUBFOLDER) }
+            val recipientId = activePrivateRecipientId.ifBlank { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty().trim() }
             if (recipientId.isNotBlank()) {
-                val summaryText = buildString {
-                    appendLine("Bilan $finalName")
-                    appendLine("${sets.size} séries • ${sets.sumOf { it.reps }} rép. • ${totalVolume.roundToInt()} kg • $estimatedCalories kcal")
-                    append("Total ${formatDurationHms(totalSec)} (travail ${formatDurationHms(liveSessionSec)}, repos ${formatDurationHms(summaryPauseSec)})")
-                }
+                val summaryText = "Bilan $finalName\n${sets.size} séries • ${sets.sumOf { it.reps }} rép. • ${totalVolume.roundToInt()} kg • $estimatedCalories kcal\nTotal ${formatDurationHms(totalSec)} (travail ${formatDurationHms(liveSessionSec)}, repos ${formatDurationHms(summaryPauseSec)})"
                 val fitBase64 = fitBytes?.let { b -> Base64.encodeToString(b, Base64.NO_WRAP).takeIf { it.length <= 700_000 } }
-                scope.launch {
-                    runCatching {
-                        privateChatRepository.sendPrivateMessage(
-                            mySenderId = myChatSenderId,
-                            recipientSenderId = recipientId,
-                            message = ChatMessage(
-                                id = java.util.UUID.randomUUID().toString(),
-                                senderId = myChatSenderId,
-                                author = profile.firstName.ifBlank { "Athlète" },
-                                text = summaryText,
-                                timestampMs = now,
-                                authorAvatarBase64 = encodeAvatarBase64FromPath(profile.avatarPath),
-                                attachmentName = if (fitBase64 != null) fitFileName else null,
-                                attachmentBase64 = fitBase64
-                            )
-                        )
-                    }
-                }
+                scope.launch { runCatching { privateChatRepository.sendPrivateMessage(myChatSenderId, recipientId, ChatMessage(java.util.UUID.randomUUID().toString(), myChatSenderId, profile.firstName.ifBlank { "Athlète" }, summaryText, now, encodeAvatarBase64FromPath(profile.avatarPath), if (fitBase64 != null) fitFileName else null, fitBase64)) } }
             }
         }
-        clearActiveSession(context); WorkoutForegroundService.stop(context); TodaySessionsWidgetUpdater.refresh(context)
-        currentScreen = "summary"
+        clearActiveSession(context); WorkoutForegroundService.stop(context); TodaySessionsWidgetUpdater.refresh(context); currentScreen = "summary"
     }
 
     val drawerTextStyle = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 19.sp, color = InkBlack)
@@ -1286,81 +977,50 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                 drawerContent = {
                     ModalDrawerSheet(drawerContainerColor = CreamSurface, drawerContentColor = InkBlack) {
                         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Muscu Tracker", style = drawerTextStyle.copy(fontSize = 26.sp))
-                            HorizontalDivider()
+                            Text("Muscu Tracker", style = drawerTextStyle.copy(fontSize = 26.sp)); HorizontalDivider()
                             Text("Mode de séance", style = drawerTextStyle.copy(fontSize = 17.sp))
-                            WorkoutMode.entries.forEach { mode ->
-                                NavigationDrawerItem(label = { Text(mode.label, style = drawerTextStyle) }, selected = workoutMode == mode, onClick = {
-                                    playChoiceClick(view); activateProgramMode(mode); scope.launch { drawerState.close() }
-                                })
-                            }
+                            WorkoutMode.entries.forEach { mode -> NavigationDrawerItem(label = { Text(mode.label, style = drawerTextStyle) }, selected = workoutMode == mode, onClick = { playChoiceClick(view); activateProgramMode(mode); scope.launch { drawerState.close() } }) }
                             HorizontalDivider()
-                            listOf(
-                                "workout" to "Séance",
-                                "records" to "Références & Records",
-                                "abs_program" to "Programme abdos maison",
-                                "profile" to "Profil",
-                                "summary" to "Compte rendu",
-                                "story_share" to "Story & Partage",
-                                "chat" to "Tchat général",
-                                "private_chat" to "Tchat privé",
-                                "guide" to "Mode d'emploi"
-                            ).forEach { (route, title) ->
-                                NavigationDrawerItem(label = { Text(title, style = drawerTextStyle) }, selected = currentScreen == route, onClick = {
-                                    playChoiceClick(view); currentScreen = route; scope.launch { drawerState.close() }
-                                })
+                            listOf("workout" to "Séance", "records" to "Références & Records", "abs_program" to "Programme abdos maison", "profile" to "Profil", "summary" to "Compte rendu", "story_share" to "Story & Partage", "chat" to "Tchat général", "private_chat" to "Tchat privé", "guide" to "Mode d'emploi").forEach { (route, title) ->
+                                NavigationDrawerItem(label = { Text(title, style = drawerTextStyle) }, selected = currentScreen == route, onClick = { playChoiceClick(view); currentScreen = route; scope.launch { drawerState.close() } })
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("Thème bleu", style = drawerTextStyle)
                                 Switch(checked = blueTheme, onCheckedChange = { playChoiceClick(view); blueTheme = it; saveBlueTheme(context, it); TodaySessionsWidgetUpdater.refresh(context) })
                             }
-                            availableUpdate?.let { upd ->
-                                VaselineButton("MAJ v${upd.versionName}", { downloadAndInstallApkUpdate(context, upd) }, modifier = Modifier.fillMaxWidth())
-                            }
+                            availableUpdate?.let { upd -> VaselineButton("MAJ v${upd.versionName}", { downloadAndInstallApkUpdate(context, upd) }, modifier = Modifier.fillMaxWidth()) }
                         }
                     }
                 }
             ) {
                 when (currentScreen) {
-                    "records" -> RecordsScreen(palette, exerciseRecords, exerciseWeightUsage, { m, ex, refW, maxW, r ->
-                        exerciseRecords = setManualExerciseRecord(context, exerciseRecords, ex, maxW, r)
-                        if (refW > 0.0) exerciseWeightUsage = setReferenceWeightForExercise(context, exerciseWeightUsage, ex, refW)
-                    }, { m, ex -> selectedMuscle = m; selectedExercise = ex; applyExerciseDefaults(ex); currentScreen = "workout" }, { currentScreen = "workout" })
-                    "abs_program" -> HomeAbsProgramScreen(palette, { ex, t, w, rest, work, ts ->
-                        if (startTime == null) { startTime = currentTimeString(); startMillis = ts }
-                        accumulatedActiveWorkSec += work; accumulatedPauseSec += rest; liveSessionSec = accumulatedActiveWorkSec
-                        sets.add(SetEntry("Abdominaux", ex, t, w, rest, currentShortTimeString(), ts))
-                    }, { currentScreen = "workout" })
+                    "records" -> RecordsScreen(palette, exerciseRecords, exerciseWeightUsage, { _, ex, refW, maxW, r -> exerciseRecords = setManualExerciseRecord(context, exerciseRecords, ex, maxW, r); if (refW > 0.0) exerciseWeightUsage = setReferenceWeightForExercise(context, exerciseWeightUsage, ex, refW) }, { m, ex -> selectedMuscle = m; selectedExercise = ex; applyExerciseDefaults(ex); currentScreen = "workout" }, { currentScreen = "workout" })
+                    "abs_program" -> HomeAbsProgramScreen(palette, { ex, t, w, rest, work, ts -> if (startTime == null) { startTime = currentTimeString(); startMillis = ts }; accumulatedActiveWorkSec += work; accumulatedPauseSec += rest; liveSessionSec = accumulatedActiveWorkSec; sets.add(SetEntry("Abdominaux", ex, t, w, rest, currentShortTimeString(), ts)) }, { currentScreen = "workout" })
                     "profile" -> {
-                        val savedRecId = remember(currentScreen) { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty() }
+                        val savedRecId = activePrivateRecipientId.ifBlank { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty() }
                         ProfileScreen(profile, profileGymName, diplomaLocation, savedRecId, myChatSenderId, palette, chatDirectoryRepository, { p, g, loc, recId ->
                             saveUserProfile(context, p); saveUserGymName(context, g); saveDiplomaLocation(context, loc)
                             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, recId.trim()).apply()
-                            profile = p; profileGymName = g; diplomaLocation = loc; profileConfigured = true
-                            registerUserPresence(context, p.firstName)
-                            currentScreen = "workout"
+                            activePrivateRecipientId = recId.trim(); profile = p; profileGymName = g; diplomaLocation = loc; profileConfigured = true
+                            registerUserPresence(context, p.firstName); currentScreen = "workout"
                         }, { currentScreen = "workout" })
                     }
                     "summary" -> SummaryScreen(profile, profileConfigured, palette, { currentScreen = "profile" }, summarySessionName, { summarySessionName = it }, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, recipientEmail, { recipientEmail = it; saveEmail(context, it) }, {
                         if (summarySets.isEmpty()) { Toast.makeText(context, "Aucune série à exporter", Toast.LENGTH_SHORT).show(); return@SummaryScreen }
                         val bytes = runCatching { buildWorkoutFit(context, summarySets.toList(), profile) }.getOrNull()
-                        if (bytes != null) saveFitToDownloadsAndSendEmail(context, bytes, "muscu_${currentFileStamp()}.fit", recipientEmail, "$summarySessionName • ${summaryVolume.roundToInt()} kg")
-                        else Toast.makeText(context, "Erreur génération .FIT", Toast.LENGTH_LONG).show()
+                        if (bytes != null) saveFitToDownloadsAndSendEmail(context, bytes, "muscu_${currentFileStamp()}.fit", recipientEmail, "$summarySessionName • ${summaryVolume.roundToInt()} kg") else Toast.makeText(context, "Erreur génération .FIT", Toast.LENGTH_LONG).show()
                     }, {
                         if (summarySets.isEmpty()) { Toast.makeText(context, "Aucune série à exporter", Toast.LENGTH_SHORT).show(); return@SummaryScreen }
                         val bytes = runCatching { buildWorkoutFit(context, summarySets.toList(), profile) }.getOrNull()
-                        if (bytes != null) saveFitToAppFolderAndOpenGarminImport(context, bytes, "muscu_${currentFileStamp()}.fit")
-                        else Toast.makeText(context, "Erreur génération .FIT", Toast.LENGTH_LONG).show()
+                        if (bytes != null) saveFitToAppFolderAndOpenGarminImport(context, bytes, "muscu_${currentFileStamp()}.fit") else Toast.makeText(context, "Erreur génération .FIT", Toast.LENGTH_LONG).show()
                     }, { currentScreen = "story_share" }, { currentScreen = "workout" })
-                    "story_share" -> StoryShareScreen(profile, palette, blueTheme, diplomaLocation, { diplomaLocation = it; saveDiplomaLocation(context, it) }, summarySessionName, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, { fmt ->
-                        shareWorkoutImage(context, createWorkoutShareBitmap(context, fmt, summarySessionName, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, profile.avatarPath, profile.firstName, profile.isMale, blueTheme, diplomaLocation), "muscu_${fmt.name.lowercase()}_${currentFileStamp()}.png")
-                    }, { currentScreen = "summary" }, { currentScreen = "workout" })
+                    "story_share" -> StoryShareScreen(profile, palette, blueTheme, diplomaLocation, { diplomaLocation = it; saveDiplomaLocation(context, it) }, summarySessionName, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, { fmt -> shareWorkoutImage(context, createWorkoutShareBitmap(context, fmt, summarySessionName, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, profile.avatarPath, profile.firstName, profile.isMale, blueTheme, diplomaLocation), "muscu_${fmt.name.lowercase()}_${currentFileStamp()}.png") }, { currentScreen = "summary" }, { currentScreen = "workout" })
                     "chat" -> GeneralChatScreen(profile.firstName, palette.cardSurface, CreamSurface, GoldPill, InkBlack, WhiteText, { currentScreen = "workout" }, chatRepository, profile.avatarPath)
                     "private_chat" -> {
-                        val savedRecId = remember(currentScreen) { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty() }
+                        val targetId = activePrivateRecipientId.ifBlank { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty() }
                         val members by remember(chatDirectoryRepository, myChatSenderId) { chatDirectoryRepository.observeMembers(excludeSenderId = myChatSenderId) }.collectAsState(initial = emptyList())
-                        val recName = members.firstOrNull { it.senderId == savedRecId }?.displayName?.ifBlank { null } ?: savedRecId.take(8).ifBlank { "Destinataire" }
-                        PrivateChatScreen(savedRecId, recName, profile.firstName, palette.cardSurface, CreamSurface, GoldPill, InkBlack, WhiteText, { currentScreen = "workout" }, { currentScreen = "profile" }, privateChatRepository, profile.avatarPath)
+                        val recName = members.firstOrNull { it.senderId == targetId }?.displayName?.ifBlank { null } ?: activePrivateRecipientName.takeIf { it.isNotBlank() } ?: targetId.take(8).ifBlank { "Destinataire" }
+                        PrivateChatScreen(targetId, recName, profile.firstName, palette.cardSurface, CreamSurface, GoldPill, InkBlack, WhiteText, { currentScreen = "workout" }, { currentScreen = "profile" }, privateChatRepository, profile.avatarPath)
                     }
                     "guide" -> GuideScreen(palette) { currentScreen = "workout" }
                     else -> {
@@ -1377,7 +1037,18 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                     }
                                 }
                             }
-                            Surface(shape = RoundedCornerShape(14.dp), color = CreamSurface, modifier = Modifier.fillMaxWidth().clickable { playChoiceClick(view); currentScreen = "chat" }) { OnlineUsersBanner() }
+                            OnlineAvatarsBar(
+                                directoryRepository = chatDirectoryRepository,
+                                mySenderId = myChatSenderId,
+                                activeRecipientId = activePrivateRecipientId,
+                                palette = palette,
+                                onSelectMember = { senderId, displayName ->
+                                    activePrivateRecipientId = senderId; activePrivateRecipientName = displayName
+                                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, senderId).apply()
+                                    currentScreen = "private_chat"
+                                },
+                                onOpenGeneralChat = { currentScreen = "chat" }
+                            )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Surface(shape = RoundedCornerShape(16.dp), color = CreamSurface, modifier = Modifier.weight(1f)) {
                                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
@@ -1397,8 +1068,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                     }
                                     if (workoutMode != WorkoutMode.FREE) {
                                         val steps = if (workoutMode == WorkoutMode.UPPER) upperBodyProgram else lowerBodyProgram
-                                        val currentStep = steps[programStepIndex % steps.size]
-                                        val remainingSets = (targetSetsForStep - setsDoneOnStep).coerceAtLeast(0)
+                                        val currentStep = steps[programStepIndex % steps.size]; val remainingSets = (targetSetsForStep - setsDoneOnStep).coerceAtLeast(0)
                                         Surface(shape = RoundedCornerShape(12.dp), color = CreamSurface, modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1419,84 +1089,20 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                         }
                                     }
                                     Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().height(64.dp).clickable { playChoiceClick(view); muscleMenuOpen = true }) {
-                                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                                            Text("Muscle : $selectedMuscle", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 26.sp, color = InkBlack), maxLines = 1, softWrap = false)
-                                        }
+                                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) { Text("Muscle : $selectedMuscle", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 26.sp, color = InkBlack), maxLines = 1, softWrap = false) }
                                     }
-                                    if (muscleMenuOpen) {
-                                        FullscreenPickerDialog(
-                                            title = "Choisir un muscle",
-                                            items = muscles,
-                                            selectedItem = selectedMuscle,
-                                            palette = palette,
-                                            subtitleForItem = { m -> "${exercisesByMuscle[m].orEmpty().size} exercices" },
-                                            onSelect = { m ->
-                                                selectedMuscle = m
-                                                val firstEx = exercisesByMuscle[m].orEmpty().firstOrNull().orEmpty()
-                                                selectedExercise = firstEx
-                                                applyExerciseDefaults(firstEx)
-                                                persistCurrentState()
-                                            },
-                                            onDismiss = { muscleMenuOpen = false }
-                                        )
-                                    }
+                                    if (muscleMenuOpen) FullscreenPickerDialog("Choisir un muscle", muscles, selectedMuscle, palette, { m -> selectedMuscle = m; val f = exercisesByMuscle[m].orEmpty().firstOrNull().orEmpty(); selectedExercise = f; applyExerciseDefaults(f); persistCurrentState() }, { muscleMenuOpen = false }, { m -> "${exercisesByMuscle[m].orEmpty().size} exercices" })
                                     Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().height(64.dp).clickable { playChoiceClick(view); exerciseMenuOpen = true }) {
-                                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                                            Text("Exercice : $selectedExercise", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = InkBlack), maxLines = 1, softWrap = false)
-                                        }
+                                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) { Text("Exercice : $selectedExercise", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = InkBlack), maxLines = 1, softWrap = false) }
                                     }
-                                    if (exerciseMenuOpen) {
-                                        FullscreenPickerDialog(
-                                            title = "Exercice • $selectedMuscle",
-                                            items = muscleExercises,
-                                            selectedItem = selectedExercise,
-                                            palette = palette,
-                                            subtitleForItem = { ex ->
-                                                val rec = exerciseRecords[ex]
-                                                val refW = getMostUsedWeightForExercise(exerciseWeightUsage, ex) ?: rec?.maxWeightKg
-                                                if (refW != null && refW > 0.0) "Réf. ${formatWeightNumber(refW)} kg" else null
-                                            },
-                                            onSelect = { ex ->
-                                                selectedExercise = ex
-                                                applyExerciseDefaults(ex)
-                                                persistCurrentState()
-                                            },
-                                            onDismiss = { exerciseMenuOpen = false }
-                                        )
-                                    }
+                                    if (exerciseMenuOpen) FullscreenPickerDialog("Exercice • $selectedMuscle", muscleExercises, selectedExercise, palette, { ex -> selectedExercise = ex; applyExerciseDefaults(ex); persistCurrentState() }, { exerciseMenuOpen = false }, { ex -> val rec = exerciseRecords[ex]; val refW = getMostUsedWeightForExercise(exerciseWeightUsage, ex) ?: rec?.maxWeightKg; if (refW != null && refW > 0.0) "Réf. ${formatWeightNumber(refW)} kg" else null })
                                     val currentWeightDouble = weightText.replace(",", ".").toDoubleOrNull() ?: 0.0
-                                    val dynamicWeightOptions = remember(currentWeightDouble) {
-                                        val set = weightOptions.toMutableSet()
-                                        if (currentWeightDouble >= 0.0) set.add(formatWeightNumber(currentWeightDouble))
-                                        set.toList().sortedBy { it.toDoubleOrNull() ?: 0.0 }
-                                    }
+                                    val dynamicWeightOptions = remember(currentWeightDouble) { weightOptions.toMutableSet().apply { if (currentWeightDouble >= 0.0) add(formatWeightNumber(currentWeightDouble)) }.toList().sortedBy { it.toDoubleOrNull() ?: 0.0 } }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         WheelPickerBox(if (isGainageExercise(selectedExercise)) "Timing (s)" else "Répétitions", repsText, if (isGainageExercise(selectedExercise)) plankDurationOptions else repOptions, { repsText = it }, palette.innerSurface, Modifier.weight(1f))
                                         WheelPickerBox("Poids (kg)", weightText, dynamicWeightOptions, { weightText = it }, palette.innerSurface, Modifier.weight(1.35f)) {
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = GoldPill,
-                                                border = BorderStroke(2.5.dp, InkBlack),
-                                                modifier = Modifier.size(width = 78.dp, height = 140.dp).clickable {
-                                                    playChoiceClick(view)
-                                                    val next = (currentWeightDouble + 2.5).coerceAtMost(300.0)
-                                                    weightText = formatWeightNumber(next)
-                                                    persistCurrentState()
-                                                }
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                                    Text(
-                                                        text = "+\n2,5 kg",
-                                                        style = TextStyle(
-                                                            fontFamily = VaselineFontFamily,
-                                                            fontWeight = FontWeight.Black,
-                                                            fontSize = 23.sp,
-                                                            lineHeight = 25.sp,
-                                                            color = InkBlack,
-                                                            textAlign = TextAlign.Center
-                                                        )
-                                                    )
-                                                }
+                                            Surface(shape = RoundedCornerShape(14.dp), color = GoldPill, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.size(width = 78.dp, height = 140.dp).clickable { playChoiceClick(view); weightText = formatWeightNumber((currentWeightDouble + 2.5).coerceAtMost(300.0)); persistCurrentState() }) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) { Text("+\n2,5 kg", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 23.sp, lineHeight = 25.sp, color = InkBlack, textAlign = TextAlign.Center)) }
                                             }
                                         }
                                     }
@@ -1514,10 +1120,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                             sets.add(SetEntry(selectedMuscle, selectedExercise, reps, w, null, currentShortTimeString(), now))
                                             exerciseRecords = updateExerciseRecord(context, exerciseRecords, selectedExercise, reps, w, now)
                                             exerciseWeightUsage = updateExerciseWeightUsage(context, exerciseWeightUsage, selectedExercise, w)
-                                            if (workoutMode != WorkoutMode.FREE) {
-                                                setsDoneOnStep += 1
-                                                if (setsDoneOnStep >= targetSetsForStep) advanceProgramStep()
-                                            }
+                                            if (workoutMode != WorkoutMode.FREE) { setsDoneOnStep += 1; if (setsDoneOnStep >= targetSetsForStep) advanceProgramStep() }
                                             pauseStartMillis = now; elapsedPauseSec = 0; pauseRunning = true; playGongSound(GongCue.END_SET)
                                             persistCurrentState(); WorkoutForegroundService.startOrUpdate(context, sets.size, sets.sumOf { it.reps * it.weightKg }); TodaySessionsWidgetUpdater.refresh(context)
                                         }
@@ -1548,21 +1151,11 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
 @Composable
 private fun RecordsScreen(palette: AppPalette, records: Map<String, ExerciseMaxRecord>, weightUsage: Map<String, Map<String, Int>>, onSave: (String, String, Double, Double, Int) -> Unit, onSelect: (String, String) -> Unit, onBack: () -> Unit) {
     val view = LocalView.current; var filter by remember { mutableStateOf("Utilisés") }
-    val entries = remember(filter, records) {
-        when (filter) {
-            "Utilisés" -> records.filterValues { it.usedCount > 0 || it.maxWeightKg > 0.0 }.keys.map { (muscleByExercise[it] ?: "Exercice") to it }
-            "Tous" -> exercisesByMuscle.flatMap { (m, l) -> l.map { m to it } }
-            else -> exercisesByMuscle[filter].orEmpty().map { filter to it }
-        }
-    }
+    val entries = remember(filter, records) { when (filter) { "Utilisés" -> records.filterValues { it.usedCount > 0 || it.maxWeightKg > 0.0 }.keys.map { (muscleByExercise[it] ?: "Exercice") to it }; "Tous" -> exercisesByMuscle.flatMap { (m, l) -> l.map { m to it } }; else -> exercisesByMuscle[filter].orEmpty().map { filter to it } } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Références & Records", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf("Utilisés", "Tous") + muscles).forEach { f ->
-                Surface(shape = RoundedCornerShape(999.dp), color = if (filter == f) GoldPill else CreamSurface, border = BorderStroke(1.5.dp, InkBlack), modifier = Modifier.clickable { playChoiceClick(view); filter = f }) {
-                    Text(f, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = InkBlack), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
-                }
-            }
+            (listOf("Utilisés", "Tous") + muscles).forEach { f -> Surface(shape = RoundedCornerShape(999.dp), color = if (filter == f) GoldPill else CreamSurface, border = BorderStroke(1.5.dp, InkBlack), modifier = Modifier.clickable { playChoiceClick(view); filter = f }) { Text(f, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = InkBlack), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) } }
         }
         entries.forEach { (m, ex) ->
             val rec = records[ex]; val refW = getMostUsedWeightForExercise(weightUsage, ex) ?: rec?.maxWeightKg ?: 0.0
@@ -1579,77 +1172,27 @@ private fun RecordsScreen(palette: AppPalette, records: Map<String, ExerciseMaxR
 
 @Composable
 private fun HomeAbsProgramScreen(palette: AppPalette, onLog: (String, Int, Double, Int, Int, Long) -> Unit, onBack: () -> Unit) {
-    val view = LocalView.current
-    val totalRounds = 3
-    var roundIndex by remember { mutableIntStateOf(1) }
-    var idx by remember { mutableIntStateOf(0) }
+    val view = LocalView.current; val totalRounds = 3; var roundIndex by remember { mutableIntStateOf(1) }; var idx by remember { mutableIntStateOf(0) }
     val ex = homeAbsProgram[idx % homeAbsProgram.size]
-
-    var target by remember(idx) { mutableIntStateOf(ex.defaultTarget) }
-    var weightKg by remember(idx) { mutableDoubleStateOf(ex.defaultWeightKg) }
-    var restSec by remember(idx) { mutableIntStateOf(ex.restAfterSec) }
-
-    var phase by remember { mutableStateOf("IDLE") }
-    var workElapsedSec by remember { mutableIntStateOf(0) }
-    var restRemainingSec by remember { mutableIntStateOf(0) }
-    var totalWorkSec by remember { mutableIntStateOf(0) }
-    var totalRestSec by remember { mutableIntStateOf(0) }
-    var completedSets by remember { mutableIntStateOf(0) }
-    var circuitStartMillis by remember { mutableStateOf<Long?>(null) }
-    var circuitEndMillis by remember { mutableStateOf<Long?>(null) }
-    var nowTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    fun startWork() {
-        if (circuitStartMillis == null) circuitStartMillis = System.currentTimeMillis()
-        circuitEndMillis = null; workElapsedSec = 0; phase = "WORK"; playGongSound(GongCue.START_SET)
-    }
-
+    var target by remember(idx) { mutableIntStateOf(ex.defaultTarget) }; var weightKg by remember(idx) { mutableDoubleStateOf(ex.defaultWeightKg) }; var restSec by remember(idx) { mutableIntStateOf(ex.restAfterSec) }
+    var phase by remember { mutableStateOf("IDLE") }; var workElapsedSec by remember { mutableIntStateOf(0) }; var restRemainingSec by remember { mutableIntStateOf(0) }
+    var totalWorkSec by remember { mutableIntStateOf(0) }; var totalRestSec by remember { mutableIntStateOf(0) }; var completedSets by remember { mutableIntStateOf(0) }
+    var circuitStartMillis by remember { mutableStateOf<Long?>(null) }; var circuitEndMillis by remember { mutableStateOf<Long?>(null) }; var nowTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    fun startWork() { if (circuitStartMillis == null) circuitStartMillis = System.currentTimeMillis(); circuitEndMillis = null; workElapsedSec = 0; phase = "WORK"; playGongSound(GongCue.START_SET) }
     fun validateSet(isBonus: Boolean = false) {
-        val now = System.currentTimeMillis()
-        val loggedTarget = if (ex.isTimedSeconds && !isBonus) workElapsedSec.coerceAtLeast(1) else target
-        val loggedWork = if (ex.isTimedSeconds && !isBonus) workElapsedSec.coerceAtLeast(1) else workElapsedSec.coerceAtLeast(0)
-        playGongSound(GongCue.END_SET); onLog(ex.name, loggedTarget, weightKg, restSec, loggedWork, now); completedSets += 1
-        if (isBonus) return
+        val now = System.currentTimeMillis(); val loggedTarget = if (ex.isTimedSeconds && !isBonus) workElapsedSec.coerceAtLeast(1) else target; val loggedWork = if (ex.isTimedSeconds && !isBonus) workElapsedSec.coerceAtLeast(1) else workElapsedSec.coerceAtLeast(0)
+        playGongSound(GongCue.END_SET); onLog(ex.name, loggedTarget, weightKg, restSec, loggedWork, now); completedSets += 1; if (isBonus) return
         val isLast = roundIndex >= totalRounds && (idx + 1) >= homeAbsProgram.size
-        if (isLast) { phase = "DONE"; circuitEndMillis = now }
-        else if (restSec > 0) { restRemainingSec = restSec; phase = "REST" }
-        else { if (idx + 1 < homeAbsProgram.size) idx += 1 else { roundIndex += 1; idx = 0 }; startWork() }
+        if (isLast) { phase = "DONE"; circuitEndMillis = now } else if (restSec > 0) { restRemainingSec = restSec; phase = "REST" } else { if (idx + 1 < homeAbsProgram.size) idx += 1 else { roundIndex += 1; idx = 0 }; startWork() }
     }
-
-    LaunchedEffect(phase, circuitStartMillis) {
-        while (phase == "WORK" || phase == "REST") { nowTickMillis = System.currentTimeMillis(); delay(500L) }
-        nowTickMillis = System.currentTimeMillis()
-    }
-    LaunchedEffect(phase, ex.isTimedSeconds, target) {
-        if (phase != "WORK") return@LaunchedEffect
-        while (phase == "WORK") {
-            delay(1000L); workElapsedSec += 1; totalWorkSec += 1
-            if (ex.isTimedSeconds) {
-                val rem = target - workElapsedSec
-                if (rem in 1..5) playGongSound(GongCue.COUNTDOWN_BEEP)
-                if (workElapsedSec >= target) { playGongSound(GongCue.PLANK_DONE); validateSet(false) }
-            }
-        }
-    }
-    LaunchedEffect(phase) {
-        if (phase != "REST") return@LaunchedEffect
-        while (phase == "REST" && restRemainingSec > 0) { delay(1000L); restRemainingSec -= 1; totalRestSec += 1; if (restRemainingSec in 1..5) playGongSound(GongCue.COUNTDOWN_BEEP) }
-        if (phase == "REST") { if (idx + 1 < homeAbsProgram.size) idx += 1 else { roundIndex += 1; idx = 0 }; startWork() }
-    }
-
-    val totalElapsedSec = remember(circuitStartMillis, circuitEndMillis, phase, nowTickMillis) {
-        val s = circuitStartMillis ?: return@remember 0; val e = circuitEndMillis ?: nowTickMillis; ((e - s) / 1000L).toInt().coerceAtLeast(0)
-    }
+    LaunchedEffect(phase, circuitStartMillis) { while (phase == "WORK" || phase == "REST") { nowTickMillis = System.currentTimeMillis(); delay(500L) }; nowTickMillis = System.currentTimeMillis() }
+    LaunchedEffect(phase, ex.isTimedSeconds, target) { if (phase != "WORK") return@LaunchedEffect; while (phase == "WORK") { delay(1000L); workElapsedSec += 1; totalWorkSec += 1; if (ex.isTimedSeconds) { val rem = target - workElapsedSec; if (rem in 1..5) playGongSound(GongCue.COUNTDOWN_BEEP); if (workElapsedSec >= target) { playGongSound(GongCue.PLANK_DONE); validateSet(false) } } } }
+    LaunchedEffect(phase) { if (phase != "REST") return@LaunchedEffect; while (phase == "REST" && restRemainingSec > 0) { delay(1000L); restRemainingSec -= 1; totalRestSec += 1; if (restRemainingSec in 1..5) playGongSound(GongCue.COUNTDOWN_BEEP) }; if (phase == "REST") { if (idx + 1 < homeAbsProgram.size) idx += 1 else { roundIndex += 1; idx = 0 }; startWork() } }
+    val totalElapsedSec = remember(circuitStartMillis, circuitEndMillis, phase, nowTickMillis) { val s = circuitStartMillis ?: return@remember 0; val e = circuitEndMillis ?: nowTickMillis; ((e - s) / 1000L).toInt().coerceAtLeast(0) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Programme abdos maison", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(homeAbsProgram) { i, item ->
-                Surface(shape = RoundedCornerShape(999.dp), color = if (i == idx) GoldPill else CreamSurface, border = BorderStroke(1.5.dp, InkBlack), modifier = Modifier.clickable { playChoiceClick(view); phase = "IDLE"; idx = i }) {
-                    Text("${i + 1}. ${item.name}", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = InkBlack), maxLines = 1, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                }
-            }
-        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { itemsIndexed(homeAbsProgram) { i, item -> Surface(shape = RoundedCornerShape(999.dp), color = if (i == idx) GoldPill else CreamSurface, border = BorderStroke(1.5.dp, InkBlack), modifier = Modifier.clickable { playChoiceClick(view); phase = "IDLE"; idx = i }) { Text("${i + 1}. ${item.name}", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = InkBlack), maxLines = 1, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) } } }
         Surface(shape = RoundedCornerShape(18.dp), color = palette.cardSurface, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(ex.name, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 22.sp, color = WhiteText))
@@ -1661,27 +1204,9 @@ private fun HomeAbsProgramScreen(palette: AppPalette, onLog: (String, Int, Doubl
                         Text(if (phase == "REST") formatSeconds(restRemainingSec) else formatSeconds(workElapsedSec), style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 34.sp, color = if (phase == "REST") ActionRed else InkBlack))
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf(-5, -1, 1, 5, 10).forEach { d ->
-                        Surface(shape = RoundedCornerShape(10.dp), color = if (d >= 5) GoldPill else CreamSurface, border = BorderStroke(1.5.dp, InkBlack), modifier = Modifier.weight(1f).height(42.dp).clickable { playChoiceClick(view); target = (target + d).coerceIn(if (ex.isTimedSeconds) 10 else 1, 300) }) {
-                            Box(contentAlignment = Alignment.Center) { Text(if (d > 0) "+$d" else "$d", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = InkBlack)) }
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf(-10, -5, 5, 10, 15).forEach { d ->
-                        Surface(shape = RoundedCornerShape(10.dp), color = if (d > 0) GoldPill else CreamSurface, border = BorderStroke(1.5.dp, InkBlack), modifier = Modifier.weight(1f).height(40.dp).clickable { playChoiceClick(view); restSec = (restSec + d).coerceIn(0, 300); if (phase == "REST") restRemainingSec = restSec }) {
-                            Box(contentAlignment = Alignment.Center) { Text(if (d > 0) "+${d}s" else "${d}s", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 15.sp, color = InkBlack)) }
-                        }
-                    }
-                }
-                if (!ex.isTimedSeconds) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        VaselineButton("-2,5 kg", { playChoiceClick(view); weightKg = (weightKg - 2.5).coerceAtLeast(0.0) }, Modifier.weight(1f), fontSize = 16)
-                        Text("Charge : ${formatWeightNumber(weightKg)} kg", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 15.sp, color = WhiteText))
-                        VaselineButton("+2,5 kg", { playChoiceClick(view); weightKg = (weightKg + 2.5).coerceAtMost(150.0) }, Modifier.weight(1f), fontSize = 16)
-                    }
-                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { listOf(-5, -1, 1, 5, 10).forEach { d -> Surface(shape = RoundedCornerShape(10.dp), color = if (d >= 5) GoldPill else CreamSurface, border = BorderStroke(1.5.dp, InkBlack), modifier = Modifier.weight(1f).height(42.dp).clickable { playChoiceClick(view); target = (target + d).coerceIn(if (ex.isTimedSeconds) 10 else 1, 300) }) { Box(contentAlignment = Alignment.Center) { Text(if (d > 0) "+$d" else "$d", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = InkBlack)) } } } }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { listOf(-10, -5, 5, 10, 15).forEach { d -> Surface(shape = RoundedCornerShape(10.dp), color = if (d > 0) GoldPill else CreamSurface, border = BorderStroke(1.5.dp, InkBlack), modifier = Modifier.weight(1f).height(40.dp).clickable { playChoiceClick(view); restSec = (restSec + d).coerceIn(0, 300); if (phase == "REST") restRemainingSec = restSec }) { Box(contentAlignment = Alignment.Center) { Text(if (d > 0) "+${d}s" else "${d}s", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 15.sp, color = InkBlack)) } } } }
+                if (!ex.isTimedSeconds) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { VaselineButton("-2,5 kg", { playChoiceClick(view); weightKg = (weightKg - 2.5).coerceAtLeast(0.0) }, Modifier.weight(1f), fontSize = 16); Text("Charge : ${formatWeightNumber(weightKg)} kg", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 15.sp, color = WhiteText)); VaselineButton("+2,5 kg", { playChoiceClick(view); weightKg = (weightKg + 2.5).coerceAtMost(150.0) }, Modifier.weight(1f), fontSize = 16) }
                 when (phase) {
                     "WORK" -> VaselineButton("Valider série → Repos (${restSec}s)", { validateSet(false) }, Modifier.fillMaxWidth().height(56.dp), ActionRed, WhiteText)
                     "REST" -> VaselineButton("Passer le repos & démarrer", { if (idx + 1 < homeAbsProgram.size) idx += 1 else { roundIndex += 1; idx = 0 }; startWork() }, Modifier.fillMaxWidth().height(56.dp), GoldPill, InkBlack)
@@ -1707,47 +1232,25 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
     val context = LocalContext.current; val view = LocalView.current; val scope = rememberCoroutineScope(); val density = LocalDensity.current
     var firstName by remember { mutableStateOf(currentProfile.firstName) }; var gym by remember { mutableStateOf(currentGymName) }; var loc by remember { mutableStateOf(currentDiplomaLocation) }
     var weight by remember { mutableStateOf(formatWeightNumber(currentProfile.weightKg)) }; var height by remember { mutableStateOf(formatWeightNumber(currentProfile.heightCm)) }; var age by remember { mutableStateOf(currentProfile.ageYears.toString()) }; var isMale by remember { mutableStateOf(currentProfile.isMale) }
-    var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
-    var privateRecipientId by remember { mutableStateOf(currentPrivateRecipientId) }
+    var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }; var privateRecipientId by remember { mutableStateOf(currentPrivateRecipientId) }
     val directoryMembers by remember(directoryRepository, myChatSenderId) { directoryRepository.observeMembers(excludeSenderId = myChatSenderId) }.collectAsState(initial = emptyList())
-    val uniqueMembers = remember(directoryMembers, myChatSenderId) {
-        directoryMembers.filter { it.senderId != myChatSenderId }.distinctBy { it.senderId }
-    }
-    var suggestions by remember { mutableStateOf<List<GymSearchSuggestion>>(emptyList()) }
-    var cropSrc by remember { mutableStateOf<Bitmap?>(null) }
+    val uniqueMembers = remember(directoryMembers, myChatSenderId) { directoryMembers.filter { it.senderId != myChatSenderId }.distinctBy { it.senderId } }
+    var suggestions by remember { mutableStateOf<List<GymSearchSuggestion>>(emptyList()) }; var cropSrc by remember { mutableStateOf<Bitmap?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { loadCorrectedBitmapFromUri(context, it)?.let { b -> cropSrc = b } } }
     val style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkBlack)
 
     cropSrc?.let { src ->
-        var zoom by remember(src) { mutableFloatStateOf(1f) }
-        var rotationDeg by remember(src) { mutableFloatStateOf(0f) }
-        var pan by remember(src) { mutableStateOf(Offset.Zero) }
-        var outputSizePx by remember(src) { mutableIntStateOf(512) }
-        var boxPx by remember(src) { mutableFloatStateOf(280f) }
+        var zoom by remember(src) { mutableFloatStateOf(1f) }; var rotationDeg by remember(src) { mutableFloatStateOf(0f) }; var pan by remember(src) { mutableStateOf(Offset.Zero) }; var outputSizePx by remember(src) { mutableIntStateOf(512) }; var boxPx by remember(src) { mutableFloatStateOf(280f) }
         val imageBitmap = remember(src) { src.asImageBitmap() }
-
         Dialog(onDismissRequest = { cropSrc = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(color = CreamSurface, shape = RoundedCornerShape(22.dp), border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                 Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Cadrage & rotation (1:1)", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 22.sp, color = InkBlack))
                     BoxWithConstraints(modifier = Modifier.size(280.dp).clip(RoundedCornerShape(16.dp)).background(InkBlack).border(2.5.dp, GoldPill, RoundedCornerShape(16.dp))) {
-                        val currentBoxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                        LaunchedEffect(currentBoxPx) { boxPx = currentBoxPx }
-                        Box(
-                            modifier = Modifier.fillMaxSize().pointerInput(src) {
-                                detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 6f); pan += p }
-                            },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                bitmap = imageBitmap,
-                                contentDescription = "Aperçu avatar",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = rotationDeg; scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }
-                            )
-                            ComposeCanvas(modifier = Modifier.fillMaxSize()) {
-                                drawCircle(color = Color.White.copy(alpha = 0.75f), radius = size.minDimension * 0.46f, style = Stroke(width = 3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)))
-                            }
+                        val currentBoxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f); LaunchedEffect(currentBoxPx) { boxPx = currentBoxPx }
+                        Box(Modifier.fillMaxSize().pointerInput(src) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 6f); pan += p } }, contentAlignment = Alignment.Center) {
+                            Image(bitmap = imageBitmap, contentDescription = "Aperçu avatar", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = rotationDeg; scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
+                            ComposeCanvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(0.75f), size.minDimension * 0.46f, style = Stroke(3f, PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f))) }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1756,20 +1259,12 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                         VaselineButton("Centrer", { playChoiceClick(view); zoom = 1f; pan = Offset.Zero; rotationDeg = 0f }, Modifier.weight(1f), palette.innerSurface, WhiteText, 15)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf(512 to "512 px", 768 to "768 px").forEach { (px, label) ->
-                            FilterChip(selected = outputSizePx == px, onClick = { playChoiceClick(view); outputSizePx = px }, label = { Text(label, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkBlack)) })
-                        }
+                        listOf(512 to "512 px", 768 to "768 px").forEach { (px, label) -> FilterChip(outputSizePx == px, { playChoiceClick(view); outputSizePx = px }, { Text(label, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkBlack)) }) }
                         Text("${String.format(Locale.FRANCE, "%.1f", zoom)}×", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = InkBlack))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         VaselineButton("Annuler", { playChoiceClick(view); cropSrc = null }, Modifier.weight(1f), CreamSurface, InkBlack, 18)
-                        VaselineButton("Valider", {
-                            playChoiceClick(view)
-                            val saved = saveCroppedAvatarBitmap(context, src, rotationDeg, zoom, pan, boxPx, outputSizePx)
-                            if (saved != null) { avatarPath = saved; Toast.makeText(context, "Avatar enregistré ($outputSizePx px)", Toast.LENGTH_SHORT).show() }
-                            else Toast.makeText(context, "Erreur recadrage avatar", Toast.LENGTH_SHORT).show()
-                            cropSrc = null
-                        }, Modifier.weight(1f), GoldPill, InkBlack, 18)
+                        VaselineButton("Valider", { playChoiceClick(view); val saved = saveCroppedAvatarBitmap(context, src, rotationDeg, zoom, pan, boxPx, outputSizePx); if (saved != null) { avatarPath = saved; Toast.makeText(context, "Avatar enregistré ($outputSizePx px)", Toast.LENGTH_SHORT).show() } else Toast.makeText(context, "Erreur recadrage avatar", Toast.LENGTH_SHORT).show(); cropSrc = null }, Modifier.weight(1f), GoldPill, InkBlack, 18)
                     }
                 }
             }
@@ -1784,55 +1279,26 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                 OutlinedTextField(firstName, { firstName = it }, label = { Text("Prénom", style = style) }, textStyle = style, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(gym, { gym = it }, label = { Text("Salle préférée", style = style) }, textStyle = style, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(loc, { loc = it }, label = { Text("Lieu du diplôme", style = style) }, textStyle = style, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VaselineButton("Rechercher", { scope.launch { suggestions = searchGymsByQuery(context, gym).suggestions } }, Modifier.weight(1f), fontSize = 15)
-                    VaselineButton("25 km", { scope.launch { suggestions = searchGymsAroundMe(context).suggestions } }, Modifier.weight(1f), fontSize = 15)
-                    VaselineButton("Maps", { openMapsSearchForGym(context, gym) }, Modifier.weight(1f), fontSize = 15)
-                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { VaselineButton("Rechercher", { scope.launch { suggestions = searchGymsByQuery(context, gym).suggestions } }, Modifier.weight(1f), fontSize = 15); VaselineButton("25 km", { scope.launch { suggestions = searchGymsAroundMe(context).suggestions } }, Modifier.weight(1f), fontSize = 15); VaselineButton("Maps", { openMapsSearchForGym(context, gym) }, Modifier.weight(1f), fontSize = 15) }
                 suggestions.forEach { s -> Surface(color = CreamSurface, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().clickable { playChoiceClick(view); gym = s.title; loc = s.title }) { Text("${s.title} • ${s.subtitle}", style = style, modifier = Modifier.padding(10.dp)) } }
                 OutlinedTextField(weight, { weight = it }, label = { Text("Poids (kg)", style = style) }, textStyle = style, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(height, { height = it }, label = { Text("Taille (cm)", style = style) }, textStyle = style, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(age, { age = it }, label = { Text("Âge", style = style) }, textStyle = style, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(isMale, { playChoiceClick(view); isMale = true }, { Text("Homme", style = style) }, modifier = Modifier.weight(1f))
-                    FilterChip(!isMale, { playChoiceClick(view); isMale = false }, { Text("Femme", style = style) }, modifier = Modifier.weight(1f))
-                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilterChip(isMale, { playChoiceClick(view); isMale = true }, { Text("Homme", style = style) }, modifier = Modifier.weight(1f)); FilterChip(!isMale, { playChoiceClick(view); isMale = false }, { Text("Femme", style = style) }, modifier = Modifier.weight(1f)) }
                 Text("Destinataire tchat privé (bilan auto)", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 16.sp, color = WhiteText))
-                uniqueMembers.forEach { m ->
-                    val sel = privateRecipientId == m.senderId
-                    Surface(color = if (sel) GoldPill else CreamSurface, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().clickable { playChoiceClick(view); privateRecipientId = m.senderId }) {
-                        Text("${m.displayName} (${m.senderId.take(8)})", style = style, modifier = Modifier.padding(10.dp))
-                    }
-                }
+                uniqueMembers.forEach { m -> Surface(color = if (privateRecipientId == m.senderId) GoldPill else CreamSurface, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().clickable { playChoiceClick(view); privateRecipientId = m.senderId }) { Text("${m.displayName} (${m.senderId.take(8)})", style = style, modifier = Modifier.padding(10.dp)) } }
                 OutlinedTextField(privateRecipientId, { privateRecipientId = it.trim() }, label = { Text("ID destinataire privé", style = style) }, textStyle = style, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("Mon ID tchat : $myChatSenderId", style = TextStyle(fontFamily = VaselineFontFamily, fontSize = 13.sp, color = CreamSurface))
             }
         }
-        VaselineButton(
-            "Enregistrer",
-            {
-                playChoiceClick(view)
-                val updated = buildUpdatedUserProfile(
-                    base = currentProfile,
-                    firstName = firstName.trim(),
-                    weightKg = weight.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg,
-                    heightCm = height.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm,
-                    ageYears = age.toIntOrNull() ?: currentProfile.ageYears,
-                    isMale = isMale,
-                    avatarPath = avatarPath
-                )
-                onSave(updated, gym.trim(), loc.trim(), privateRecipientId)
-            },
-            Modifier.fillMaxWidth()
-        )
+        VaselineButton("Enregistrer", { playChoiceClick(view); onSave(buildUpdatedUserProfile(currentProfile, firstName.trim(), weight.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg, height.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm, age.toIntOrNull() ?: currentProfile.ageYears, isMale, avatarPath), gym.trim(), loc.trim(), privateRecipientId) }, Modifier.fillMaxWidth())
         VaselineButton("Retour", { playChoiceClick(view); onBack() }, Modifier.fillMaxWidth(), CreamSurface, InkBlack)
     }
 }
 
 @Composable
 private fun SummaryScreen(profile: UserProfile, profileConfigured: Boolean, palette: AppPalette, onOpenProfile: () -> Unit, sessionName: String, onSessionNameChange: (String) -> Unit, sessionDateStr: String, startTime: String?, endTime: String?, sets: List<SetEntry>, totalVolumeKg: Double, estimatedCalories: Int, totalTimeSec: Int, workTimeSec: Int, pauseTimeSec: Int, recipientEmail: String, onEmailChange: (String) -> Unit, onExportAndSendFit: () -> Unit, onExportForGarminAndOpen: () -> Unit, onOpenStoryShare: () -> Unit, onBackToWorkout: () -> Unit) {
-    val view = LocalView.current
-    val style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkBlack)
+    val view = LocalView.current; val style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkBlack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Compte rendu", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
         if (!profileConfigured) Surface(color = CreamSurface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { playChoiceClick(view); onOpenProfile() }) { Text("Compléter le profil pour affiner les calories →", style = style, modifier = Modifier.padding(12.dp)) }
@@ -1878,15 +1344,14 @@ private fun StoryShareScreen(profile: UserProfile, palette: AppPalette, blueThem
 
 @Composable
 private fun GuideScreen(palette: AppPalette, onBackToWorkout: () -> Unit) {
-    val view = LocalView.current
-    val style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkBlack)
+    val view = LocalView.current; val style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkBlack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Mode d'emploi", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
         Surface(shape = RoundedCornerShape(18.dp), color = CreamSurface, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("• Séance : démarre automatiquement à la première série ; bouton rond Stop pour clôturer.", style = style)
+                Text("• Séance : barre d'avatars en ligne pour ouvrir un tchat privé direct ; bouton rond Stop pour clôturer.", style = style)
                 Text("• Modes (Libre, Haut, Bas) : accessibles dans le menu latéral avec enchaînement guidé.", style = style)
-                Text("• Tchat privé : sélection du destinataire dans Profil, envoi auto du bilan + .FIT à la fin.", style = style)
+                Text("• Tchat privé : sélection du destinataire dans Profil ou par avatar, envoi auto du bilan + .FIT à la fin.", style = style)
                 Text("• Compte rendu : bilan et exports .FIT agrandis.", style = style)
                 Text("• Story & Partage : diplôme, lieu, aperçu et partage d'image.", style = style)
             }
