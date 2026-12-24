@@ -836,7 +836,7 @@ private fun FullscreenPickerDialog(
     palette: AppPalette,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
-    subtitleForItem: ((String) -> String)? = null
+    subtitleForItem: ((String) -> String?)? = null
 ) {
     val view = LocalView.current
     Dialog(
