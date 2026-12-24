@@ -1213,9 +1213,41 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                     else -> {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.dp, InkBlack), modifier = Modifier.height(44.dp).clickable { playChoiceClick(view); scope.launch { drawerState.open() } }) {
-                                    Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) { Text("Menu", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 20.sp, color = InkBlack)) }
-                                }
+                                val avatarBmp = remember(profile.avatarPath) {
+    profile.avatarPath?.takeIf { it.isNotBlank() }?.let { p ->
+        runCatching { BitmapFactory.decodeFile(p)?.asImageBitmap() }.getOrNull()
+    }
+}
+Surface(
+    shape = CircleShape,
+    color = CreamSurface,
+    border = BorderStroke(2.dp, InkBlack),
+    modifier = Modifier
+        .size(48.dp)
+        .clickable { playChoiceClick(view); currentScreen = "profile" }
+) {
+    if (avatarBmp != null) {
+        Image(
+            bitmap = avatarBmp,
+            contentDescription = "Profil",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    } else {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = profile.firstName.take(2).ifBlank { "PR" }.uppercase(Locale.FRANCE),
+                style = TextStyle(
+                    fontFamily = VaselineFontFamily,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp,
+                    color = InkBlack
+                )
+            )
+        }
+    }
+}
+
                                 Text("Muscu Tracker", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
                                 Surface(shape = RoundedCornerShape(12.dp), color = CreamSurface, border = BorderStroke(1.5.dp, InkBlack)) {
                                     Column(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), horizontalAlignment = Alignment.End) {
