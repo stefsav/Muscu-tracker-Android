@@ -371,7 +371,7 @@ private val homeAbsProgram = listOf(
 private val muscles = exercisesByMuscle.keys.toList()
 private val repOptions = (1..30).map { it.toString() }
 private val plankDurationOptions = listOf("15", "20", "30", "45", "60", "75", "90", "120")
-private val weightOptions = (0..100 step 5).map { it.toString() }
+private val weightOptions = (0..150 step 5).map { it.toString() }
 
 private fun isGainageExercise(exercise: String): Boolean = exercise.trim().equals("Gainage", ignoreCase = true)
 private fun formatMetricLabel(exercise: String, value: Int): String = if (isGainageExercise(exercise)) "${value}s" else "$value rép."
@@ -839,19 +839,40 @@ private fun WheelPickerBox(
     trailingButton: (@Composable () -> Unit)? = null
 ) {
     val view = LocalView.current
-    val initialIndex = options.indexOfFirst { it.equals(value, ignoreCase = true) }.coerceAtLeast(0)
+    val scope = rememberCoroutineScope()
+    val initialIndex = options.indexOfFirst {
+        (it.toDoubleOrNull() ?: -999.0) == (value.toDoubleOrNull() ?: -999.0)
+    }.coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val fling = rememberSnapFlingBehavior(lazyListState = listState)
+    var userScrolledWheel by remember { mutableStateOf(false) }
+
     LaunchedEffect(value, options) {
-        val idx = options.indexOfFirst { it.equals(value, ignoreCase = true) }
-        if (idx >= 0 && listState.firstVisibleItemIndex != idx) listState.scrollToItem(idx)
-    }
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (!listState.isScrollInProgress) {
-            val chosen = options[(listState.firstVisibleItemIndex + 1).coerceIn(0, options.lastIndex)]
-            if (chosen != value) { playChoiceClick(view); onSelect(chosen) }
+        val targetDouble = value.toDoubleOrNull()
+        val idx = if (targetDouble != null) {
+            options.indexOfFirst { (it.toDoubleOrNull() ?: -999.0) == targetDouble }
+        } else {
+            options.indexOfFirst { it.equals(value, ignoreCase = true) }
+        }
+        if (idx >= 0 && !listState.isScrollInProgress && listState.firstVisibleItemIndex != idx) {
+            scope.launch { listState.scrollToItem(idx) }
         }
     }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            userScrolledWheel = true
+        } else if (userScrolledWheel) {
+            userScrolledWheel = false
+            val centerIdx = (listState.firstVisibleItemIndex + 1).coerceIn(0, options.lastIndex)
+            val chosen = options[centerIdx]
+            if (chosen != value) {
+                playChoiceClick(view)
+                onSelect(chosen)
+            }
+        }
+    }
+
     Surface(modifier = modifier, shape = RoundedCornerShape(18.dp), color = CreamSurface, border = BorderStroke(2.dp, InkBlack)) {
         Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 18.sp, color = InkBlack))
@@ -859,14 +880,21 @@ private fun WheelPickerBox(
                 Box(Modifier.weight(1f).height(140.dp).clip(RoundedCornerShape(14.dp)).background(innerColor).border(2.5.dp, GoldPill, RoundedCornerShape(14.dp))) {
                     LazyColumn(state = listState, flingBehavior = fling, contentPadding = PaddingValues(vertical = 46.dp), modifier = Modifier.fillMaxSize()) {
                         itemsIndexed(options) { idx, opt ->
-                            val sel = opt.equals(value, true) || (value.isBlank() && idx == 0)
-                            Box(Modifier.fillMaxWidth().height(48.dp).clickable { playChoiceClick(view); onSelect(opt) }, contentAlignment = Alignment.Center) {
+                            val valueDouble = value.toDoubleOrNull()
+                            val optDouble = opt.toDoubleOrNull()
+                            val sel = (valueDouble != null && optDouble != null && valueDouble == optDouble) ||
+                                opt.equals(value, true) || (value.isBlank() && idx == 0)
+                            Box(Modifier.fillMaxWidth().height(48.dp).clickable {
+                                playChoiceClick(view)
+                                userScrolledWheel = false
+                                onSelect(opt)
+                            }, contentAlignment = Alignment.Center) {
                                 Text(
                                     text = opt,
                                     style = TextStyle(
                                         fontFamily = VaselineFontFamily,
                                         fontWeight = FontWeight.Black,
-                                        fontSize = if (sel) 40.sp else 26.sp,
+                                        fontSize = if (sel) 38.sp else 25.sp,
                                         color = if (sel) GoldPill else WhiteText.copy(0.55f)
                                     )
                                 )
@@ -1239,11 +1267,39 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                             muscleExercises.forEach { ex -> DropdownMenuItem(text = { Text(ex, style = drawerTextStyle.copy(fontSize = 20.sp)) }, onClick = { selectedExercise = ex; applyExerciseDefaults(ex); exerciseMenuOpen = false }) }
                                         }
                                     }
+                                    val currentWeightDouble = weightText.replace(",", ".").toDoubleOrNull() ?: 0.0
+                                    val dynamicWeightOptions = remember(currentWeightDouble) {
+                                        val set = weightOptions.toMutableSet()
+                                        if (currentWeightDouble >= 0.0) set.add(formatWeightNumber(currentWeightDouble))
+                                        set.toList().sortedBy { it.toDoubleOrNull() ?: 0.0 }
+                                    }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         WheelPickerBox(if (isGainageExercise(selectedExercise)) "Timing (s)" else "Répétitions", repsText, if (isGainageExercise(selectedExercise)) plankDurationOptions else repOptions, { repsText = it }, palette.innerSurface, Modifier.weight(1f))
-                                        WheelPickerBox("Poids (kg)", weightText, weightOptions, { weightText = it }, palette.innerSurface, Modifier.weight(1.3f)) {
-                                            Surface(shape = RoundedCornerShape(14.dp), color = GoldPill, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.size(64.dp, 140.dp).clickable { playChoiceClick(view); weightText = formatWeightNumber((weightText.replace(",", ".").toDoubleOrNull() ?: 0.0) + 2.5) }) {
-                                                Box(contentAlignment = Alignment.Center) { Text("+", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 38.sp, color = InkBlack)) }
+                                        WheelPickerBox("Poids (kg)", weightText, dynamicWeightOptions, { weightText = it }, palette.innerSurface, Modifier.weight(1.35f)) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = GoldPill,
+                                                border = BorderStroke(2.5.dp, InkBlack),
+                                                modifier = Modifier.size(width = 78.dp, height = 140.dp).clickable {
+                                                    playChoiceClick(view)
+                                                    val next = (currentWeightDouble + 2.5).coerceAtMost(300.0)
+                                                    weightText = formatWeightNumber(next)
+                                                    persistCurrentState()
+                                                }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                                    Text(
+                                                        text = "+\n2,5 kg",
+                                                        style = TextStyle(
+                                                            fontFamily = VaselineFontFamily,
+                                                            fontWeight = FontWeight.Black,
+                                                            fontSize = 23.sp,
+                                                            lineHeight = 25.sp,
+                                                            color = InkBlack,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                    )
+                                                }
                                             }
                                         }
                                     }
