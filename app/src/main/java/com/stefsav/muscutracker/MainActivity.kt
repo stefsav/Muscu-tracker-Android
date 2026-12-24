@@ -1110,23 +1110,213 @@ private fun RecordsScreen(palette: AppPalette, records: Map<String, ExerciseMaxR
 }
 
 @Composable
-private fun HomeAbsProgramScreen(palette: AppPalette, onLog: (String, Int, Double, Int, Int, Long) -> Unit, onBack: () -> Unit) {
-    val view = LocalView.current; var idx by remember { mutableIntStateOf(0) }; val ex = homeAbsProgram[idx % homeAbsProgram.size]
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Programme abdos maison", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = WhiteText)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(homeAbsProgram) { i, item -> Surface(shape = RoundedCornerShape(999.dp), color = if (i == idx) GoldPill else CreamSurface, modifier = Modifier.clickable { playChoiceClick(view); idx = i }) { Text("${i + 1}. ${item.name}", color = InkBlack, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp, 7.dp)) } }
+private fun HomeAbsProgramScreen(
+    palette: AppPalette,
+    onLog: (String, Int, Double, Int, Int, Long) -> Unit,
+    onBack: () -> Unit
+) {
+    val view = LocalView.current
+    val totalRounds = 3
+    var roundIndex by remember { mutableIntStateOf(1) }
+    var idx by remember { mutableIntStateOf(0) }
+    val ex = homeAbsProgram[idx % homeAbsProgram.size]
+
+    var target by remember(idx) { mutableIntStateOf(ex.defaultTarget) }
+    var weightKg by remember(idx) { mutableDoubleStateOf(ex.defaultWeightKg) }
+    var restSec by remember(idx) { mutableIntStateOf(ex.restAfterSec) }
+
+    var phase by remember { mutableStateOf("IDLE") } // IDLE, WORK, REST, DONE
+    var workElapsedSec by remember { mutableIntStateOf(0) }
+    var restRemainingSec by remember { mutableIntStateOf(0) }
+    var totalWorkSec by remember { mutableIntStateOf(0) }
+    var totalRestSec by remember { mutableIntStateOf(0) }
+    var completedSets by remember { mutableIntStateOf(0) }
+    var circuitStartMillis by remember { mutableStateOf<Long?>(null) }
+    var circuitEndMillis by remember { mutableStateOf<Long?>(null) }
+    var nowTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val listState = rememberLazyListState()
+
+    fun startWork() {
+        if (circuitStartMillis == null) circuitStartMillis = System.currentTimeMillis()
+        circuitEndMillis = null
+        workElapsedSec = 0
+        phase = "WORK"
+        playGongSound(GongCue.START_SET)
+    }
+
+    fun validateSet(isBonus: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val loggedTarget = if (ex.isTimedSeconds && !isBonus) workElapsedSec.coerceAtLeast(1) else target
+        val loggedWork = if (ex.isTimedSeconds && !isBonus) workElapsedSec.coerceAtLeast(1) else workElapsedSec.coerceAtLeast(0)
+        playGongSound(GongCue.END_SET)
+        onLog(ex.name, loggedTarget, weightKg, restSec, loggedWork, now)
+        completedSets += 1
+        if (isBonus) return
+
+        val isLast = roundIndex >= totalRounds && (idx + 1) >= homeAbsProgram.size
+        if (isLast) {
+            phase = "DONE"
+            circuitEndMillis = now
+        } else if (restSec > 0) {
+            restRemainingSec = restSec
+            phase = "REST"
+        } else {
+            if (idx + 1 < homeAbsProgram.size) idx += 1 else { roundIndex += 1; idx = 0 }
+            startWork()
         }
+    }
+
+    LaunchedEffect(phase, circuitStartMillis) {
+        while (phase == "WORK" || phase == "REST") {
+            nowTickMillis = System.currentTimeMillis()
+            delay(500L)
+        }
+        nowTickMillis = System.currentTimeMillis()
+    }
+
+    LaunchedEffect(phase, ex.isTimedSeconds, target) {
+        if (phase != "WORK") return@LaunchedEffect
+        while (phase == "WORK") {
+            delay(1000L)
+            workElapsedSec += 1
+            totalWorkSec += 1
+            if (ex.isTimedSeconds) {
+                val rem = target - workElapsedSec
+                if (rem in 1..5) playGongSound(GongCue.COUNTDOWN_BEEP)
+                if (workElapsedSec >= target) {
+                    playGongSound(GongCue.PLANK_DONE)
+                    validateSet(isBonus = false)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(phase) {
+        if (phase != "REST") return@LaunchedEffect
+        while (phase == "REST" && restRemainingSec > 0) {
+            delay(1000L)
+            restRemainingSec -= 1
+            totalRestSec += 1
+            if (restRemainingSec in 1..5) playGongSound(GongCue.COUNTDOWN_BEEP)
+        }
+        if (phase == "REST") {
+            if (idx + 1 < homeAbsProgram.size) idx += 1 else { roundIndex += 1; idx = 0 }
+            startWork()
+        }
+    }
+
+    val totalElapsedSec = remember(circuitStartMillis, circuitEndMillis, phase, nowTickMillis) {
+        val s = circuitStartMillis ?: return@remember 0
+        val e = circuitEndMillis ?: nowTickMillis
+        ((e - s) / 1000L).toInt().coerceAtLeast(0)
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Programme abdos maison", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = WhiteText)
+
+        LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(homeAbsProgram) { i, item ->
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (i == idx) GoldPill else CreamSurface,
+                    border = BorderStroke(if (i == idx) 2.dp else 1.dp, InkBlack),
+                    modifier = Modifier.clickable { playChoiceClick(view); phase = "IDLE"; idx = i }
+                ) {
+                    Text("${i + 1}. ${item.name}", color = InkBlack, fontWeight = FontWeight.Black, maxLines = 1, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
+            }
+        }
+
         Surface(shape = RoundedCornerShape(18.dp), color = palette.cardSurface, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(ex.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = WhiteText)
+                Text("Tour $roundIndex/$totalRounds • Exo ${idx + 1}/${homeAbsProgram.size} • $completedSets série(s)", color = GoldPill, fontWeight = FontWeight.Bold)
                 Text(ex.tip, color = CreamSurface)
-                Button(onClick = { playGongSound(GongCue.END_SET); onLog(ex.name, ex.defaultTarget, ex.defaultWeightKg, ex.restAfterSec, if (ex.isTimedSeconds) ex.defaultTarget else 30, System.currentTimeMillis()); idx = (idx + 1) % homeAbsProgram.size }, modifier = Modifier.fillMaxWidth()) { Text("Valider série (${ex.defaultTarget})") }
+
+                Surface(shape = RoundedCornerShape(14.dp), color = CreamSurface, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            when (phase) {
+                                "WORK" -> if (ex.isTimedSeconds) "Travail (objectif ${target}s)" else "Travail en cours"
+                                "REST" -> "Repos auto (${restSec}s)"
+                                "DONE" -> "Circuit terminé"
+                                else -> "Prêt"
+                            },
+                            color = InkBlack, fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            if (phase == "REST") formatSeconds(restRemainingSec) else formatSeconds(workElapsedSec),
+                            style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 34.sp, color = if (phase == "REST") ActionRed else InkBlack)
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(-5, -1, 1, 5, 10).forEach { d ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (d >= 5) GoldPill else CreamSurface,
+                            border = BorderStroke(1.5.dp, InkBlack),
+                            modifier = Modifier.weight(1f).height(42.dp).clickable {
+                                playChoiceClick(view)
+                                target = (target + d).coerceIn(if (ex.isTimedSeconds) 10 else 1, 300)
+                            }
+                        ) { Box(contentAlignment = Alignment.Center) { Text(if (d > 0) "+$d" else "$d", color = InkBlack, fontWeight = FontWeight.Black) } }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(-10, -5, 5, 10, 15).forEach { d ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (d > 0) GoldPill else CreamSurface,
+                            border = BorderStroke(1.5.dp, InkBlack),
+                            modifier = Modifier.weight(1f).height(40.dp).clickable {
+                                playChoiceClick(view)
+                                restSec = (restSec + d).coerceIn(0, 300)
+                                if (phase == "REST") restRemainingSec = restSec
+                            }
+                        ) { Box(contentAlignment = Alignment.Center) { Text(if (d > 0) "+${d}s" else "${d}s", color = InkBlack, fontWeight = FontWeight.Black) } }
+                    }
+                }
+
+                if (!ex.isTimedSeconds) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { playChoiceClick(view); weightKg = (weightKg - 2.5).coerceAtLeast(0.0) }, modifier = Modifier.weight(1f)) { Text("-2,5 kg") }
+                        Text("Charge : ${formatWeightNumber(weightKg)} kg", color = WhiteText, fontWeight = FontWeight.Bold)
+                        Button(onClick = { playChoiceClick(view); weightKg = (weightKg + 2.5).coerceAtMost(150.0) }, modifier = Modifier.weight(1f)) { Text("+2,5 kg") }
+                    }
+                }
+
+                when (phase) {
+                    "WORK" -> Button(onClick = { validateSet(false) }, colors = ButtonDefaults.buttonColors(containerColor = ActionRed, contentColor = WhiteText), modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Valider série → Repos (${restSec}s)") }
+                    "REST" -> Button(onClick = { if (idx + 1 < homeAbsProgram.size) idx += 1 else { roundIndex += 1; idx = 0 }; startWork() }, colors = ButtonDefaults.buttonColors(containerColor = GoldPill, contentColor = InkBlack), modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Passer le repos & démarrer") }
+                    "DONE" -> Button(onClick = { completedSets = 0; totalWorkSec = 0; totalRestSec = 0; roundIndex = 1; idx = 0; circuitStartMillis = null; startWork() }, colors = ButtonDefaults.buttonColors(containerColor = ActionGreen, contentColor = WhiteText), modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Relancer un circuit") }
+                    else -> Button(onClick = { startWork() }, colors = ButtonDefaults.buttonColors(containerColor = ActionGreen, contentColor = WhiteText), modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Démarrer le programme abdos") }
+                }
+
+                Button(onClick = { validateSet(true) }, colors = ButtonDefaults.buttonColors(containerColor = GoldPill, contentColor = InkBlack), modifier = Modifier.fillMaxWidth()) {
+                    Text("Ajouter série bonus ($target ${if (ex.isTimedSeconds) "s" else "rép."})")
+                }
             }
         }
-        Button(onClick = { playChoiceClick(view); onBack() }, modifier = Modifier.fillMaxWidth()) { Text("Retour") }
+
+        Surface(shape = RoundedCornerShape(18.dp), color = CreamSurface, border = BorderStroke(2.dp, InkBlack), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Total ${formatDurationHms(totalElapsedSec)}", color = InkBlack, fontWeight = FontWeight.Black)
+                Text("Travail ${formatDurationHms(totalWorkSec)}", color = InkBlack, fontWeight = FontWeight.Black)
+                Text("Repos ${formatDurationHms(totalRestSec)}", color = InkBlack, fontWeight = FontWeight.Black)
+            }
+        }
+
+        Button(onClick = { playChoiceClick(view); onBack() }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Terminer & retour à la séance") }
     }
 }
+
 
 @Composable
 private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, currentDiplomaLocation: String, currentPrivateRecipientId: String, myChatSenderId: String, palette: AppPalette, directoryRepository: ChatDirectoryRepository, onSave: (UserProfile, String, String, String) -> Unit, onBack: () -> Unit) {
