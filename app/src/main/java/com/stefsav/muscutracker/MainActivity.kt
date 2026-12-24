@@ -829,6 +829,128 @@ private fun VaselineButton(
 }
 
 @Composable
+private fun FullscreenPickerDialog(
+    title: String,
+    items: List<String>,
+    selectedItem: String,
+    palette: AppPalette,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+    subtitleForItem: ((String) -> String)? = null
+) {
+    val view = LocalView.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom)))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 26.sp,
+                            color = WhiteText
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = CreamSurface,
+                        border = BorderStroke(2.5.dp, InkBlack),
+                        modifier = Modifier
+                            .height(50.dp)
+                            .clickable { playChoiceClick(view); onDismiss() }
+                    ) {
+                        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                "Fermer",
+                                style = TextStyle(
+                                    fontFamily = VaselineFontFamily,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 20.sp,
+                                    color = InkBlack
+                                )
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
+                    itemsIndexed(items) { _, item ->
+                        val isSelected = item.equals(selectedItem, ignoreCase = true)
+                        val sub = subtitleForItem?.invoke(item)
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (isSelected) GoldPill else CreamSurface,
+                            border = BorderStroke(if (isSelected) 3.5.dp else 2.5.dp, InkBlack),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 76.dp)
+                                .clickable {
+                                    playChoiceClick(view)
+                                    onSelect(item)
+                                    onDismiss()
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = item,
+                                    style = TextStyle(
+                                        fontFamily = VaselineFontFamily,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 28.sp,
+                                        lineHeight = 32.sp,
+                                        color = InkBlack,
+                                        textAlign = TextAlign.Center
+                                    )
+                                )
+                                if (!sub.isNullOrBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = TextStyle(
+                                            fontFamily = VaselineFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = InkBlack.copy(alpha = 0.78f),
+                                            textAlign = TextAlign.Center
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun WheelPickerBox(
     label: String,
     value: String,
@@ -1247,25 +1369,51 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                             }
                                         }
                                     }
-                                    Box(Modifier.fillMaxWidth()) {
-                                        Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().height(64.dp).clickable { muscleMenuOpen = true }) {
-                                            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                                                Text("Muscle : $selectedMuscle", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 26.sp, color = InkBlack), maxLines = 1, softWrap = false)
-                                            }
-                                        }
-                                        DropdownMenu(expanded = muscleMenuOpen, onDismissRequest = { muscleMenuOpen = false }, containerColor = CreamSurface) {
-                                            muscles.forEach { m -> DropdownMenuItem(text = { Text(m, style = drawerTextStyle.copy(fontSize = 20.sp)) }, onClick = { selectedMuscle = m; val f = exercisesByMuscle[m].orEmpty().firstOrNull().orEmpty(); selectedExercise = f; applyExerciseDefaults(f); muscleMenuOpen = false }) }
+                                    Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().height(64.dp).clickable { playChoiceClick(view); muscleMenuOpen = true }) {
+                                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                                            Text("Muscle : $selectedMuscle", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 26.sp, color = InkBlack), maxLines = 1, softWrap = false)
                                         }
                                     }
-                                    Box(Modifier.fillMaxWidth()) {
-                                        Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().height(64.dp).clickable { exerciseMenuOpen = true }) {
-                                            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                                                Text("Exercice : $selectedExercise", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = InkBlack), maxLines = 1, softWrap = false)
-                                            }
+                                    if (muscleMenuOpen) {
+                                        FullscreenPickerDialog(
+                                            title = "Choisir un muscle",
+                                            items = muscles,
+                                            selectedItem = selectedMuscle,
+                                            palette = palette,
+                                            subtitleForItem = { m -> "${exercisesByMuscle[m].orEmpty().size} exercices" },
+                                            onSelect = { m ->
+                                                selectedMuscle = m
+                                                val firstEx = exercisesByMuscle[m].orEmpty().firstOrNull().orEmpty()
+                                                selectedExercise = firstEx
+                                                applyExerciseDefaults(firstEx)
+                                                persistCurrentState()
+                                            },
+                                            onDismiss = { muscleMenuOpen = false }
+                                        )
+                                    }
+                                    Surface(shape = RoundedCornerShape(999.dp), color = CreamSurface, border = BorderStroke(2.5.dp, InkBlack), modifier = Modifier.fillMaxWidth().height(64.dp).clickable { playChoiceClick(view); exerciseMenuOpen = true }) {
+                                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                                            Text("Exercice : $selectedExercise", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = InkBlack), maxLines = 1, softWrap = false)
                                         }
-                                        DropdownMenu(expanded = exerciseMenuOpen, onDismissRequest = { exerciseMenuOpen = false }, containerColor = CreamSurface) {
-                                            muscleExercises.forEach { ex -> DropdownMenuItem(text = { Text(ex, style = drawerTextStyle.copy(fontSize = 20.sp)) }, onClick = { selectedExercise = ex; applyExerciseDefaults(ex); exerciseMenuOpen = false }) }
-                                        }
+                                    }
+                                    if (exerciseMenuOpen) {
+                                        FullscreenPickerDialog(
+                                            title = "Exercice • $selectedMuscle",
+                                            items = muscleExercises,
+                                            selectedItem = selectedExercise,
+                                            palette = palette,
+                                            subtitleForItem = { ex ->
+                                                val rec = exerciseRecords[ex]
+                                                val refW = getMostUsedWeightForExercise(exerciseWeightUsage, ex) ?: rec?.maxWeightKg
+                                                if (refW != null && refW > 0.0) "Réf. ${formatWeightNumber(refW)} kg" else null
+                                            },
+                                            onSelect = { ex ->
+                                                selectedExercise = ex
+                                                applyExerciseDefaults(ex)
+                                                persistCurrentState()
+                                            },
+                                            onDismiss = { exerciseMenuOpen = false }
+                                        )
                                     }
                                     val currentWeightDouble = weightText.replace(",", ".").toDoubleOrNull() ?: 0.0
                                     val dynamicWeightOptions = remember(currentWeightDouble) {
