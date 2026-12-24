@@ -1055,6 +1055,7 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
     val context = LocalContext.current; val view = LocalView.current; val scope = rememberCoroutineScope()
     var firstName by remember { mutableStateOf(currentProfile.firstName) }; var gym by remember { mutableStateOf(currentGymName) }; var loc by remember { mutableStateOf(currentDiplomaLocation) }
     var weight by remember { mutableStateOf(formatWeightNumber(currentProfile.weightKg)) }; var height by remember { mutableStateOf(formatWeightNumber(currentProfile.heightCm)) }; var age by remember { mutableStateOf(currentProfile.ageYears.toString()) }; var isMale by remember { mutableStateOf(currentProfile.isMale) }
+    var avatarPath by remember { mutableStateOf(currentProfile.avatarPath) }
     var suggestions by remember { mutableStateOf<List<GymSearchSuggestion>>(emptyList()) }
     var cropSrc by remember { mutableStateOf<Bitmap?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { runCatching { context.contentResolver.openInputStream(it)?.use { ins -> BitmapFactory.decodeStream(ins) } }.getOrNull()?.let { b -> cropSrc = b } } }
@@ -1064,7 +1065,7 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                 Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     var zoom by remember { mutableFloatStateOf(1f) }; var pan by remember { mutableStateOf(Offset.Zero) }
                     Image(bitmap = src.asImageBitmap(), contentDescription = null, modifier = Modifier.size(240.dp).pointerInput(Unit) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 5f); pan += p } }.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
-                    Button(onClick = { val f = File(context.filesDir, "profile_avatar.jpg"); FileOutputStream(f).use { src.compress(Bitmap.CompressFormat.JPEG, 92, it) }; currentProfile.avatarPath = f.absolutePath; cropSrc = null }) { Text("Valider") }
+                    Button(onClick = { val f = File(context.filesDir, "profile_avatar.jpg"); FileOutputStream(f).use { src.compress(Bitmap.CompressFormat.JPEG, 92, it) }; avatarPath = f.absolutePath; cropSrc = null }) { Text("Valider") }
                 }
             }
         }
@@ -1092,7 +1093,7 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                 }
             }
         }
-        Button(onClick = { playChoiceClick(view); onSave(currentProfile.copy(firstName = firstName.trim(), weightKg = weight.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg, heightCm = height.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm, ageYears = age.toIntOrNull() ?: currentProfile.ageYears, isMale = isMale), gym.trim(), loc.trim()) }, modifier = Modifier.fillMaxWidth()) { Text("Enregistrer") }
+        Button(onClick = { playChoiceClick(view); onSave(currentProfile.copy(firstName = firstName.trim(), weightKg = weight.replace(",", ".").toDoubleOrNull() ?: currentProfile.weightKg, heightCm = height.replace(",", ".").toDoubleOrNull() ?: currentProfile.heightCm, ageYears = age.toIntOrNull() ?: currentProfile.ageYears, isMale = isMale, avatarPath = avatarPath), gym.trim(), loc.trim()) }, modifier = Modifier.fillMaxWidth()) { Text("Enregistrer") }
         Button(onClick = { playChoiceClick(view); onBack() }, modifier = Modifier.fillMaxWidth()) { Text("Retour") }
     }
 }
