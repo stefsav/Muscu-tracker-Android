@@ -7,7 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
+import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -20,6 +23,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.stefsav.muscutracker.MainActivity
+import com.stefsav.muscutracker.R
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val FIREBASE_DB_URL = "https://muscu-tracker-4ba18-default-rtdb.europe-west1.firebasedatabase.app"
@@ -31,6 +35,8 @@ private const val PRIVATE_CHAT_CHANNEL_ID = "muscu_tracker_private_chat_channel"
 private const val CHAT_PREFS_NAME = "muscu_tracker_chat_prefs"
 private const val KEY_LAST_NOTIFIED_TS = "last_notified_chat_timestamp_ms"
 private const val KEY_LAST_NOTIFIED_PRIVATE_TS = "last_notified_private_chat_timestamp_ms"
+private const val KEY_THEME_COLOR = "theme_color_int"
+private const val KEY_IS_BLUE_THEME = "is_blue_theme"
 
 private val foregroundNotifSeq = AtomicInteger(2000)
 
@@ -41,6 +47,38 @@ data class OnlineUser(
     val lastSeen: Long,
     val avatarBase64: String? = null
 )
+
+fun saveNotificationThemePrefs(context: Context, themeColorInt: Int, isBlueTheme: Boolean) {
+    context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putInt(KEY_THEME_COLOR, themeColorInt)
+        .putBoolean(KEY_IS_BLUE_THEME, isBlueTheme)
+        .apply()
+}
+
+private fun avatarPrefKey(senderId: String) = "avatar_b64_$senderId"
+
+fun cacheSenderAvatar(context: Context, senderId: String, avatarBase64: String?) {
+    if (senderId.isBlank() || avatarBase64.isNullOrBlank()) return
+    context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(avatarPrefKey(senderId), avatarBase64)
+        .apply()
+}
+
+private fun loadSenderAvatarBitmap(context: Context, senderId: String): Bitmap? {
+    if (senderId.isBlank()) return null
+    val raw = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(avatarPrefKey(senderId), null)
+        ?: return null
+    return try {
+        val clean = raw.substringAfter("base64,", raw)
+        val bytes = Base64.decode(clean, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Exception) {
+        null
+    }
+}
 
 private fun ensureChatNotificationChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -135,6 +173,7 @@ fun notifyIncomingChatMessage(
             if (!granted) return
         }
 
+        saveNotificationThemePrefs(context, themeColorInt, isBlueTheme)
         ensureChatNotificationChannel(context)
 
         val author = extractStringProp(
@@ -159,8 +198,10 @@ fun notifyIncomingChatMessage(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val avatarBitmap = loadSenderAvatarBitmap(context, senderId)
+
         val builder = NotificationCompat.Builder(context, CHAT_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_muscle)
             .setContentTitle("Tchat • $author")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -170,6 +211,9 @@ fun notifyIncomingChatMessage(
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
 
+        if (avatarBitmap != null) {
+            builder.setLargeIcon(avatarBitmap)
+        }
         if (isBlueTheme) {
             builder.setSubText("Thème bleu")
         }
@@ -217,6 +261,7 @@ fun notifyIncomingPrivateChatMessage(
             if (!granted) return
         }
 
+        saveNotificationThemePrefs(context, themeColorInt, isBlueTheme)
         ensurePrivateChatNotificationChannel(context)
 
         val author = extractStringProp(
@@ -241,8 +286,10 @@ fun notifyIncomingPrivateChatMessage(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val avatarBitmap = loadSenderAvatarBitmap(context, senderId)
+
         val builder = NotificationCompat.Builder(context, PRIVATE_CHAT_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_muscle)
             .setContentTitle("MP • $author")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -252,6 +299,9 @@ fun notifyIncomingPrivateChatMessage(
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
 
+        if (avatarBitmap != null) {
+            builder.setLargeIcon(avatarBitmap)
+        }
         if (isBlueTheme) {
             builder.setSubText("Thème bleu")
         }
@@ -315,6 +365,7 @@ fun registerUserPresence(
         if (!avatarBase64.isNullOrBlank()) {
             onlinePayload["avatarBase64"] = avatarBase64
             offlinePayload["avatarBase64"] = avatarBase64
+            cacheSenderAvatar(context, senderId, avatarBase64)
         }
 
         userRef.onDisconnect().setValue(offlinePayload)
@@ -345,6 +396,7 @@ fun clearUserPresence(context: Context, author: String = "Membre") {
 
 fun observeOnlineUsers(
     maxInactiveMillis: Long = 5 * 60 * 1000L,
+    cacheContext: Context? = null,
     onUsersChanged: (List<OnlineUser>) -> Unit
 ): ValueEventListener {
     val ref = dbInstance().getReference(PRESENCE_NODE)
@@ -365,6 +417,10 @@ fun observeOnlineUsers(
                 val lastSeen = child.child("lastSeen").getValue(Long::class.java) ?: 0L
                 val avatarB64 = child.child("avatarBase64").getValue(String::class.java)
                     ?.takeIf { it.isNotBlank() }
+
+                if (cacheContext != null && avatarB64 != null) {
+                    cacheSenderAvatar(cacheContext, id, avatarB64)
+                }
 
                 val isActuallyOnline = onlineFlag && (lastSeen == 0L || (now - lastSeen) <= maxInactiveMillis)
                 if (isActuallyOnline) {
@@ -420,6 +476,12 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
         val channelId = if (isPrivate) PRIVATE_CHAT_CHANNEL_ID else CHAT_CHANNEL_ID
         val prefix = if (isPrivate) "MP" else "Tchat"
 
+        val ts = data["timestampMs"]?.toLongOrNull() ?: 0L
+        val prefs = getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        val lastTsKey = if (isPrivate) KEY_LAST_NOTIFIED_PRIVATE_TS else KEY_LAST_NOTIFIED_TS
+        val lastTs = prefs.getLong(lastTsKey, 0L)
+        if (ts > 0L && ts <= lastTs) return
+
         val title = data["author"]?.takeIf { it.isNotBlank() }
             ?.let { "$prefix • $it" }
             ?: remoteMessage.notification?.title
@@ -435,30 +497,42 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
             else -> return
         }
 
-        val ts = data["timestampMs"]?.toLongOrNull() ?: 0L
         val notifId = if (ts > 0L) {
             (ts % 1_000_000_000L).toInt() + if (isPrivate) 500_000_000 else 0
         } else {
             notifSeq.incrementAndGet()
         }
 
+        val themeColorInt = prefs.getInt(KEY_THEME_COLOR, 0)
+        val isBlueTheme = prefs.getBoolean(KEY_IS_BLUE_THEME, false)
+
         showPushNotification(
             context = this,
+            senderId = senderId,
             title = title,
             body = body,
             notificationId = notifId,
             channelId = channelId,
-            openScreen = openScreen
+            openScreen = openScreen,
+            themeColorInt = themeColorInt,
+            isBlueTheme = isBlueTheme
         )
+
+        if (ts > 0L) {
+            prefs.edit().putLong(lastTsKey, ts).apply()
+        }
     }
 
     private fun showPushNotification(
         context: Context,
+        senderId: String,
         title: String,
         body: String,
         notificationId: Int,
         channelId: String = CHAT_CHANNEL_ID,
-        openScreen: String = "chat"
+        openScreen: String = "chat",
+        themeColorInt: Int = 0,
+        isBlueTheme: Boolean = false
     ) {
         try {
             if (openScreen == "private_chat") {
@@ -486,17 +560,29 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val notif = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(android.R.drawable.stat_notify_chat)
+            val avatarBitmap = loadSenderAvatarBitmap(context, senderId)
+
+            val builder = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_stat_muscle)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
-                .build()
 
-            NotificationManagerCompat.from(context).notify(notificationId, notif)
+            if (themeColorInt != 0) {
+                builder.setColor(themeColorInt)
+            }
+            if (avatarBitmap != null) {
+                builder.setLargeIcon(avatarBitmap)
+            }
+            if (isBlueTheme) {
+                builder.setSubText("Thème bleu")
+            }
+
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         } catch (_: Exception) {
         }
     }
