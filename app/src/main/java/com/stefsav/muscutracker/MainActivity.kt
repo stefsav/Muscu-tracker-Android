@@ -107,13 +107,17 @@ import com.stefsav.muscutracker.chat.ChatMessage
 import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
 import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
 import com.stefsav.muscutracker.chat.GeneralChatScreen
+import com.stefsav.muscutracker.chat.OnlineUser
 import com.stefsav.muscutracker.chat.PrivateChatScreen
+import com.stefsav.muscutracker.chat.clearUserPresence
 import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
 import com.stefsav.muscutracker.chat.getOrCreateChatSenderId
 import com.stefsav.muscutracker.chat.notifyIncomingChatMessage
 import com.stefsav.muscutracker.chat.notifyIncomingPrivateChatMessage
+import com.stefsav.muscutracker.chat.observeOnlineUsers
 import com.stefsav.muscutracker.chat.registerCurrentFcmToken
 import com.stefsav.muscutracker.chat.registerUserPresence
+import com.stefsav.muscutracker.chat.removeOnlineUsersListener
 import com.stefsav.muscutracker.widget.FinishedSession
 import com.stefsav.muscutracker.widget.SessionLog
 import com.stefsav.muscutracker.widget.TodaySessionsWidgetUpdater
@@ -881,24 +885,24 @@ private fun createWorkoutShareBitmap(
             }
         }
     }
-val sigY = if (isStory) h - 135f else h - 115f
-val sigPath = Path().apply {
-    moveTo(w / 2f - 190f, sigY)
-    cubicTo(w / 2f - 120f, sigY - 42f, w / 2f - 50f, sigY + 34f, w / 2f + 10f, sigY - 12f)
-    cubicTo(w / 2f + 65f, sigY - 48f, w / 2f + 110f, sigY + 18f, w / 2f + 190f, sigY - 6f)
-}
-c.drawPath(sigPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = ink
-    style = Paint.Style.STROKE
-    strokeWidth = 5f
-    strokeCap = Paint.Cap.ROUND
-})
-c.drawText("Signature du coach • Muscu Tracker", w / 2f, sigY + 42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = primary
-    typeface = tf
-    textSize = if (isStory) 24f else 20f
-    textAlign = Paint.Align.CENTER
-})
+    val sigY = if (isStory) h - 135f else h - 115f
+    val sigPath = Path().apply {
+        moveTo(w / 2f - 190f, sigY)
+        cubicTo(w / 2f - 120f, sigY - 42f, w / 2f - 50f, sigY + 34f, w / 2f + 10f, sigY - 12f)
+        cubicTo(w / 2f + 65f, sigY - 48f, w / 2f + 110f, sigY + 18f, w / 2f + 190f, sigY - 6f)
+    }
+    c.drawPath(sigPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ink
+        style = Paint.Style.STROKE
+        strokeWidth = 5f
+        strokeCap = Paint.Cap.ROUND
+    })
+    c.drawText("Signature du coach • Muscu Tracker", w / 2f, sigY + 42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = primary
+        typeface = tf
+        textSize = if (isStory) 24f else 20f
+        textAlign = Paint.Align.CENTER
+    })
 
     c.drawText("Muscu Tracker", w / 2f, h - 62f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary; typeface = tf; textSize = if (isStory) 30f else 24f; textAlign = Paint.Align.CENTER })
     return bmp
@@ -936,34 +940,165 @@ private fun VaselineButton(text: String, onClick: () -> Unit, modifier: Modifier
 }
 
 @Composable
-private fun OnlineAvatarsBar(directoryRepository: ChatDirectoryRepository, mySenderId: String, activeRecipientId: String, palette: AppPalette, onSelectMember: (String, String) -> Unit, onOpenGeneralChat: () -> Unit) {
+private fun OnlineAvatarsBar(
+    directoryRepository: ChatDirectoryRepository,
+    mySenderId: String,
+    activeRecipientId: String,
+    palette: AppPalette,
+    onSelectMember: (String, String) -> Unit,
+    onOpenGeneralChat: () -> Unit
+) {
     val view = LocalView.current
-    val members by remember(directoryRepository, mySenderId) { directoryRepository.observeMembers(excludeSenderId = mySenderId) }.collectAsState(initial = emptyList())
-    val uniqueMembers = remember(members, mySenderId) { members.filter { it.senderId.isNotBlank() && it.senderId != mySenderId }.distinctBy { it.senderId } }
-    Surface(shape = RoundedCornerShape(16.dp), color = CreamSurface, border = BorderStroke(2.dp, InkBlack), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { playChoiceClick(view); onOpenGeneralChat() }) {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(GoldPill).border(2.dp, InkBlack, CircleShape), contentAlignment = Alignment.Center) {
-                    Text("Tous", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 13.sp, color = InkBlack))
+    val members by remember(directoryRepository, mySenderId) {
+        directoryRepository.observeMembers(excludeSenderId = mySenderId)
+    }.collectAsState(initial = emptyList())
+
+    var onlineUsers by remember { mutableStateOf<List<OnlineUser>>(emptyList()) }
+    DisposableEffect(mySenderId) {
+        val listener = observeOnlineUsers(maxInactiveMillis = 2 * 60 * 1000L) { users ->
+            onlineUsers = users.filter { it.senderId != mySenderId }
+        }
+        onDispose { removeOnlineUsersListener(listener) }
+    }
+
+    val onlineById = remember(onlineUsers) { onlineUsers.associateBy { it.senderId } }
+    val uniqueMembers = remember(members, onlineUsers, mySenderId) {
+        val byId = linkedMapOf<String, Pair<String, String?>>()
+        members.filter { it.senderId.isNotBlank() && it.senderId != mySenderId }.forEach { m ->
+            byId[m.senderId] = m.displayName.trim().ifBlank { m.senderId.take(6) } to m.avatarBase64
+        }
+        onlineUsers.forEach { u ->
+            val current = byId[u.senderId]
+            val name = current?.first?.takeIf { it.isNotBlank() } ?: u.author.trim().ifBlank { u.senderId.take(6) }
+            val avatar = current?.second ?: u.avatarBase64
+            byId[u.senderId] = name to avatar
+        }
+        byId.entries.map { (id, pair) -> Triple(id, pair.first, pair.second) }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = CreamSurface,
+        border = BorderStroke(2.dp, InkBlack),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.clickable { playChoiceClick(view); onOpenGeneralChat() }
+            ) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(GoldPill)
+                        .border(2.dp, InkBlack, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Tous",
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 13.sp,
+                            color = InkBlack
+                        )
+                    )
                 }
-                Text("Général", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = InkBlack))
+                Text(
+                    "Général",
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = InkBlack
+                    )
+                )
             }
+
             if (uniqueMembers.isEmpty()) {
-                Text("Personne en ligne", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = InkBlack.copy(0.7f)))
+                Text(
+                    "Personne en ligne",
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = InkBlack.copy(0.7f)
+                    )
+                )
             } else {
-                uniqueMembers.forEach { member ->
-                    val isSelected = member.senderId == activeRecipientId
-                    val avatarBitmap = remember(member) { decodeMemberAvatarBitmap(member) }
-                    val label = member.displayName.trim().ifBlank { member.senderId.take(6) }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { playChoiceClick(view); onSelectMember(member.senderId, label) }) {
-                        Box(Modifier.size(50.dp)) {
-                            Box(Modifier.fillMaxSize().clip(CircleShape).background(if (isSelected) GoldPill else palette.cardSurface).border(if (isSelected) 3.dp else 2.dp, InkBlack, CircleShape), contentAlignment = Alignment.Center) {
-                                if (avatarBitmap != null) Image(bitmap = avatarBitmap, contentDescription = label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                else Text(label.take(2).uppercase(Locale.FRANCE), style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 17.sp, color = WhiteText))
-                            }
-                            Box(Modifier.size(13.dp).align(Alignment.BottomEnd).clip(CircleShape).background(ActionGreen).border(2.dp, CreamSurface, CircleShape))
+                uniqueMembers.forEach { (senderId, label, avatarB64) ->
+                    val isSelected = senderId == activeRecipientId
+                    val isOnline = onlineById[senderId]?.online == true
+                    val avatarBitmap = remember(avatarB64) {
+                        avatarB64?.takeIf { it.isNotBlank() }?.let { raw ->
+                            runCatching {
+                                val clean = raw.substringAfter("base64,", raw)
+                                val bytes = Base64.decode(clean, Base64.DEFAULT)
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            }.getOrNull()
                         }
-                        Text(label, maxLines = 1, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold, fontSize = 12.sp, color = InkBlack))
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { playChoiceClick(view); onSelectMember(senderId, label) }
+                    ) {
+                        Box(Modifier.size(50.dp)) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) GoldPill else palette.cardSurface)
+                                    .border(if (isSelected) 3.dp else 2.dp, InkBlack, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (avatarBitmap != null) {
+                                    Image(
+                                        bitmap = avatarBitmap,
+                                        contentDescription = label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Text(
+                                        label.take(2).uppercase(Locale.FRANCE),
+                                        style = TextStyle(
+                                            fontFamily = VaselineFontFamily,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 17.sp,
+                                            color = WhiteText
+                                        )
+                                    )
+                                }
+                            }
+                            if (isOnline) {
+                                Box(
+                                    Modifier
+                                        .size(13.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(ActionGreen)
+                                        .border(2.dp, CreamSurface, CircleShape)
+                                )
+                            }
+                        }
+                        Text(
+                            label,
+                            maxLines = 1,
+                            style = TextStyle(
+                                fontFamily = VaselineFontFamily,
+                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = InkBlack
+                            )
+                        )
                     }
                 }
             }
@@ -1120,9 +1255,46 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
         if (!sessionNameCustomizedByUser && startTime == null) sessionName = buildAutoSessionName(workoutMode, liveLocationLabel)
         val updRes = checkAppUpdateDiagnostic(context); if (updRes is UpdateCheckResult.UpdateFound) availableUpdate = updRes.info
     }
-    LaunchedEffect(profile.firstName) { registerUserPresence(context, profile.firstName); while (true) { delay(60_000L); registerUserPresence(context, profile.firstName) } }
-    DisposableEffect(lifecycleOwner, profile.firstName) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) registerUserPresence(context, profile.firstName) }
+    LaunchedEffect(profile.firstName, profile.avatarPath, myChatSenderId) {
+        val avatarB64 = encodeAvatarBase64FromPath(profile.avatarPath)
+        val cleanName = profile.firstName.ifBlank { "Athlète" }
+        registerUserPresence(context, cleanName, avatarB64)
+        chatDirectoryRepository.publishMember(
+            senderId = myChatSenderId,
+            displayName = cleanName,
+            avatarBase64 = avatarB64
+        )
+        while (true) {
+            delay(60_000L)
+            registerUserPresence(context, cleanName, avatarB64)
+            chatDirectoryRepository.publishMember(
+                senderId = myChatSenderId,
+                displayName = cleanName,
+                avatarBase64 = avatarB64
+            )
+        }
+    }
+    DisposableEffect(lifecycleOwner, profile.firstName, myChatSenderId) {
+        val obs = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    scope.launch {
+                        val avatarB64 = encodeAvatarBase64FromPath(profile.avatarPath)
+                        val cleanName = profile.firstName.ifBlank { "Athlète" }
+                        registerUserPresence(context, cleanName, avatarB64)
+                        chatDirectoryRepository.publishMember(
+                            senderId = myChatSenderId,
+                            displayName = cleanName,
+                            avatarBase64 = avatarB64
+                        )
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    clearUserPresence(context, profile.firstName.ifBlank { "Athlète" })
+                }
+                else -> Unit
+            }
+        }
         lifecycleOwner.lifecycle.addObserver(obs); onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     LaunchedEffect(sessionTimerRunning, activeSegmentStartMillis, accumulatedActiveWorkSec) { while (sessionTimerRunning && activeSegmentStartMillis != null) { liveSessionSec = accumulatedActiveWorkSec + ((System.currentTimeMillis() - activeSegmentStartMillis!!) / 1000L).toInt().coerceAtLeast(0); delay(250L) } }
@@ -1189,7 +1361,17 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                             saveUserProfile(context, p); saveUserGymName(context, g); saveDiplomaLocation(context, loc)
                             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, recId.trim()).apply()
                             activePrivateRecipientId = recId.trim(); profile = p; profileGymName = g; diplomaLocation = loc; profileConfigured = true
-                            registerUserPresence(context, p.firstName); currentScreen = "workout"
+                            scope.launch {
+                                val avatarB64 = encodeAvatarBase64FromPath(p.avatarPath)
+                                val cleanName = p.firstName.ifBlank { "Athlète" }
+                                registerUserPresence(context, cleanName, avatarB64)
+                                chatDirectoryRepository.publishMember(
+                                    senderId = myChatSenderId,
+                                    displayName = cleanName,
+                                    avatarBase64 = avatarB64
+                                )
+                            }
+                            currentScreen = "workout"
                         }, { currentScreen = "workout" })
                     }
                     "summary" -> SummaryScreen(profile, profileConfigured, palette, { currentScreen = "profile" }, summarySessionName, { summarySessionName = it }, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, recipientEmail, { recipientEmail = it; saveEmail(context, it) }, {
@@ -1214,39 +1396,39 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 val avatarBmp = remember(profile.avatarPath) {
-    profile.avatarPath?.takeIf { it.isNotBlank() }?.let { p ->
-        runCatching { BitmapFactory.decodeFile(p)?.asImageBitmap() }.getOrNull()
-    }
-}
-Surface(
-    shape = CircleShape,
-    color = CreamSurface,
-    border = BorderStroke(2.dp, InkBlack),
-    modifier = Modifier
-        .size(48.dp)
-        .clickable { playChoiceClick(view); currentScreen = "profile" }
-) {
-    if (avatarBmp != null) {
-        Image(
-            bitmap = avatarBmp,
-            contentDescription = "Profil",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-    } else {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = profile.firstName.take(2).ifBlank { "PR" }.uppercase(Locale.FRANCE),
-                style = TextStyle(
-                    fontFamily = VaselineFontFamily,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 16.sp,
-                    color = InkBlack
-                )
-            )
-        }
-    }
-}
+                                    profile.avatarPath?.takeIf { it.isNotBlank() }?.let { p ->
+                                        runCatching { BitmapFactory.decodeFile(p)?.asImageBitmap() }.getOrNull()
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = CreamSurface,
+                                    border = BorderStroke(2.dp, InkBlack),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clickable { playChoiceClick(view); currentScreen = "profile" }
+                                ) {
+                                    if (avatarBmp != null) {
+                                        Image(
+                                            bitmap = avatarBmp,
+                                            contentDescription = "Profil",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = profile.firstName.take(2).ifBlank { "PR" }.uppercase(Locale.FRANCE),
+                                                style = TextStyle(
+                                                    fontFamily = VaselineFontFamily,
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 16.sp,
+                                                    color = InkBlack
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
 
                                 Text("Muscu Tracker", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
                                 Surface(shape = RoundedCornerShape(12.dp), color = CreamSurface, border = BorderStroke(1.5.dp, InkBlack)) {
@@ -1475,17 +1657,16 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
                         Box(Modifier.fillMaxSize().pointerInput(src) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 6f); pan += p } }, contentAlignment = Alignment.Center) {
                             Image(bitmap = imageBitmap, contentDescription = "Aperçu avatar", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = rotationDeg; scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
                             ComposeCanvas(Modifier.fillMaxSize()) {
-    drawCircle(
-        color = Color.White.copy(alpha = 0.75f),
-        radius = size.minDimension * 0.46f,
-        center = center,
-        style = Stroke(
-            width = 3.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
-        )
-    )
-}
-
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    radius = size.minDimension * 0.46f,
+                                    center = center,
+                                    style = Stroke(
+                                        width = 3.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                                    )
+                                )
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
