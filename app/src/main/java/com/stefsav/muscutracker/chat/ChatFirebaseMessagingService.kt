@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -38,6 +40,14 @@ private const val KEY_LAST_NOTIFIED_PRIVATE_TS = "last_notified_private_chat_tim
 private const val KEY_THEME_COLOR = "theme_color_int"
 private const val KEY_IS_BLUE_THEME = "is_blue_theme"
 
+private const val KEY_WIDGET_SENDER_ID = "widget_last_sender_id"
+private const val KEY_WIDGET_AUTHOR = "widget_last_author"
+private const val KEY_WIDGET_BODY = "widget_last_body"
+private const val KEY_WIDGET_IS_PRIVATE = "widget_last_is_private"
+private const val KEY_WIDGET_TS = "widget_last_ts"
+
+const val ACTION_MUSCU_WIDGET_UPDATE = "com.stefsav.muscutracker.action.WIDGET_UPDATE"
+
 private val foregroundNotifSeq = AtomicInteger(2000)
 
 data class OnlineUser(
@@ -46,6 +56,17 @@ data class OnlineUser(
     val online: Boolean,
     val lastSeen: Long,
     val avatarBase64: String? = null
+)
+
+data class WidgetChatSnapshot(
+    val senderId: String,
+    val author: String,
+    val body: String,
+    val isPrivate: Boolean,
+    val timestampMs: Long,
+    val avatarBitmap: Bitmap?,
+    val themeColorInt: Int,
+    val isBlueTheme: Boolean
 )
 
 fun saveNotificationThemePrefs(context: Context, themeColorInt: Int, isBlueTheme: Boolean) {
@@ -77,6 +98,61 @@ private fun loadSenderAvatarBitmap(context: Context, senderId: String): Bitmap? 
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     } catch (_: Exception) {
         null
+    }
+}
+
+fun saveWidgetChatSnapshot(
+    context: Context,
+    senderId: String,
+    author: String,
+    body: String,
+    isPrivate: Boolean,
+    timestampMs: Long = System.currentTimeMillis()
+) {
+    context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_WIDGET_SENDER_ID, senderId)
+        .putString(KEY_WIDGET_AUTHOR, author.ifBlank { "Membre" })
+        .putString(KEY_WIDGET_BODY, body)
+        .putBoolean(KEY_WIDGET_IS_PRIVATE, isPrivate)
+        .putLong(KEY_WIDGET_TS, timestampMs)
+        .apply()
+    refreshMuscuTrackerWidgets(context)
+}
+
+fun loadWidgetChatSnapshot(context: Context): WidgetChatSnapshot {
+    val prefs = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+    val senderId = prefs.getString(KEY_WIDGET_SENDER_ID, "").orEmpty()
+    return WidgetChatSnapshot(
+        senderId = senderId,
+        author = prefs.getString(KEY_WIDGET_AUTHOR, "Membre").orEmpty().ifBlank { "Membre" },
+        body = prefs.getString(KEY_WIDGET_BODY, "Aucun message récent").orEmpty(),
+        isPrivate = prefs.getBoolean(KEY_WIDGET_IS_PRIVATE, false),
+        timestampMs = prefs.getLong(KEY_WIDGET_TS, 0L),
+        avatarBitmap = loadSenderAvatarBitmap(context, senderId),
+        themeColorInt = prefs.getInt(KEY_THEME_COLOR, 0),
+        isBlueTheme = prefs.getBoolean(KEY_IS_BLUE_THEME, false)
+    )
+}
+
+fun refreshMuscuTrackerWidgets(context: Context, widgetProviderClass: Class<*>? = null) {
+    try {
+        val appContext = context.applicationContext
+        val mgr = AppWidgetManager.getInstance(appContext)
+        if (widgetProviderClass != null) {
+            val ids = mgr.getAppWidgetIds(ComponentName(appContext, widgetProviderClass))
+            if (ids.isNotEmpty()) {
+                val intent = Intent(appContext, widgetProviderClass).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                appContext.sendBroadcast(intent)
+            }
+        } else {
+            val intent = Intent(ACTION_MUSCU_WIDGET_UPDATE).setPackage(appContext.packageName)
+            appContext.sendBroadcast(intent)
+        }
+    } catch (_: Exception) {
     }
 }
 
@@ -165,6 +241,21 @@ fun notifyIncomingChatMessage(
         val lastTs = prefs.getLong(KEY_LAST_NOTIFIED_TS, 0L)
         if (ts > 0L && ts <= lastTs) return
 
+        val author = extractStringProp(
+            message,
+            listOf("authorName", "author", "senderName", "sender", "userName", "pseudo", "name")
+        ).ifBlank { "Membre" }
+
+        saveNotificationThemePrefs(context, themeColorInt, isBlueTheme)
+        saveWidgetChatSnapshot(
+            context = context,
+            senderId = senderId,
+            author = author,
+            body = text,
+            isPrivate = false,
+            timestampMs = if (ts > 0L) ts else System.currentTimeMillis()
+        )
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -173,13 +264,7 @@ fun notifyIncomingChatMessage(
             if (!granted) return
         }
 
-        saveNotificationThemePrefs(context, themeColorInt, isBlueTheme)
         ensureChatNotificationChannel(context)
-
-        val author = extractStringProp(
-            message,
-            listOf("authorName", "author", "senderName", "sender", "userName", "pseudo", "name")
-        ).ifBlank { "Membre" }
 
         val notifId = if (ts > 0L) {
             (ts % 1_000_000_000L).toInt()
@@ -253,6 +338,21 @@ fun notifyIncomingPrivateChatMessage(
         val lastTs = prefs.getLong(KEY_LAST_NOTIFIED_PRIVATE_TS, 0L)
         if (ts > 0L && ts <= lastTs) return
 
+        val author = extractStringProp(
+            message,
+            listOf("authorName", "author", "senderName", "sender", "userName", "pseudo", "name")
+        ).ifBlank { "Membre" }
+
+        saveNotificationThemePrefs(context, themeColorInt, isBlueTheme)
+        saveWidgetChatSnapshot(
+            context = context,
+            senderId = senderId,
+            author = author,
+            body = body,
+            isPrivate = true,
+            timestampMs = if (ts > 0L) ts else System.currentTimeMillis()
+        )
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -261,13 +361,7 @@ fun notifyIncomingPrivateChatMessage(
             if (!granted) return
         }
 
-        saveNotificationThemePrefs(context, themeColorInt, isBlueTheme)
         ensurePrivateChatNotificationChannel(context)
-
-        val author = extractStringProp(
-            message,
-            listOf("authorName", "author", "senderName", "sender", "userName", "pseudo", "name")
-        ).ifBlank { "Membre" }
 
         val notifId = if (ts > 0L) {
             ((ts % 1_000_000_000L).toInt() + 500_000_000)
@@ -482,7 +576,8 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
         val lastTs = prefs.getLong(lastTsKey, 0L)
         if (ts > 0L && ts <= lastTs) return
 
-        val title = data["author"]?.takeIf { it.isNotBlank() }
+        val authorRaw = data["author"]?.takeIf { it.isNotBlank() }.orEmpty()
+        val title = authorRaw.takeIf { it.isNotBlank() }
             ?.let { "$prefix • $it" }
             ?: remoteMessage.notification?.title
             ?: if (isPrivate) "Tchat privé" else "Tchat général"
@@ -497,14 +592,23 @@ class ChatFirebaseMessagingService : FirebaseMessagingService() {
             else -> return
         }
 
+        val themeColorInt = prefs.getInt(KEY_THEME_COLOR, 0)
+        val isBlueTheme = prefs.getBoolean(KEY_IS_BLUE_THEME, false)
+
+        saveWidgetChatSnapshot(
+            context = this,
+            senderId = senderId,
+            author = authorRaw.ifBlank { "Membre" },
+            body = body,
+            isPrivate = isPrivate,
+            timestampMs = if (ts > 0L) ts else System.currentTimeMillis()
+        )
+
         val notifId = if (ts > 0L) {
             (ts % 1_000_000_000L).toInt() + if (isPrivate) 500_000_000 else 0
         } else {
             notifSeq.incrementAndGet()
         }
-
-        val themeColorInt = prefs.getInt(KEY_THEME_COLOR, 0)
-        val isBlueTheme = prefs.getBoolean(KEY_IS_BLUE_THEME, false)
 
         showPushNotification(
             context = this,
