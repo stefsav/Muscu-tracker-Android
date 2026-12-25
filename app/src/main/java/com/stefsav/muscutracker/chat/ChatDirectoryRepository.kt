@@ -15,7 +15,8 @@ private const val FIREBASE_DB_URL =
 data class ChatDirectoryEntry(
     val senderId: String = "",
     val displayName: String = "Athlète",
-    val updatedAtMs: Long = 0L
+    val updatedAtMs: Long = 0L,
+    val avatarBase64: String? = null
 )
 
 class ChatDirectoryRepository(
@@ -26,16 +27,20 @@ class ChatDirectoryRepository(
     suspend fun publishMember(
         senderId: String,
         displayName: String,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        avatarBase64: String? = null
     ): Result<Unit> = runCatching {
         val cleanId = senderId.trim()
         if (cleanId.isBlank()) return@runCatching
         val cleanName = displayName.trim().ifBlank { "Athlète" }.take(32)
-        val payload = mapOf(
+        val payload = mutableMapOf<String, Any>(
             "senderId" to cleanId,
             "displayName" to cleanName,
             "updatedAtMs" to nowMs
         )
+        avatarBase64?.takeIf { it.isNotBlank() }?.let {
+            payload["avatarBase64"] = it
+        }
         directoryRef.child(cleanId).setValue(payload).await()
     }
 
@@ -54,11 +59,15 @@ class ChatDirectoryRepository(
                         .orEmpty()
                         .ifBlank { "Athlète" }
                     val updatedAtMs = child.child("updatedAtMs").getValue(Long::class.java) ?: 0L
+                    val avatarBase64 = child.child("avatarBase64")
+                        .getValue(String::class.java)
+                        ?.takeIf { it.isNotBlank() }
 
                     ChatDirectoryEntry(
                         senderId = senderId,
                         displayName = displayName,
-                        updatedAtMs = updatedAtMs
+                        updatedAtMs = updatedAtMs,
+                        avatarBase64 = avatarBase64
                     )
                 }.sortedByDescending { it.updatedAtMs }
 
