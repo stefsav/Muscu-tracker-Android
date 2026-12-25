@@ -57,6 +57,19 @@
                 android:resource="@xml/today_sessions_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".chat.MuscuChatWidgetProvider"
+            android:exported="false"
+            android:label="Tchat Muscu">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.stefsav.muscutracker.action.WIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_muscu_chat_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
