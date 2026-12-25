@@ -1,5 +1,6 @@
 package com.stefsav.muscutracker.chat
 
+import android.content.Context
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
@@ -18,6 +19,12 @@ data class ChatDirectoryEntry(
     val updatedAtMs: Long = 0L,
     val avatarBase64: String? = null
 )
+
+fun List<ChatDirectoryEntry>.cacheAvatars(context: Context) {
+    forEach { entry ->
+        cacheSenderAvatar(context, entry.senderId, entry.avatarBase64)
+    }
+}
 
 class ChatDirectoryRepository(
     private val database: FirebaseDatabase = FirebaseDatabase.getInstance(FIREBASE_DB_URL)
