@@ -102,12 +102,12 @@ fun LiveAthleteRoute(
 ) {
     val context: Context = LocalContext.current
 
-    val members by remember(directoryRepository, mySenderId) {
-        directoryRepository.observeMembers(excludeSenderId = mySenderId)
+    val allMembers by remember(directoryRepository) {
+        directoryRepository.observeMembers(excludeSenderId = "")
     }.collectAsState(initial = emptyList())
 
-    val member = remember(members, targetSenderId) {
-        members.firstOrNull { it.senderId == targetSenderId }
+    val member = remember(allMembers, targetSenderId) {
+        allMembers.firstOrNull { it.senderId == targetSenderId }
     }
 
     val avatarBitmap by produceState<Bitmap?>(
@@ -115,7 +115,7 @@ fun LiveAthleteRoute(
         key1 = targetSenderId,
         key2 = member?.avatarBase64
     ) {
-        members.cacheAvatars(context)
+        allMembers.cacheAvatars(context)
         value = decodeBase64Avatar(member?.avatarBase64)
             ?: context.getSharedPreferences("muscu_tracker_chat_prefs", Context.MODE_PRIVATE)
                 .getString("avatar_b64_$targetSenderId", null)
@@ -131,7 +131,8 @@ fun LiveAthleteRoute(
     }.collectAsState(initial = emptyList())
 
     val nowMs = System.currentTimeMillis()
-    val isOnline = member?.let { (nowMs - it.updatedAtMs) <= 5 * 60 * 1000L } ?: false
+    val isOnline = targetSenderId == mySenderId ||
+        (member?.let { (nowMs - it.updatedAtMs) <= 5 * 60 * 1000L } ?: false)
 
     val uiRecords = remember(rawRecords, nowMs) {
         rawRecords.map { rec ->
@@ -148,7 +149,7 @@ fun LiveAthleteRoute(
 
     val state = LiveAthleteUiState(
         senderId = targetSenderId,
-        displayName = member?.displayName ?: "Athlète",
+        displayName = member?.displayName?.ifBlank { null } ?: if (targetSenderId == mySenderId) "Moi" else "Athlète",
         isOnline = isOnline,
         isInWorkout = session.active,
         workoutTitle = session.workoutTitle,
