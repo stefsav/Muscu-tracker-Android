@@ -107,7 +107,10 @@ import com.stefsav.muscutracker.chat.ChatMessage
 import com.stefsav.muscutracker.chat.FirebaseGeneralChatRepository
 import com.stefsav.muscutracker.chat.FirebasePrivateChatRepository
 import com.stefsav.muscutracker.chat.GeneralChatScreen
+import com.stefsav.muscutracker.chat.LiveAthleteRepository
+import com.stefsav.muscutracker.chat.LiveAthleteRoute
 import com.stefsav.muscutracker.chat.OnlineUser
+import com.stefsav.muscutracker.chat.OnlineUsersBanner
 import com.stefsav.muscutracker.chat.PrivateChatScreen
 import com.stefsav.muscutracker.chat.clearUserPresence
 import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
@@ -349,6 +352,7 @@ class MainActivity : ComponentActivity() {
         requestedScreenState.value = intent.getStringExtra("open_screen")
     }
 }
+
 private val exercisesByMuscle: Map<String, List<String>> = mapOf(
     "Quadriceps" to listOf("Squat barre", "Presse à cuisses", "Leg extension", "Fentes avant"),
     "Ischio-jambiers" to listOf("Leg curl allongé", "Leg curl assis", "Soulevé de terre jambes tendues"),
@@ -1174,6 +1178,7 @@ private fun WheelPickerBox(label: String, value: String, options: List<String>, 
         }
     }
 }
+
 @Composable
 fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: () -> Unit = {}) {
     val context = LocalContext.current; val view = LocalView.current; val scope = rememberCoroutineScope(); val lifecycleOwner = LocalLifecycleOwner.current
@@ -1184,11 +1189,13 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
     val chatRepository = remember { FirebaseGeneralChatRepository() }
     val privateChatRepository = remember { FirebasePrivateChatRepository() }
     val chatDirectoryRepository = remember { ChatDirectoryRepository() }
+    val liveRepository = remember { LiveAthleteRepository() }
     val myChatSenderId = remember(context) { getOrCreateChatSenderId(context) }
 
     val restored = remember { loadActiveSession(context) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var currentScreen by remember { mutableStateOf(requestedScreen ?: "workout") }
+    var selectedLiveAthleteId by remember { mutableStateOf<String?>(null) }
     var activePrivateRecipientId by remember { mutableStateOf(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty()) }
     var activePrivateRecipientName by remember { mutableStateOf("Destinataire") }
     var gymStatus by remember { mutableStateOf(GymPresenceStatus(false)) }
@@ -1324,6 +1331,14 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                 scope.launch { runCatching { privateChatRepository.sendPrivateMessage(myChatSenderId, recipientId, ChatMessage(java.util.UUID.randomUUID().toString(), myChatSenderId, profile.firstName.ifBlank { "Athlète" }, summaryText, now, encodeAvatarBase64FromPath(profile.avatarPath), if (fitBase64 != null) fitFileName else null, fitBase64)) } }
             }
         }
+        scope.launch {
+            liveRepository.publishSessionUpdate(
+                senderId = myChatSenderId,
+                active = false,
+                workoutTitle = finalName,
+                feedbackNote = "${sets.size} séries • ${totalVolume.roundToInt()} kg • $estimatedCalories kcal"
+            )
+        }
         clearActiveSession(context); WorkoutForegroundService.stop(context); TodaySessionsWidgetUpdater.refresh(context); currentScreen = "summary"
     }
 
@@ -1384,6 +1399,25 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                         if (bytes != null) saveFitToAppFolderAndOpenGarminImport(context, bytes, "muscu_${currentFileStamp()}.fit") else Toast.makeText(context, "Erreur génération .FIT", Toast.LENGTH_LONG).show()
                     }, { currentScreen = "story_share" }, { currentScreen = "workout" })
                     "story_share" -> StoryShareScreen(profile, palette, blueTheme, diplomaLocation, { diplomaLocation = it; saveDiplomaLocation(context, it) }, summarySessionName, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, { fmt -> shareWorkoutImage(context, createWorkoutShareBitmap(context, fmt, summarySessionName, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, profile.avatarPath, profile.firstName, profile.isMale, blueTheme, diplomaLocation), "muscu_${fmt.name.lowercase()}_${currentFileStamp()}.png") }, { currentScreen = "summary" }, { currentScreen = "workout" })
+                    "live_athlete" -> {
+                        val targetId = selectedLiveAthleteId.orEmpty()
+                        if (targetId.isNotBlank()) {
+                            LiveAthleteRoute(
+                                targetSenderId = targetId,
+                                mySenderId = myChatSenderId,
+                                accentColor = GoldPill,
+                                onOpenPrivateChat = { senderId ->
+                                    activePrivateRecipientId = senderId
+                                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                        .edit().putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, senderId).apply()
+                                    currentScreen = "private_chat"
+                                },
+                                onBack = { currentScreen = "workout" }
+                            )
+                        } else {
+                            currentScreen = "workout"
+                        }
+                    }
                     "chat" -> GeneralChatScreen(profile.firstName, palette.cardSurface, CreamSurface, GoldPill, InkBlack, WhiteText, { currentScreen = "workout" }, chatRepository, profile.avatarPath)
                     "private_chat" -> {
                         val targetId = activePrivateRecipientId.ifBlank { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty() }
@@ -1449,6 +1483,13 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                     currentScreen = "private_chat"
                                 },
                                 onOpenGeneralChat = { currentScreen = "chat" }
+                            )
+                            OnlineUsersBanner(
+                                accentColor = GoldPill,
+                                onSelectAthlete = { senderId ->
+                                    selectedLiveAthleteId = senderId
+                                    currentScreen = "live_athlete"
+                                }
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Surface(shape = RoundedCornerShape(16.dp), color = CreamSurface, modifier = Modifier.weight(1f)) {
@@ -1519,6 +1560,14 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                             if (pauseRunning && pauseStartMillis != null) accumulatedPauseSec += ((now - pauseStartMillis!!) / 1000L).toInt().coerceAtLeast(1)
                                             pauseRunning = false; pauseStartMillis = null; elapsedPauseSec = 0; activeSegmentStartMillis = now; sessionTimerRunning = true
                                             playGongSound(GongCue.START_SET); WorkoutForegroundService.startOrUpdate(context, sets.size, totalVolume)
+                                            scope.launch {
+                                                liveRepository.publishSessionUpdate(
+                                                    senderId = myChatSenderId,
+                                                    active = true,
+                                                    workoutTitle = sessionName,
+                                                    currentExercise = selectedExercise
+                                                )
+                                            }
                                         } else {
                                             if (activeSegmentStartMillis != null) accumulatedActiveWorkSec += ((now - activeSegmentStartMillis!!) / 1000L).toInt().coerceAtLeast(0)
                                             sessionTimerRunning = false; activeSegmentStartMillis = null
@@ -1526,6 +1575,15 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                             sets.add(SetEntry(selectedMuscle, selectedExercise, reps, w, null, currentShortTimeString(), now))
                                             exerciseRecords = updateExerciseRecord(context, exerciseRecords, selectedExercise, reps, w, now)
                                             exerciseWeightUsage = updateExerciseWeightUsage(context, exerciseWeightUsage, selectedExercise, w)
+                                            scope.launch {
+                                                liveRepository.publishRecord(
+                                                    senderId = myChatSenderId,
+                                                    recordId = selectedExercise.lowercase(Locale.FRANCE).replace(Regex("[^a-z0-9]+"), "_"),
+                                                    label = selectedExercise,
+                                                    value = formatWeightNumber(w),
+                                                    unit = if (isGainageExercise(selectedExercise)) "s" else "kg"
+                                                )
+                                            }
                                             if (workoutMode != WorkoutMode.FREE) { setsDoneOnStep += 1; if (setsDoneOnStep >= targetSetsForStep) advanceProgramStep() }
                                             pauseStartMillis = now; elapsedPauseSec = 0; pauseRunning = true; playGongSound(GongCue.END_SET)
                                             persistCurrentState(); WorkoutForegroundService.startOrUpdate(context, sets.size, sets.sumOf { it.reps * it.weightKg }); TodaySessionsWidgetUpdater.refresh(context)
@@ -1554,6 +1612,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
         }
     }
 }
+
 @Composable
 private fun RecordsScreen(palette: AppPalette, records: Map<String, ExerciseMaxRecord>, weightUsage: Map<String, Map<String, Int>>, onSave: (String, String, Double, Double, Int) -> Unit, onSelect: (String, String) -> Unit, onBack: () -> Unit) {
     val view = LocalView.current; var filter by remember { mutableStateOf("Utilisés") }
