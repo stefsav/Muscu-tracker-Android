@@ -1,10 +1,10 @@
 package com.stefsav.muscutracker.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun OnlineUsersBanner(
     modifier: Modifier = Modifier,
-    accentColor: Color = Color(0xFF16A34A),
+    accentColor: Color = Color(0xFFF7B500),
     onSelectAthlete: ((senderId: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -51,64 +51,18 @@ fun OnlineUsersBanner(
         }
     }
 
-    if (onlineUsers.isEmpty()) {
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .background(color = Color.Gray, shape = CircleShape)
-            )
-            Text(
-                text = "Aucun membre en ligne",
-                style = TextStyle(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF121212)
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        return
-    }
+    if (onlineUsers.isEmpty()) return
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFFF6EAD1),
+        border = BorderStroke(2.dp, Color(0xFF121212))
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .background(color = Color(0xFF16A34A), shape = CircleShape)
-            )
-            Text(
-                text = "En ligne (${onlineUsers.size})",
-                style = TextStyle(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF121212)
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             items(onlineUsers, key = { it.senderId }) { user ->
                 val chipModifier = if (onSelectAthlete != null) {
@@ -122,23 +76,24 @@ fun OnlineUsersBanner(
                 Surface(
                     modifier = chipModifier,
                     shape = RoundedCornerShape(999.dp),
-                    color = accentColor.copy(alpha = 0.14f)
+                    color = accentColor,
+                    border = BorderStroke(1.5.dp, Color(0xFF121212))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(8.dp)
                                 .background(Color(0xFF16A34A), CircleShape)
                         )
                         Text(
                             text = user.author.ifBlank { "Athlète" },
                             style = TextStyle(
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Black,
                                 color = Color(0xFF121212)
                             ),
                             maxLines = 1,
