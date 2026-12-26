@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,10 +21,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -37,13 +37,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.stefsav.muscutracker.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private const val RECENT_PR_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L
+
+private val LiveFontFamily = FontFamily(
+    Font(R.font.vaseline_extra, FontWeight.Normal),
+    Font(R.font.vaseline_extra, FontWeight.Bold),
+    Font(R.font.vaseline_extra, FontWeight.Black)
+)
+
+private val CreamSurface = Color(0xFFF6EAD1)
+private val GoldPill = Color(0xFFF7B500)
+private val InkBlack = Color(0xFF121212)
 
 data class AthleteRecordItem(
     val id: String,
@@ -183,9 +198,10 @@ fun LiveAthleteScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = state.accentColor.copy(alpha = 0.14f))
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = CreamSurface,
+                border = BorderStroke(2.dp, InkBlack)
             ) {
                 Row(
                     modifier = Modifier
@@ -214,8 +230,12 @@ fun LiveAthleteScreen(
                         ) {
                             Text(
                                 text = state.displayName.take(1).uppercase(),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
+                                style = TextStyle(
+                                    fontFamily = LiveFontFamily,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 20.sp,
+                                    color = Color.White
+                                )
                             )
                         }
                     }
@@ -223,8 +243,12 @@ fun LiveAthleteScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = state.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            style = TextStyle(
+                                fontFamily = LiveFontFamily,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 20.sp,
+                                color = InkBlack
+                            )
                         )
                         val statusText = when {
                             state.isInWorkout -> "En séance"
@@ -233,7 +257,12 @@ fun LiveAthleteScreen(
                         }
                         Text(
                             text = if (state.updatedLabel.isNotBlank()) "$statusText • ${state.updatedLabel}" else statusText,
-                            style = MaterialTheme.typography.bodySmall
+                            style = TextStyle(
+                                fontFamily = LiveFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = InkBlack.copy(alpha = 0.8f)
+                            )
                         )
                     }
                 }
@@ -241,7 +270,11 @@ fun LiveAthleteScreen(
         }
 
         item {
-            Card(shape = RoundedCornerShape(16.dp)) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = CreamSurface,
+                border = BorderStroke(2.dp, InkBlack)
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -250,18 +283,43 @@ fun LiveAthleteScreen(
                 ) {
                     Text(
                         text = "Retour de séance",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        style = TextStyle(
+                            fontFamily = LiveFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 18.sp,
+                            color = InkBlack
+                        )
                     )
                     if (state.workoutTitle.isNotBlank()) {
-                        Text(text = "Séance : ${state.workoutTitle}")
+                        Text(
+                            text = "Séance : ${state.workoutTitle}",
+                            style = TextStyle(
+                                fontFamily = LiveFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = InkBlack
+                            )
+                        )
                     }
                     if (state.currentExercise.isNotBlank()) {
-                        Text(text = "En cours : ${state.currentExercise}")
+                        Text(
+                            text = "En cours : ${state.currentExercise}",
+                            style = TextStyle(
+                                fontFamily = LiveFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = InkBlack
+                            )
+                        )
                     }
                     Text(
                         text = state.feedbackNote.ifBlank { "Aucun retour publié pour l'instant." },
-                        style = MaterialTheme.typography.bodyMedium
+                        style = TextStyle(
+                            fontFamily = LiveFontFamily,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 15.sp,
+                            color = InkBlack
+                        )
                     )
                 }
             }
@@ -270,21 +328,43 @@ fun LiveAthleteScreen(
         item {
             Text(
                 text = "Records (PR)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
+                style = TextStyle(
+                    fontFamily = LiveFontFamily,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 20.sp,
+                    color = Color.White
+                )
             )
         }
 
         if (state.records.isEmpty()) {
             item {
-                Text(
-                    text = "Aucun record enregistré.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CreamSurface,
+                    border = BorderStroke(2.dp, InkBlack)
+                ) {
+                    Text(
+                        text = "Aucun record enregistré.",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        style = TextStyle(
+                            fontFamily = LiveFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = InkBlack
+                        )
+                    )
+                }
             }
         } else {
             items(state.records, key = { it.id }) { record ->
-                Card(shape = RoundedCornerShape(12.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CreamSurface,
+                    border = BorderStroke(2.dp, InkBlack)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -293,15 +373,35 @@ fun LiveAthleteScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = record.label, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = record.label,
+                                style = TextStyle(
+                                    fontFamily = LiveFontFamily,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 16.sp,
+                                    color = InkBlack
+                                )
+                            )
                             if (record.dateLabel.isNotBlank()) {
-                                Text(text = record.dateLabel, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = record.dateLabel,
+                                    style = TextStyle(
+                                        fontFamily = LiveFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = InkBlack.copy(alpha = 0.75f)
+                                    )
+                                )
                             }
                         }
                         Text(
                             text = if (record.isRecent) "PR • ${record.value}" else record.value,
-                            fontWeight = FontWeight.Bold,
-                            color = state.accentColor
+                            style = TextStyle(
+                                fontFamily = LiveFontFamily,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 16.sp,
+                                color = InkBlack
+                            )
                         )
                     }
                 }
@@ -312,16 +412,31 @@ fun LiveAthleteScreen(
             item {
                 Text(
                     text = "Derniers retours",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+                    style = TextStyle(
+                        fontFamily = LiveFontFamily,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 20.sp,
+                        color = Color.White
+                    )
                 )
             }
             items(state.recentNotes) { note ->
-                Card(shape = RoundedCornerShape(12.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CreamSurface,
+                    border = BorderStroke(2.dp, InkBlack)
+                ) {
                     Text(
                         text = note,
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodyMedium
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        style = TextStyle(
+                            fontFamily = LiveFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = InkBlack
+                        )
                     )
                 }
             }
@@ -334,15 +449,37 @@ fun LiveAthleteScreen(
             ) {
                 Button(
                     onClick = { onOpenPrivateChat(state.senderId) },
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(2.dp, InkBlack),
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldPill, contentColor = InkBlack),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Message privé")
+                    Text(
+                        text = "Message privé",
+                        style = TextStyle(
+                            fontFamily = LiveFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 16.sp,
+                            color = InkBlack
+                        )
+                    )
                 }
                 OutlinedButton(
                     onClick = onBack,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(2.dp, InkBlack),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = CreamSurface, contentColor = InkBlack),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Retour")
+                    Text(
+                        text = "Retour",
+                        style = TextStyle(
+                            fontFamily = LiveFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 16.sp,
+                            color = InkBlack
+                        )
+                    )
                 }
             }
         }
