@@ -110,7 +110,6 @@ import com.stefsav.muscutracker.chat.GeneralChatScreen
 import com.stefsav.muscutracker.chat.LiveAthleteRepository
 import com.stefsav.muscutracker.chat.LiveAthleteRoute
 import com.stefsav.muscutracker.chat.OnlineUser
-import com.stefsav.muscutracker.chat.OnlineUsersBanner
 import com.stefsav.muscutracker.chat.PrivateChatScreen
 import com.stefsav.muscutracker.chat.clearUserPresence
 import com.stefsav.muscutracker.chat.encodeAvatarBase64FromPath
@@ -1478,18 +1477,14 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                 activeRecipientId = activePrivateRecipientId,
                                 palette = palette,
                                 onSelectMember = { senderId, displayName ->
-                                    activePrivateRecipientId = senderId; activePrivateRecipientName = displayName
-                                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, senderId).apply()
-                                    currentScreen = "private_chat"
+                                    selectedLiveAthleteId = senderId
+                                    activePrivateRecipientId = senderId
+                                    activePrivateRecipientName = displayName
+                                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                        .edit().putString(KEY_PRIVATE_CHAT_RECIPIENT_ID, senderId).apply()
+                                    currentScreen = "live_athlete"
                                 },
                                 onOpenGeneralChat = { currentScreen = "chat" }
-                            )
-                            OnlineUsersBanner(
-                                accentColor = GoldPill,
-                                onSelectAthlete = { senderId ->
-                                    selectedLiveAthleteId = senderId
-                                    currentScreen = "live_athlete"
-                                }
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Surface(shape = RoundedCornerShape(16.dp), color = CreamSurface, modifier = Modifier.weight(1f)) {
