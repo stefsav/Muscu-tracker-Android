@@ -45,6 +45,29 @@ import java.util.Locale
 
 private const val RECENT_PR_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L
 
+data class AthleteRecordItem(
+    val id: String,
+    val label: String,
+    val value: String,
+    val dateLabel: String = "",
+    val isRecent: Boolean = false
+)
+
+data class LiveAthleteUiState(
+    val senderId: String,
+    val displayName: String,
+    val isOnline: Boolean,
+    val isInWorkout: Boolean,
+    val workoutTitle: String = "",
+    val currentExercise: String = "",
+    val feedbackNote: String = "",
+    val updatedLabel: String = "",
+    val avatarBitmap: Bitmap? = null,
+    val accentColor: Color = Color(0xFF2563EB),
+    val records: List<AthleteRecordItem> = emptyList(),
+    val recentNotes: List<String> = emptyList()
+)
+
 private fun decodeBase64Avatar(raw: String?): Bitmap? {
     if (raw.isNullOrBlank()) return null
     return try {
@@ -58,14 +81,12 @@ private fun decodeBase64Avatar(raw: String?): Bitmap? {
 
 private fun formatTimestampShort(tsMs: Long): String {
     if (tsMs <= 0L) return ""
-    val fmt = SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE)
-    return fmt.format(Date(tsMs))
+    return SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE).format(Date(tsMs))
 }
 
 private fun formatDateOnly(tsMs: Long): String {
     if (tsMs <= 0L) return ""
-    val fmt = SimpleDateFormat("dd/MM/yyyy", Locale.FRANCE)
-    return fmt.format(Date(tsMs))
+    return SimpleDateFormat("dd/MM/yyyy", Locale.FRANCE).format(Date(tsMs))
 }
 
 @Composable
@@ -146,4 +167,183 @@ fun LiveAthleteRoute(
         onBack = onBack,
         modifier = modifier
     )
+}
+
+@Composable
+fun LiveAthleteScreen(
+    state: LiveAthleteUiState,
+    onOpenPrivateChat: (String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = state.accentColor.copy(alpha = 0.14f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val bmp = state.avatarBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = state.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(state.accentColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = state.displayName.take(1).uppercase(),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val statusText = when {
+                            state.isInWorkout -> "En séance"
+                            state.isOnline -> "En ligne"
+                            else -> "Hors ligne"
+                        }
+                        Text(
+                            text = if (state.updatedLabel.isNotBlank()) "$statusText • ${state.updatedLabel}" else statusText,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Retour de séance",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (state.workoutTitle.isNotBlank()) {
+                        Text(text = "Séance : ${state.workoutTitle}")
+                    }
+                    if (state.currentExercise.isNotBlank()) {
+                        Text(text = "En cours : ${state.currentExercise}")
+                    }
+                    Text(
+                        text = state.feedbackNote.ifBlank { "Aucun retour publié pour l'instant." },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "Records (PR)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        if (state.records.isEmpty()) {
+            item {
+                Text(
+                    text = "Aucun record enregistré.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        } else {
+            items(state.records, key = { it.id }) { record ->
+                Card(shape = RoundedCornerShape(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = record.label, fontWeight = FontWeight.SemiBold)
+                            if (record.dateLabel.isNotBlank()) {
+                                Text(text = record.dateLabel, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Text(
+                            text = if (record.isRecent) "PR • ${record.value}" else record.value,
+                            fontWeight = FontWeight.Bold,
+                            color = state.accentColor
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.recentNotes.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Derniers retours",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            items(state.recentNotes) { note ->
+                Card(shape = RoundedCornerShape(12.dp)) {
+                    Text(
+                        text = note,
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = { onOpenPrivateChat(state.senderId) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Message privé")
+                }
+                OutlinedButton(
+                    onClick = onBack,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Retour")
+                }
+            }
+        }
+    }
 }
