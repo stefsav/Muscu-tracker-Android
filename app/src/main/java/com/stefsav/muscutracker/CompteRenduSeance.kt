@@ -9,7 +9,9 @@ package com.stefsav.muscutracker
 // Règles transparentes, volontairement simples :
 // - Intensité : nombre de séries, durée totale, densité
 //   (volume en kg par minute) et part de travail dans la durée.
-//   Ce sont des repères, pas une mesure physiologique.
+//   Ce sont des repères, pas une mesure physiologique. Séance très
+//   courte (< 6 séries ou < 10 minutes) : verdict « Séance courte »
+//   et pas de densité, qui serait gonflée par la faible durée.
 // - Comparaison : séance précédente du journal local des séances
 //   terminées (14 jours, déjà tenu par SessionLog pour le widget),
 //   en excluant la séance qui vient d'être enregistrée.
@@ -112,13 +114,20 @@ private fun compteRenduFmtKg(value: Double): String =
 
 private fun compteRenduFmtDuration(totalSec: Int): String {
     if (totalSec <= 0) return "—"
+    if (totalSec < 60) return "$totalSec s"
     val h = totalSec / 3600
     val m = (totalSec % 3600) / 60
-    return if (h > 0) "${h} h ${m} min" else "$m min"
+    val sec = totalSec % 60
+    return when {
+        h > 0 -> "${h} h ${m} min"
+        sec > 0 -> "$m min ${String.format(Locale.FRANCE, "%02d", sec)} s"
+        else -> "$m min"
+    }
 }
 
 private data class CompteRenduAnalysis(
     val verdict: String,
+    val isShortSession: Boolean,
     val verdictDetail: String,
     val intensityLines: List<String>,
     val muscleLines: List<String>,
@@ -147,6 +156,11 @@ private fun analyzeSession(
         null
     }
 
+    // Séance très courte : trop peu de séries ou trop brève pour
+    // juger l'intensité (densité et séries/heure seraient gonflées).
+    val isShortSession = setCount in 1..5 ||
+        (setCount > 0 && totalTimeSec in 1 until 600)
+
     // Verdict d'intensité : repères simples et affichés tels quels.
     var score = 0
     if (setCount >= 18) score += 2 else if (setCount >= 12) score += 1
@@ -155,6 +169,7 @@ private fun analyzeSession(
     if (workShare != null && workShare >= 45) score += 1
     val verdict = when {
         setCount == 0 -> "Séance vide"
+        isShortSession -> "Séance courte"
         score >= 6 -> "Très bonne intensité"
         score >= 4 -> "Bonne intensité"
         score >= 2 -> "Intensité modérée"
@@ -162,6 +177,8 @@ private fun analyzeSession(
     }
     val verdictDetail = when {
         setCount == 0 -> "Aucune série enregistrée : rien à évaluer."
+        isShortSession ->
+            "Séance courte : l'intensité se jugera mieux sur une séance complète."
         score >= 4 -> "Beau travail : volume et rythme sont au rendez-vous."
         score >= 2 -> "Séance correcte, il reste de la marge pour densifier."
         else -> "Séance douce : parfait en reprise ou en récupération active."
@@ -178,9 +195,13 @@ private fun analyzeSession(
             } else {
                 ""
             }
-        intensity += "Densité : ${density.roundToInt()} kg/min • " +
-            "${String.format(Locale.FRANCE, "%.0f", setsPerHour)} séries/heure" +
-            if (workShare != null) " • travail $workShare % du temps" else ""
+        if (isShortSession) {
+            intensity += "Densité non calculée : séance trop courte pour juger le rythme."
+        } else {
+            intensity += "Densité : ${density.roundToInt()} kg/min • " +
+                "${String.format(Locale.FRANCE, "%.0f", setsPerHour)} séries/heure" +
+                if (workShare != null) " • travail $workShare % du temps" else ""
+        }
     }
     if (previous != null && previous.volumeKg > 0) {
         val diffPct = ((totalVolumeKg - previous.volumeKg) * 100.0 / previous.volumeKg).roundToInt()
@@ -339,6 +360,7 @@ private fun analyzeSession(
 
     return CompteRenduAnalysis(
         verdict = verdict,
+        isShortSession = isShortSession,
         verdictDetail = verdictDetail,
         intensityLines = intensity,
         muscleLines = muscleLines + balanceLines,
@@ -434,7 +456,7 @@ fun CompteRenduSeanceCard(
                 )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = ActionGreen,
+                    color = if (analysis.isShortSession) GoldPill else ActionGreen,
                     border = BorderStroke(2.dp, InkBlack)
                 ) {
                     Text(
@@ -443,7 +465,7 @@ fun CompteRenduSeanceCard(
                             fontFamily = VaselineFontFamily,
                             fontWeight = FontWeight.Black,
                             fontSize = 15.sp,
-                            color = WhiteText
+                            color = if (analysis.isShortSession) InkBlack else WhiteText
                         ),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
