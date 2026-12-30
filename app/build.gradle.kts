@@ -91,4 +91,8 @@ dependencies {
     // 1.1.0-alpha12 = dernière version compatible compileSdk 35 / AGP 8.7.3.
     // La stable 1.1.0 exige compileSdk 36 + AGP 8.9.1 : ne pas monter sans les deux.
     implementation("androidx.health.connect:connect-client:1.1.0-alpha12")
+
+    // Page Aliments : scan code-barres Google (sans permission caméra,
+    // l'interface de scan est fournie par les services Google Play).
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
