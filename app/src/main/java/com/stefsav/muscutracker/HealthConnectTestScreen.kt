@@ -20,6 +20,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,15 +28,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,10 +49,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.HealthConnectClient
@@ -71,16 +73,20 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 private const val GARMIN_PACKAGE = "com.garmin.android.apps.connectmobile"
 
-// Couleurs de l'app (palette crimson/or/crème de MainActivity, recopiées
-// ici car les constantes de MainActivity sont privées à son fichier).
-private val SanteCream = Color(0xFFF6EAD1)
-private val SanteGold = Color(0xFFF7B500)
-private val SanteInk = Color(0xFF121212)
-private val SanteWhite = Color(0xFFFFFFFF)
+// Design de l'app : police Vaseline (R.font.vaseline_extra) et
+// couleurs exactes de MainActivity, rendues internal pour être
+// partagées entre fichiers du même module.
+private val SanteCream = CreamSurface
+private val SanteGold = GoldPill
+private val SanteInk = InkBlack
+private val SanteWhite = WhiteText
+private val SanteInner = CrimsonInner
+private val SanteGreen = ActionGreen
 
 // Mêmes 8 autorisations que le test : déjà accordées, rien à redemander.
 private val healthConnectPermissions: Set<String> = setOf(
@@ -140,9 +146,15 @@ private suspend fun readSanteGarmin(
     fun has(permission: String) = granted.contains(permission)
 
     var lastGarmin: Instant? = null
+    // Jamais d'heure future : les enregistrements d'intervalle
+    // (calories du jour 00:00 -> 23:59, pas, distance) ne sont pas
+    // notés ici, leur fin est la fin de journée, pas une mesure.
+    // Seuls les instants réels comptent : fin de sommeil, dernier
+    // échantillon FC, fin de séance Garmin, poids Garmin.
     fun noteGarmin(instant: Instant?) {
-        if (instant != null && (lastGarmin == null || instant.isAfter(lastGarmin))) {
-            lastGarmin = instant
+        val capped = instant?.let { if (it.isAfter(now)) now else it }
+        if (capped != null && (lastGarmin == null || capped.isAfter(lastGarmin))) {
+            lastGarmin = capped
         }
     }
 
@@ -192,14 +204,23 @@ private suspend fun readSanteGarmin(
     // Fréquence cardiaque du jour (Garmin uniquement) : dernier / min / max.
     if (has(HealthPermission.getReadPermission(HeartRateRecord::class))) {
         runCatching {
-            val samples = client.readRecords(
-                ReadRecordsRequest(
-                    HeartRateRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
+            val garminRecords = mutableListOf<HeartRateRecord>()
+            var pageToken: String? = null
+            do {
+                val response = client.readRecords(
+                    ReadRecordsRequest(
+                        HeartRateRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(startOfToday, now),
+                        pageSize = 5000,
+                        pageToken = pageToken
+                    )
                 )
-            ).records
-                .filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
-                .flatMap { it.samples }
+                garminRecords += response.records
+                    .filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
+                pageToken = response.pageToken
+            } while (!pageToken.isNullOrEmpty())
+            val samples = garminRecords.flatMap { it.samples }
+                .filter { !it.time.isAfter(now) }
             if (samples.isEmpty()) {
                 recuperation += SanteRow("❤️ Fréquence cardiaque", "aucune donnée Garmin aujourd'hui")
             } else {
@@ -228,7 +249,6 @@ private suspend fun readSanteGarmin(
                 aujourdHui += SanteRow("👟 Pas", "aucune donnée Garmin aujourd'hui")
             } else {
                 aujourdHui += SanteRow("👟 Pas", "${records.sumOf { it.count }}")
-                noteGarmin(records.maxOfOrNull { it.endTime })
             }
         }.onFailure { aujourdHui += SanteRow("👟 Pas", "lecture impossible") }
     }
@@ -247,7 +267,6 @@ private suspend fun readSanteGarmin(
             } else {
                 val total = records.sumOf { it.energy.inKilocalories }
                 aujourdHui += SanteRow("🔥 Calories totales", "${total.toInt()} kcal")
-                noteGarmin(records.maxOfOrNull { it.endTime })
             }
         }.onFailure { aujourdHui += SanteRow("🔥 Calories totales", "lecture impossible") }
     }
@@ -263,8 +282,7 @@ private suspend fun readSanteGarmin(
             ).records.filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
             val meters = records.sumOf { it.distance.inMeters }
             if (meters > 0) {
-                aujourdHui += SanteRow("📏 Distance", "${"%.2f".format(meters / 1000.0)} km")
-                noteGarmin(records.maxOfOrNull { it.endTime })
+                aujourdHui += SanteRow("📏 Distance", "${String.format(Locale.FRANCE, "%.2f", meters / 1000.0)} km")
             }
         }
     }
@@ -281,7 +299,6 @@ private suspend fun readSanteGarmin(
             val meters = records.sumOf { it.elevation.inMeters }
             if (meters > 0) {
                 aujourdHui += SanteRow("⛰️ Dénivelé", "${meters.toInt()} m")
-                noteGarmin(records.maxOfOrNull { it.endTime })
             }
         }
     }
@@ -323,7 +340,7 @@ private suspend fun readSanteGarmin(
             } else {
                 poids += SanteRow(
                     "⚖️ Poids",
-                    "${"%.1f".format(last.weight.inKilograms)} kg",
+                    "${String.format(Locale.FRANCE, "%.1f", last.weight.inKilograms)} kg",
                     "le ${santeFmtTime(last.time)} • via ${friendlySource(last.metadata.dataOrigin.packageName)}"
                 )
                 if (last.metadata.dataOrigin.packageName == GARMIN_PACKAGE) noteGarmin(last.time)
@@ -348,46 +365,84 @@ private fun SanteSectionCard(section: SanteSection) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = SanteCream
+        color = SanteCream,
+        border = BorderStroke(3.dp, SanteInk)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(SanteGold)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = SanteGold,
+                border = BorderStroke(2.dp, SanteInk)
             ) {
                 Text(
-                    section.title.uppercase(),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = SanteInk
+                    section.title.uppercase(Locale.FRANCE),
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp,
+                        color = SanteInk
+                    ),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                 )
             }
             section.rows.forEachIndexed { index, row ->
-                if (index > 0) HorizontalDivider(color = SanteInk.copy(alpha = 0.15f))
+                if (index > 0) HorizontalDivider(color = SanteInk.copy(alpha = 0.2f))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(row.label, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SanteInk)
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            row.label,
+                            style = TextStyle(
+                                fontFamily = VaselineFontFamily,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 20.sp,
+                                color = SanteInk
+                            )
+                        )
                         if (row.detail != null) {
-                            Text(row.detail, fontSize = 13.sp, color = SanteInk.copy(alpha = 0.7f))
+                            Text(
+                                row.detail,
+                                style = TextStyle(
+                                    fontFamily = VaselineFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    lineHeight = 19.sp,
+                                    color = SanteInk.copy(alpha = 0.78f)
+                                )
+                            )
                         }
                     }
-                    Text(row.value, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = SanteInk)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SanteInner,
+                        border = BorderStroke(2.5.dp, SanteInk)
+                    ) {
+                        Text(
+                            row.value,
+                            style = TextStyle(
+                                fontFamily = VaselineFontFamily,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 21.sp,
+                                color = SanteGold,
+                                textAlign = TextAlign.Center
+                            ),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-// Même nom et même signature que l'écran de test : MainActivity inchangé.
+// Même nom et même signature que l'écran de test : MainActivity inchangé
+// côté route (seul le libellé du menu devient « Santé Garmin »).
 @Composable
 fun HealthConnectTestScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -453,20 +508,52 @@ fun HealthConnectTestScreen(onBack: () -> Unit) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Santé Garmin", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = SanteWhite)
+        Text(
+            "Santé Garmin",
+            style = TextStyle(
+                fontFamily = VaselineFontFamily,
+                fontWeight = FontWeight.Black,
+                fontSize = 28.sp,
+                color = SanteWhite
+            )
+        )
         Text(
             "Ton sommeil, ta fréquence cardiaque et ton activité du jour, " +
                 "lus sur le téléphone depuis les données que ta montre partage. " +
                 "Lecture seule, rien n'est envoyé.",
-            fontSize = 15.sp,
-            color = SanteCream
+            style = TextStyle(
+                fontFamily = VaselineFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                color = SanteCream
+            )
         )
 
         status?.let {
-            Text(it, fontSize = 15.sp, color = SanteCream)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SanteCream,
+                border = BorderStroke(2.5.dp, SanteInk),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    it,
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        lineHeight = 20.sp,
+                        color = SanteInk
+                    ),
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
         }
 
         snapshot.sections.forEach { section ->
@@ -477,44 +564,44 @@ fun HealthConnectTestScreen(onBack: () -> Unit) {
             Text(
                 "Dernière donnée Garmin : ${snapshot.lastGarminLabel} " +
                     "(mise à jour quand la montre synchronise avec Garmin Connect).",
-                fontSize = 13.sp,
-                color = SanteCream.copy(alpha = 0.85f)
+                style = TextStyle(
+                    fontFamily = VaselineFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                    color = SanteCream
+                )
             )
         }
 
         if (client != null && !granted.containsAll(healthConnectPermissions)) {
-            Button(
-                onClick = { requestPermissions.launch(healthConnectPermissions) },
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SanteGold,
-                    contentColor = SanteInk
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Demander les autorisations", fontWeight = FontWeight.Bold)
-            }
+            VaselineButton(
+                "Demander les autorisations",
+                { requestPermissions.launch(healthConnectPermissions) },
+                Modifier.fillMaxWidth().height(58.dp),
+                SanteGold,
+                SanteInk,
+                20
+            )
         } else if (client != null) {
-            Button(
-                onClick = { refresh() },
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SanteGold,
-                    contentColor = SanteInk
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Relire les données", fontWeight = FontWeight.Bold)
-            }
+            VaselineButton(
+                "Relire les données",
+                { refresh() },
+                Modifier.fillMaxWidth().height(58.dp),
+                SanteGold,
+                SanteInk,
+                20
+            )
         }
 
-        OutlinedButton(
-            onClick = onBack,
-            shape = RoundedCornerShape(50),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Retour", fontWeight = FontWeight.Bold, color = SanteCream)
-        }
+        VaselineButton(
+            "Retour",
+            onBack,
+            Modifier.fillMaxWidth().height(54.dp),
+            SanteCream,
+            SanteInk,
+            20
+        )
     }
 }
 
@@ -529,13 +616,18 @@ class PermissionsRationaleActivity : ComponentActivity() {
                 Column(
                     Modifier
                         .fillMaxSize()
+                        .background(SanteCream)
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
                         "Santé Garmin — Muscu Tracker",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 24.sp,
+                            color = SanteInk
+                        )
                     )
                     Text(
                         "Muscu Tracker lit, uniquement sur ton téléphone et avec ton " +
@@ -544,19 +636,22 @@ class PermissionsRationaleActivity : ComponentActivity() {
                             "distance, dénivelé, poids et séances. Rien n'est écrit, rien " +
                             "n'est envoyé sur internet. Tu peux retirer l'autorisation à " +
                             "tout moment dans les réglages Health Connect.",
-                        fontSize = 16.sp
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            lineHeight = 22.sp,
+                            color = SanteInk
+                        )
                     )
-                    Button(
-                        onClick = { finish() },
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SanteGold,
-                            contentColor = SanteInk
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Fermer", fontWeight = FontWeight.Bold)
-                    }
+                    VaselineButton(
+                        "Fermer",
+                        { finish() },
+                        Modifier.fillMaxWidth().height(54.dp),
+                        SanteGold,
+                        SanteInk,
+                        20
+                    )
                 }
             }
         }

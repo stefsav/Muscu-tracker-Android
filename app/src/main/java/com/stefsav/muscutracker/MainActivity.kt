@@ -268,7 +268,7 @@ private fun playChoiceClick(view: View? = null) {
     }
 }
 
-private val VaselineFontFamily = FontFamily(
+internal val VaselineFontFamily = FontFamily(
     Font(R.font.vaseline_extra, FontWeight.Normal),
     Font(R.font.vaseline_extra, FontWeight.Medium),
     Font(R.font.vaseline_extra, FontWeight.SemiBold),
@@ -276,24 +276,24 @@ private val VaselineFontFamily = FontFamily(
     Font(R.font.vaseline_extra, FontWeight.Black)
 )
 
-private val CrimsonBgTop = Color(0xFFA81D17)
-private val CrimsonBgBottom = Color(0xFF8C1410)
-private val CrimsonCard = Color(0xFFC4332A)
-private val CrimsonInner = Color(0xFFB3251D)
+internal val CrimsonBgTop = Color(0xFFA81D17)
+internal val CrimsonBgBottom = Color(0xFF8C1410)
+internal val CrimsonCard = Color(0xFFC4332A)
+internal val CrimsonInner = Color(0xFFB3251D)
 private val BlueBgTop = Color(0xFF102A43)
 private val BlueBgBottom = Color(0xFF0A1929)
 private val BlueCard = Color(0xFF1E4976)
 private val BlueInner = Color(0xFF132F4C)
-private val CreamSurface = Color(0xFFF6EAD1)
-private val CreamMuted = Color(0xFFEBD9B7)
-private val GoldPill = Color(0xFFF7B500)
-private val ActionGreen = Color(0xFF16A34A)
-private val ActionRed = Color(0xFFDC2626)
+internal val CreamSurface = Color(0xFFF6EAD1)
+internal val CreamMuted = Color(0xFFEBD9B7)
+internal val GoldPill = Color(0xFFF7B500)
+internal val ActionGreen = Color(0xFF16A34A)
+internal val ActionRed = Color(0xFFDC2626)
 private val DisabledGreyPill = Color(0xFF9C9A96)
-private val InkBlack = Color(0xFF121212)
-private val WhiteText = Color(0xFFFFFFFF)
+internal val InkBlack = Color(0xFF121212)
+internal val WhiteText = Color(0xFFFFFFFF)
 
-private data class AppPalette(val bgTop: Color, val bgBottom: Color, val cardSurface: Color, val innerSurface: Color, val accentText: Color)
+internal data class AppPalette(val bgTop: Color, val bgBottom: Color, val cardSurface: Color, val innerSurface: Color, val accentText: Color)
 private data class AppUpdateInfo(val versionCode: Long, val versionName: String, val apkUrl: String, val notes: String)
 private data class GymSearchSuggestion(val title: String, val subtitle: String, val distanceMeters: Float? = null, val lat: Double? = null, val lon: Double? = null)
 private data class GymSearchOutcome(val suggestions: List<GymSearchSuggestion>, val gpsAnchored: Boolean)
@@ -936,7 +936,7 @@ private fun downloadAndInstallApkUpdate(context: Context, update: AppUpdateInfo)
 private fun cleanupApkDownloadWatcher(context: Context) { activeApkTimeoutRunnable?.let { apkMainHandler.removeCallbacks(it) }; activeApkReceiver?.let { runCatching { context.unregisterReceiver(it) } } }
 
 @Composable
-private fun VaselineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, containerColor: Color = GoldPill, contentColor: Color = InkBlack, fontSize: Int = 20) {
+internal fun VaselineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, containerColor: Color = GoldPill, contentColor: Color = InkBlack, fontSize: Int = 20) {
     Button(onClick = onClick, shape = RoundedCornerShape(999.dp), border = BorderStroke(2.dp, InkBlack), colors = ButtonDefaults.buttonColors(containerColor = containerColor, contentColor = contentColor), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), modifier = modifier) {
         Text(text, style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = fontSize.sp, textAlign = TextAlign.Center))
     }
@@ -1236,6 +1236,9 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
     var summaryVolume by remember { mutableStateOf(0.0) }; var summaryKcal by remember { mutableIntStateOf(0) }
     var summaryTotalSec by remember { mutableIntStateOf(0) }; var summaryWorkSec by remember { mutableIntStateOf(0) }; var summaryPauseSec by remember { mutableIntStateOf(0) }
     var recipientEmail by remember { mutableStateOf(getSavedEmail(context)) }
+    var showStopConfirm by remember { mutableStateOf(false) }
+    val sessionRecordsBeaten = remember { mutableStateListOf<String>() }
+    var summaryRecordsBeaten by remember { mutableStateOf<List<String>>(emptyList()) }
 
     fun persistCurrentState() = saveActiveSession(context, PersistedSession(sessionName, sessionDateStr, startTime, startMillis, endTime, endMillis, null, pauseStartMillis, pauseRunning, accumulatedPauseSec, null, accumulatedActiveWorkSec, activeSegmentStartMillis, sessionTimerRunning, workoutMode.name, programStepIndex, targetSetsForStep, setsDoneOnStep, selectedMuscle, selectedExercise, sets.toList()))
     fun applyExerciseDefaults(exercise: String, fallbackReps: Int? = null) {
@@ -1318,6 +1321,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
         summarySessionName = finalName; summaryStartTime = startTime ?: currentTimeString(); summaryEndTime = finalEnd
         summarySets.clear(); summarySets.addAll(sets); summaryVolume = totalVolume; summaryKcal = estimatedCalories
         summaryTotalSec = totalSec; summaryWorkSec = liveSessionSec; summaryPauseSec = accumulatedPauseSec + elapsedPauseSec
+        summaryRecordsBeaten = sessionRecordsBeaten.toList(); sessionRecordsBeaten.clear()
         if (sets.isNotEmpty()) {
             SessionLog.add(context, FinishedSession(LocalDate.now().toString(), finalName, summaryStartTime!!, finalEnd, sets.size, sets.sumOf { it.reps }, totalVolume, estimatedCalories, totalSec))
             val fitBytes = runCatching { buildWorkoutFit(context, sets.toList(), profile) }.getOrNull()
@@ -1354,7 +1358,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                             Text("Mode de séance", style = drawerTextStyle.copy(fontSize = 17.sp))
                             WorkoutMode.entries.forEach { mode -> NavigationDrawerItem(label = { Text(mode.label, style = drawerTextStyle) }, selected = workoutMode == mode, onClick = { playChoiceClick(view); activateProgramMode(mode); scope.launch { drawerState.close() } }) }
                             HorizontalDivider()
-                            listOf("workout" to "Séance", "records" to "Références & Records", "abs_program" to "Programme abdos maison", "profile" to "Profil", "summary" to "Compte rendu", "story_share" to "Story & Partage", "chat" to "Tchat général", "private_chat" to "Tchat privé", "health_test" to "Test Health Connect","guide" to "Mode d'emploi").forEach { (route, title) ->
+                            listOf("workout" to "Séance", "records" to "Références & Records", "abs_program" to "Programme abdos maison", "profile" to "Profil", "summary" to "Compte rendu", "story_share" to "Story & Partage", "chat" to "Tchat général", "private_chat" to "Tchat privé", "health_test" to "Santé Garmin","guide" to "Mode d'emploi").forEach { (route, title) ->
                                 NavigationDrawerItem(label = { Text(title, style = drawerTextStyle) }, selected = currentScreen == route, onClick = { playChoiceClick(view); currentScreen = route; scope.launch { drawerState.close() } })
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1388,7 +1392,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                             currentScreen = "workout"
                         }, { currentScreen = "workout" })
                     }
-                    "summary" -> SummaryScreen(profile, profileConfigured, palette, { currentScreen = "profile" }, summarySessionName, { summarySessionName = it }, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, recipientEmail, { recipientEmail = it; saveEmail(context, it) }, {
+                    "summary" -> SummaryScreen(profile, profileConfigured, palette, { currentScreen = "profile" }, summarySessionName, { summarySessionName = it }, sessionDateStr, summaryStartTime, summaryEndTime, summarySets, summaryVolume, summaryKcal, summaryTotalSec, summaryWorkSec, summaryPauseSec, summaryRecordsBeaten, recipientEmail, { recipientEmail = it; saveEmail(context, it) }, {
                         if (summarySets.isEmpty()) { Toast.makeText(context, "Aucune série à exporter", Toast.LENGTH_SHORT).show(); return@SummaryScreen }
                         val bytes = runCatching { buildWorkoutFit(context, summarySets.toList(), profile) }.getOrNull()
                         if (bytes != null) saveFitToDownloadsAndSendEmail(context, bytes, "muscu_${currentFileStamp()}.fit", recipientEmail, "$summarySessionName • ${summaryVolume.roundToInt()} kg") else Toast.makeText(context, "Erreur génération .FIT", Toast.LENGTH_LONG).show()
@@ -1494,8 +1498,20 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                         BasicTextField(value = sessionName, onValueChange = { sessionName = it; sessionNameCustomizedByUser = true }, singleLine = true, textStyle = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = InkBlack), cursorBrush = SolidColor(InkBlack), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
                                     }
                                 }
-                                Surface(shape = CircleShape, color = ActionRed, border = BorderStroke(3.dp, InkBlack), modifier = Modifier.size(78.dp).clickable { playChoiceClick(view); stopSessionAndOpenSummary() }) {
+                                Surface(shape = CircleShape, color = ActionRed, border = BorderStroke(3.dp, InkBlack), modifier = Modifier.size(78.dp).clickable { playChoiceClick(view); showStopConfirm = true }) {
                                     Box(contentAlignment = Alignment.Center) { Text("Stop", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 22.sp, color = WhiteText)) }
+                                }
+                            }
+                            if (showStopConfirm) {
+                                Dialog(onDismissRequest = { showStopConfirm = false }) {
+                                    Surface(shape = RoundedCornerShape(24.dp), color = CreamSurface, border = BorderStroke(3.dp, InkBlack), modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("Terminer la séance ?", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 26.sp, color = InkBlack, textAlign = TextAlign.Center))
+                                            Text("${sets.size} série(s) enregistrée(s) • ${totalVolume.roundToInt()} kg", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkBlack, textAlign = TextAlign.Center))
+                                            VaselineButton("Continuer la séance", { playChoiceClick(view); showStopConfirm = false }, Modifier.fillMaxWidth().height(58.dp), ActionGreen, WhiteText, 20)
+                                            VaselineButton("Terminer", { playChoiceClick(view); showStopConfirm = false; stopSessionAndOpenSummary() }, Modifier.fillMaxWidth().height(58.dp), ActionRed, WhiteText, 20)
+                                        }
+                                    }
                                 }
                             }
                             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = palette.cardSurface) {
@@ -1569,6 +1585,12 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                                             sessionTimerRunning = false; activeSegmentStartMillis = null
                                             val reps = repsText.toIntOrNull() ?: 1; val w = weightText.replace(",", ".").toDoubleOrNull() ?: 0.0
                                             sets.add(SetEntry(selectedMuscle, selectedExercise, reps, w, null, currentShortTimeString(), now))
+                                            val previousRecord = exerciseRecords[selectedExercise]
+                                            if (w > 0.0 && previousRecord != null && previousRecord.maxWeightKg > 0.0 &&
+                                                (w > previousRecord.maxWeightKg || (w == previousRecord.maxWeightKg && reps > previousRecord.repsAtMax))
+                                            ) {
+                                                sessionRecordsBeaten.add("$selectedExercise : ${formatWeightNumber(w)} kg × $reps (ancien max ${formatWeightNumber(previousRecord.maxWeightKg)} kg × ${previousRecord.repsAtMax})")
+                                            }
                                             exerciseRecords = updateExerciseRecord(context, exerciseRecords, selectedExercise, reps, w, now)
                                             exerciseWeightUsage = updateExerciseWeightUsage(context, exerciseWeightUsage, selectedExercise, w)
                                             scope.launch {
@@ -1768,7 +1790,7 @@ private fun ProfileScreen(currentProfile: UserProfile, currentGymName: String, c
 }
 
 @Composable
-private fun SummaryScreen(profile: UserProfile, profileConfigured: Boolean, palette: AppPalette, onOpenProfile: () -> Unit, sessionName: String, onSessionNameChange: (String) -> Unit, sessionDateStr: String, startTime: String?, endTime: String?, sets: List<SetEntry>, totalVolumeKg: Double, estimatedCalories: Int, totalTimeSec: Int, workTimeSec: Int, pauseTimeSec: Int, recipientEmail: String, onEmailChange: (String) -> Unit, onExportAndSendFit: () -> Unit, onExportForGarminAndOpen: () -> Unit, onOpenStoryShare: () -> Unit, onBackToWorkout: () -> Unit) {
+private fun SummaryScreen(profile: UserProfile, profileConfigured: Boolean, palette: AppPalette, onOpenProfile: () -> Unit, sessionName: String, onSessionNameChange: (String) -> Unit, sessionDateStr: String, startTime: String?, endTime: String?, sets: List<SetEntry>, totalVolumeKg: Double, estimatedCalories: Int, totalTimeSec: Int, workTimeSec: Int, pauseTimeSec: Int, recordsBeaten: List<String>, recipientEmail: String, onEmailChange: (String) -> Unit, onExportAndSendFit: () -> Unit, onExportForGarminAndOpen: () -> Unit, onOpenStoryShare: () -> Unit, onBackToWorkout: () -> Unit) {
     val view = LocalView.current; val style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkBlack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Compte rendu", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
@@ -1781,6 +1803,7 @@ private fun SummaryScreen(profile: UserProfile, profileConfigured: Boolean, pale
                 Text("Total ${formatDurationHms(totalTimeSec)} • Travail ${formatDurationHms(workTimeSec)} • Repos ${formatDurationHms(pauseTimeSec)}", style = style)
             }
         }
+        CompteRenduSeanceCard(sessionName, sets, totalVolumeKg, totalTimeSec, workTimeSec, pauseTimeSec, recordsBeaten)
         Surface(shape = RoundedCornerShape(18.dp), color = palette.cardSurface, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(recipientEmail, onEmailChange, label = { Text("E-mail destinataire", style = style) }, textStyle = style, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
@@ -1822,7 +1845,7 @@ private fun GuideScreen(palette: AppPalette, onBackToWorkout: () -> Unit) {
         Text("Mode d'emploi", style = TextStyle(fontFamily = VaselineFontFamily, fontWeight = FontWeight.Black, fontSize = 24.sp, color = WhiteText))
         Surface(shape = RoundedCornerShape(18.dp), color = CreamSurface, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("• Séance : barre d'avatars en ligne pour ouvrir un tchat privé direct ; bouton rond Stop pour clôturer.", style = style)
+                Text("• Séance : barre d'avatars en ligne pour ouvrir un tchat privé direct ; bouton rond Stop puis confirmation pour clôturer (Continuer si appui par erreur).", style = style)
                 Text("• Modes (Libre, Haut, Bas) : accessibles dans le menu latéral avec enchaînement guidé.", style = style)
                 Text("• Tchat privé : sélection du destinataire dans Profil ou par avatar, envoi auto du bilan + .FIT à la fin.", style = style)
                 Text("• Compte rendu : bilan et exports .FIT agrandis.", style = style)
