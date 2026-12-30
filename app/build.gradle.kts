@@ -86,4 +86,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
 
     implementation("com.google.android.gms:play-services-location:21.2.0")
+
+    // TEST Health Connect (lecture seule).
+    // 1.1.0-alpha12 = dernière version compatible compileSdk 35 / AGP 8.7.3.
+    // La stable 1.1.0 exige compileSdk 36 + AGP 8.9.1 : ne pas monter sans les deux.
+    implementation("androidx.health.connect:connect-client:1.1.0-alpha12")
 }
