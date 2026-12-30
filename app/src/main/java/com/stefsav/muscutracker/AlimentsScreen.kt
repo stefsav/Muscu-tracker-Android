@@ -812,7 +812,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
 
     fun takePhoto() {
         runCatching {
-            val dir = File(context.cacheDir, "aliments").apply { mkdirs() }
+            val dir = File(context.cacheDir, "camera").apply { mkdirs() }
             val file = File(dir, "assiette_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(
                 context, "${context.packageName}.fileprovider", file
