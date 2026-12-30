@@ -2,7 +2,8 @@ package com.stefsav.muscutracker
 
 // Page « Aliments » — suivi simple calories + macros, demandé le
 // 2026-12-30, refondue le même jour en 3 onglets : Alimentation
-// (4 repas comme Cockpit), Hydratation (bouteille/tasses visuelles)
+// (4 repas comme Cockpit), Hydratation compacte sur un écran
+// (café + expresso ensemble, contenants réalistes dessinés)
 // et Paramètres (tous les réglages regroupés, hors de la page).
 // Tout est local (SharedPreferences) : aucun envoi
 // Firebase. Trois appels réseau seulement, à la demande :
@@ -44,6 +45,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -66,6 +68,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +80,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
@@ -232,8 +237,8 @@ private fun todayKey(): String = LocalDate.now().toString()
 private val ALIM_MEALS = listOf(
     Triple("petit_dejeuner", "Petit-déjeuner", 0.25),
     Triple("dejeuner", "Déjeuner", 0.35),
-    Triple("en_cas", "En-cas", 0.10),
-    Triple("diner", "Dîner", 0.30)
+    Triple("diner", "Dîner", 0.30),
+    Triple("en_cas", "En-cas", 0.10)
 )
 
 private fun mealLabel(meal: String): String =
@@ -790,44 +795,6 @@ private fun AlimField(
     }
 }
 
-// Jauge consommé / cible, rouge en dépassement.
-@Composable
-private fun AlimGauge(label: String, consumed: Double, target: Double, unit: String) {
-    val ratio = if (target > 0) (consumed / target).toFloat() else 0f
-    val over = consumed > target && target > 0
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            AlimText(label, 17)
-            AlimText(
-                "${fmtNum(consumed)} / ${fmtNum(target)} $unit" +
-                    if (over) "  (+${fmtNum(consumed - target)})"
-                    else "  (reste ${fmtNum(target - consumed)})",
-                16,
-                color = if (over) ActionRed else InkBlack
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(18.dp)
-                .background(Color.White, RoundedCornerShape(999.dp))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(ratio.coerceIn(0f, 1f))
-                    .height(18.dp)
-                    .background(
-                        if (over) ActionRed else ActionGreen,
-                        RoundedCornerShape(999.dp)
-                    )
-            )
-        }
-    }
-}
-
 @Composable
 private fun AlimDraftForm(
     draft: FoodDraft,
@@ -881,8 +848,77 @@ private fun AlimBadge(text: String, ok: Boolean) {
     }
 }
 
-// Contenant dessiné qui se remplit : bouteille (eau), tasse (café),
-// petite tasse (expresso), mug (infusion). fraction 0..1 = niveau.
+
+// Bouton pilule compact (hydratation / modes) : moins de hauteur que
+// VaselineButton pour tenir sur un seul écran.
+@Composable
+private fun AlimCompactButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = GoldPill,
+    contentColor: Color = InkBlack,
+    fontSize: Int = 14
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        border = BorderStroke(2.dp, InkBlack),
+        modifier = modifier.clickable { onClick() }
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = VaselineFontFamily,
+                fontWeight = FontWeight.Black,
+                fontSize = fontSize.sp,
+                color = contentColor,
+                textAlign = TextAlign.Center
+            ),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+        )
+    }
+}
+
+// Barre macro du résumé (esprit Cockpit) sur fond rouge.
+@Composable
+private fun AlimMacroBar(
+    label: String,
+    consumed: Double,
+    target: Double,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val ratio = if (target > 0) (consumed / target).toFloat().coerceIn(0f, 1f) else 0f
+    val over = target > 0 && consumed > target
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        AlimText(label, 14, color = CreamSurface)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(7.dp)
+                .background(Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(ratio)
+                    .height(7.dp)
+                    .background(if (over) ActionRed else color, RoundedCornerShape(999.dp))
+            )
+        }
+        AlimText(
+            "${fmtNum(consumed)} / ${fmtNum(target)} g",
+            14,
+            color = if (over) GoldPill else WhiteText
+        )
+    }
+}
+
+// Contenant dessiné qui se remplit, formes réalistes inspirées des
+// silhouettes fournies : bouteille élancée à col/épaules/bouchon,
+// tasse arrondie sur soucoupe, petite tasse expresso, mug cylindrique
+// à anse épaisse. Liquide coloré clippé dans la forme, surface
+// elliptique, reflets. fraction 0..1 = niveau.
 @Composable
 private fun DrinkShape(type: String, fraction: Float, modifier: Modifier = Modifier) {
     val level = fraction.coerceIn(0f, 1f)
@@ -890,196 +926,266 @@ private fun DrinkShape(type: String, fraction: Float, modifier: Modifier = Modif
         "Eau" -> Color(0xFF2E9BD6)
         "Café" -> Color(0xFF7A4A21)
         "Expresso" -> Color(0xFF3E2412)
-        else -> Color(0xFFB7791F)
+        else -> Color(0xFF9A7B24)
+    }
+    val liquidLight = when (type) {
+        "Eau" -> Color(0xFF8FD3F2)
+        "Café" -> Color(0xFFB07A45)
+        "Expresso" -> Color(0xFF7A4A21)
+        else -> Color(0xFFC9A94E)
     }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val stroke = 5f
+        val stroke = (minOf(w, h) * 0.045f).coerceIn(3.5f, 7f)
+
+        fun liquidPath(left: Float, right: Float, topY: Float, bottomY: Float): Path {
+            val wave = h * 0.012f
+            return Path().apply {
+                moveTo(left, topY)
+                quadraticTo(
+                    left + (right - left) * 0.25f, topY - wave,
+                    left + (right - left) * 0.50f, topY
+                )
+                quadraticTo(
+                    left + (right - left) * 0.75f, topY + wave,
+                    right, topY
+                )
+                lineTo(right, bottomY)
+                lineTo(left, bottomY)
+                close()
+            }
+        }
+
         when (type) {
             "Eau" -> {
-                // Bouteille : bouchon, goulot, épaules, corps arrondi.
-                val bodyTop = h * 0.22f
-                val bodyLeft = w * 0.22f
-                val bodyRight = w * 0.78f
-                val bodyBottom = h * 0.97f
-                // Liquide dans le corps.
-                val fillTop = bodyBottom - (bodyBottom - bodyTop) * level
-                if (level > 0f) {
-                    drawRoundRect(
-                        color = liquid,
-                        topLeft = Offset(bodyLeft + stroke, fillTop),
-                        size = Size(
-                            bodyRight - bodyLeft - stroke * 2,
-                            bodyBottom - fillTop - stroke
-                        ),
-                        cornerRadius = CornerRadius(18f, 18f)
+                // Bouteille élancée : bouchon, col, épaules, corps.
+                val body = Path().apply {
+                    moveTo(w * 0.395f, h * 0.115f)
+                    lineTo(w * 0.395f, h * 0.245f)
+                    cubicTo(
+                        w * 0.395f, h * 0.315f,
+                        w * 0.205f, h * 0.345f,
+                        w * 0.205f, h * 0.465f
                     )
+                    lineTo(w * 0.205f, h * 0.935f)
+                    quadraticTo(w * 0.205f, h * 0.985f, w * 0.285f, h * 0.985f)
+                    lineTo(w * 0.715f, h * 0.985f)
+                    quadraticTo(w * 0.795f, h * 0.985f, w * 0.795f, h * 0.935f)
+                    lineTo(w * 0.795f, h * 0.465f)
+                    cubicTo(
+                        w * 0.795f, h * 0.345f,
+                        w * 0.605f, h * 0.315f,
+                        w * 0.605f, h * 0.245f
+                    )
+                    lineTo(w * 0.605f, h * 0.115f)
+                    close()
                 }
-                // Contour du corps.
-                drawRoundRect(
-                    color = InkBlack,
-                    topLeft = Offset(bodyLeft, bodyTop),
-                    size = Size(bodyRight - bodyLeft, bodyBottom - bodyTop),
-                    cornerRadius = CornerRadius(22f, 22f),
-                    style = Stroke(stroke)
-                )
-                // Goulot + bouchon.
+                drawPath(body, Color.White.copy(alpha = 0.92f))
+                if (level > 0f) {
+                    val fillTop = h * 0.975f - (h * 0.975f - h * 0.17f) * level
+                    clipPath(body) {
+                        drawPath(
+                            liquidPath(w * 0.16f, w * 0.84f, fillTop, h * 1.0f),
+                            liquid
+                        )
+                        drawOval(
+                            color = liquidLight,
+                            topLeft = Offset(w * 0.24f, fillTop - h * 0.016f),
+                            size = Size(w * 0.52f, h * 0.032f)
+                        )
+                        // Reflet vertical dans le liquide.
+                        drawLine(
+                            Color.White.copy(alpha = 0.38f),
+                            Offset(w * 0.315f, max(fillTop + h * 0.05f, h * 0.48f)),
+                            Offset(w * 0.315f, h * 0.90f),
+                            strokeWidth = w * 0.055f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                drawPath(body, InkBlack, style = Stroke(stroke))
+                // Anneau du col + bouchon strié.
                 drawLine(
-                    InkBlack,
-                    Offset(w * 0.40f, bodyTop),
-                    Offset(w * 0.40f, h * 0.10f),
-                    stroke
-                )
-                drawLine(
-                    InkBlack,
-                    Offset(w * 0.60f, bodyTop),
-                    Offset(w * 0.60f, h * 0.10f),
-                    stroke
+                    InkBlack, Offset(w * 0.375f, h * 0.125f),
+                    Offset(w * 0.625f, h * 0.125f), stroke
                 )
                 drawRoundRect(
                     color = GoldPill,
-                    topLeft = Offset(w * 0.36f, h * 0.02f),
-                    size = Size(w * 0.28f, h * 0.09f),
-                    cornerRadius = CornerRadius(8f, 8f)
+                    topLeft = Offset(w * 0.355f, h * 0.018f),
+                    size = Size(w * 0.29f, h * 0.085f),
+                    cornerRadius = CornerRadius(7f, 7f)
                 )
                 drawRoundRect(
                     color = InkBlack,
-                    topLeft = Offset(w * 0.36f, h * 0.02f),
-                    size = Size(w * 0.28f, h * 0.09f),
-                    cornerRadius = CornerRadius(8f, 8f),
+                    topLeft = Offset(w * 0.355f, h * 0.018f),
+                    size = Size(w * 0.29f, h * 0.085f),
+                    cornerRadius = CornerRadius(7f, 7f),
                     style = Stroke(stroke)
                 )
-            }
-            "Expresso" -> {
-                // Petite tasse évasée + anse + soucoupe.
-                val top = h * 0.30f
-                val bottom = h * 0.78f
-                val leftTop = w * 0.14f
-                val rightTop = w * 0.72f
-                val leftBottom = w * 0.24f
-                val rightBottom = w * 0.62f
-                val fillTop = bottom - (bottom - top) * level
-                if (level > 0f) {
-                    val t = (fillTop - top) / (bottom - top)
-                    val l = leftTop + (leftBottom - leftTop) * t
-                    val r = rightTop + (rightBottom - rightTop) * t
-                    val path = Path().apply {
-                        moveTo(l + stroke, fillTop)
-                        lineTo(r - stroke, fillTop)
-                        lineTo(rightBottom - stroke, bottom - stroke)
-                        lineTo(leftBottom + stroke, bottom - stroke)
-                        close()
-                    }
-                    drawPath(path, liquid)
+                listOf(0.425f, 0.50f, 0.575f).forEach { x ->
+                    drawLine(
+                        InkBlack.copy(alpha = 0.55f),
+                        Offset(w * x, h * 0.032f), Offset(w * x, h * 0.09f),
+                        stroke * 0.55f
+                    )
                 }
-                val outline = Path().apply {
-                    moveTo(leftTop, top)
-                    lineTo(rightTop, top)
-                    lineTo(rightBottom, bottom)
-                    lineTo(leftBottom, bottom)
+            }
+            "Café", "Expresso" -> {
+                // Tasse arrondie, ouverture elliptique, anse, soucoupe.
+                val cupLeft = w * 0.08f
+                val cupRight = w * 0.72f
+                val cupTop = h * 0.18f
+                val cupBottom = h * 0.76f
+                val body = Path().apply {
+                    moveTo(cupLeft, cupTop)
+                    cubicTo(
+                        cupLeft + w * 0.015f, h * 0.48f,
+                        w * 0.17f, h * 0.68f,
+                        w * 0.27f, cupBottom
+                    )
+                    quadraticTo(w * 0.40f, h * 0.80f, w * 0.53f, cupBottom)
+                    cubicTo(
+                        w * 0.63f, h * 0.68f,
+                        cupRight - w * 0.015f, h * 0.48f,
+                        cupRight, cupTop
+                    )
+                    quadraticTo(w * 0.40f, h * 0.26f, cupLeft, cupTop)
                     close()
                 }
-                drawPath(outline, InkBlack, style = Stroke(stroke))
-                // Anse.
-                drawArc(
-                    color = InkBlack,
-                    startAngle = -70f,
-                    sweepAngle = 140f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.66f, h * 0.38f),
-                    size = Size(w * 0.30f, h * 0.32f),
-                    style = Stroke(stroke)
-                )
-                // Soucoupe.
-                drawLine(
-                    InkBlack,
-                    Offset(w * 0.08f, h * 0.90f),
-                    Offset(w * 0.82f, h * 0.90f),
-                    stroke
-                )
-            }
-            "Café" -> {
-                // Tasse évasée + anse + soucoupe, plus grande.
-                val top = h * 0.16f
-                val bottom = h * 0.80f
-                val leftTop = w * 0.10f
-                val rightTop = w * 0.74f
-                val leftBottom = w * 0.22f
-                val rightBottom = w * 0.62f
-                val fillTop = bottom - (bottom - top) * level
+                // Anse derrière le corps.
+                val handle = Path().apply {
+                    moveTo(cupRight - w * 0.03f, h * 0.30f)
+                    cubicTo(
+                        w * 0.94f, h * 0.30f,
+                        w * 0.96f, h * 0.58f,
+                        w * 0.64f, h * 0.64f
+                    )
+                }
+                drawPath(handle, InkBlack, style = Stroke(stroke * 1.55f, cap = StrokeCap.Round))
+                drawPath(body, Color.White.copy(alpha = 0.95f))
                 if (level > 0f) {
-                    val t = (fillTop - top) / (bottom - top)
-                    val l = leftTop + (leftBottom - leftTop) * t
-                    val r = rightTop + (rightBottom - rightTop) * t
-                    val path = Path().apply {
-                        moveTo(l + stroke, fillTop)
-                        lineTo(r - stroke, fillTop)
-                        lineTo(rightBottom - stroke, bottom - stroke)
-                        lineTo(leftBottom + stroke, bottom - stroke)
-                        close()
+                    val fillTop = cupBottom - (cupBottom - h * 0.24f) * level
+                    clipPath(body) {
+                        drawPath(
+                            liquidPath(w * 0.03f, w * 0.78f, fillTop, h * 0.84f),
+                            liquid
+                        )
+                        drawOval(
+                            color = liquidLight,
+                            topLeft = Offset(w * 0.15f, fillTop - h * 0.028f),
+                            size = Size(w * 0.50f, h * 0.056f)
+                        )
+                        drawLine(
+                            Color.White.copy(alpha = 0.30f),
+                            Offset(w * 0.22f, max(fillTop + h * 0.06f, h * 0.42f)),
+                            Offset(w * 0.27f, h * 0.68f),
+                            strokeWidth = w * 0.045f,
+                            cap = StrokeCap.Round
+                        )
                     }
-                    drawPath(path, liquid)
                 }
-                val outline = Path().apply {
-                    moveTo(leftTop, top)
-                    lineTo(rightTop, top)
-                    lineTo(rightBottom, bottom)
-                    lineTo(leftBottom, bottom)
-                    close()
-                }
-                drawPath(outline, InkBlack, style = Stroke(stroke))
-                drawArc(
+                drawPath(body, InkBlack, style = Stroke(stroke))
+                // Ouverture elliptique.
+                drawOval(
+                    color = if (level > 0.92f) liquid else CreamSurface,
+                    topLeft = Offset(cupLeft, cupTop - h * 0.045f),
+                    size = Size(cupRight - cupLeft, h * 0.09f)
+                )
+                drawOval(
                     color = InkBlack,
-                    startAngle = -70f,
-                    sweepAngle = 140f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.68f, h * 0.26f),
-                    size = Size(w * 0.30f, h * 0.40f),
+                    topLeft = Offset(cupLeft, cupTop - h * 0.045f),
+                    size = Size(cupRight - cupLeft, h * 0.09f),
                     style = Stroke(stroke)
                 )
+                // Pied + soucoupe elliptique.
                 drawLine(
-                    InkBlack,
-                    Offset(w * 0.04f, h * 0.92f),
-                    Offset(w * 0.86f, h * 0.92f),
-                    stroke
+                    InkBlack, Offset(w * 0.30f, h * 0.795f),
+                    Offset(w * 0.50f, h * 0.795f), stroke
+                )
+                drawOval(
+                    color = Color.White.copy(alpha = 0.92f),
+                    topLeft = Offset(w * 0.02f, h * 0.83f),
+                    size = Size(w * 0.84f, h * 0.13f)
+                )
+                drawOval(
+                    color = InkBlack,
+                    topLeft = Offset(w * 0.02f, h * 0.83f),
+                    size = Size(w * 0.84f, h * 0.13f),
+                    style = Stroke(stroke)
+                )
+                drawArc(
+                    color = InkBlack.copy(alpha = 0.45f),
+                    startAngle = 15f, sweepAngle = 150f, useCenter = false,
+                    topLeft = Offset(w * 0.16f, h * 0.855f),
+                    size = Size(w * 0.56f, h * 0.075f),
+                    style = Stroke(stroke * 0.65f)
                 )
             }
             else -> {
-                // Mug : corps droit arrondi + grande anse.
-                val top = h * 0.14f
+                // Mug cylindrique, ouverture elliptique, anse épaisse.
+                val left = w * 0.10f
+                val right = w * 0.68f
+                val top = h * 0.16f
                 val bottom = h * 0.94f
-                val left = w * 0.12f
-                val right = w * 0.70f
-                val fillTop = bottom - (bottom - top) * level
-                if (level > 0f) {
-                    drawRoundRect(
-                        color = liquid,
-                        topLeft = Offset(left + stroke, fillTop),
-                        size = Size(right - left - stroke * 2, bottom - fillTop - stroke),
-                        cornerRadius = CornerRadius(14f, 14f)
+                val handle = Path().apply {
+                    moveTo(right - w * 0.02f, h * 0.32f)
+                    cubicTo(
+                        w * 0.97f, h * 0.32f,
+                        w * 0.97f, h * 0.74f,
+                        right - w * 0.02f, h * 0.76f
                     )
                 }
-                drawRoundRect(
-                    color = InkBlack,
-                    topLeft = Offset(left, top),
-                    size = Size(right - left, bottom - top),
-                    cornerRadius = CornerRadius(18f, 18f),
-                    style = Stroke(stroke)
+                drawPath(handle, InkBlack, style = Stroke(stroke * 2.0f, cap = StrokeCap.Round))
+                val body = Path().apply {
+                    moveTo(left, top)
+                    lineTo(left, h * 0.88f)
+                    quadraticTo(left, bottom, w * 0.20f, bottom)
+                    lineTo(w * 0.58f, bottom)
+                    quadraticTo(right, bottom, right, h * 0.88f)
+                    lineTo(right, top)
+                    quadraticTo(w * 0.39f, h * 0.225f, left, top)
+                    close()
+                }
+                drawPath(body, Color.White.copy(alpha = 0.95f))
+                if (level > 0f) {
+                    val fillTop = bottom - (bottom - h * 0.23f) * level
+                    clipPath(body) {
+                        drawPath(
+                            liquidPath(w * 0.04f, w * 0.74f, fillTop, h * 1.0f),
+                            liquid
+                        )
+                        drawOval(
+                            color = liquidLight,
+                            topLeft = Offset(w * 0.15f, fillTop - h * 0.024f),
+                            size = Size(w * 0.48f, h * 0.048f)
+                        )
+                        drawLine(
+                            Color.White.copy(alpha = 0.32f),
+                            Offset(w * 0.205f, max(fillTop + h * 0.05f, h * 0.34f)),
+                            Offset(w * 0.205f, h * 0.86f),
+                            strokeWidth = w * 0.05f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                drawPath(body, InkBlack, style = Stroke(stroke))
+                drawOval(
+                    color = if (level > 0.92f) liquid else CreamSurface,
+                    topLeft = Offset(left, top - h * 0.04f),
+                    size = Size(right - left, h * 0.08f)
                 )
-                drawArc(
+                drawOval(
                     color = InkBlack,
-                    startAngle = -75f,
-                    sweepAngle = 150f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.62f, h * 0.28f),
-                    size = Size(w * 0.34f, h * 0.48f),
+                    topLeft = Offset(left, top - h * 0.04f),
+                    size = Size(right - left, h * 0.08f),
                     style = Stroke(stroke)
                 )
             }
         }
     }
 }
+
 
 @Composable
 fun AlimentsScreen(onBack: () -> Unit) {
@@ -1124,6 +1230,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
     val manualDrinkMl = remember {
         androidx.compose.runtime.mutableStateMapOf<String, String>()
     }
+    var manualDrinkType by remember { mutableStateOf<String?>(null) }
 
     fun saveJournal() = store.saveJournal(dateKey, journal.toList())
     fun saveDrinks() = store.saveDrinks(dateKey, drinks.toList())
@@ -1407,22 +1514,24 @@ fun AlimentsScreen(onBack: () -> Unit) {
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             "Alimentation",
             style = TextStyle(
                 fontFamily = VaselineFontFamily,
                 fontWeight = FontWeight.Black,
-                fontSize = 28.sp,
+                fontSize = 25.sp,
                 color = WhiteText
             )
         )
-        AlimText(
-            "Repas, hydratation et paramètres. Tout reste sur ton téléphone.",
-            16, color = CreamSurface
-        )
+        if (tab != "hydratation") {
+            AlimText(
+                "Repas, hydratation et paramètres. Tout reste sur ton téléphone.",
+                15, color = CreamSurface
+            )
+        }
 
         // ----- Onglets -----
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1437,7 +1546,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
                     Modifier.weight(1f),
                     if (tab == value) GoldPill else CreamMuted,
                     InkBlack,
-                    15
+                    14
                 )
             }
         }
@@ -1456,129 +1565,317 @@ fun AlimentsScreen(onBack: () -> Unit) {
         when (tab) {
             // ================= ALIMENTATION =================
             "alimentation" -> {
-                // ----- Résumé du jour -----
-                AlimCard("Besoin du jour") {
-                    if (garminKcal != null) {
-                        AlimText(
-                            "Dépense Garmin du jour : ${fmtNum(garminKcal)} kcal" +
-                                (health.lastLabel?.let { " (lue à $it)" } ?: "")
-                        )
-                        AlimText(
-                            "La dépense monte au fil de la journée : l'objectif " +
-                                "du matin est provisoire, il grandit avec ton activité.",
-                            15
-                        )
-                    } else {
-                        AlimText(
-                            "Pas de dépense Garmin lue pour l'instant" +
-                                if (health.unavailable) " (Health Connect indisponible)."
-                                else " (montre pas encore synchronisée ?)."
-                        )
-                        AlimText(
-                            "Objectif de secours utilisé : ${fmtNum(parseNum(manualGoal))} kcal " +
-                                "(modifiable dans l'onglet Paramètres).",
-                            15
+                // ----- Résumé du jour, esprit Cockpit -----
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "seche" to "Sèche",
+                        "maintien" to "Maintien",
+                        "prise" to "Prise"
+                    ).forEach { (value, label) ->
+                        AlimCompactButton(
+                            label,
+                            { mode = value; store.mode = value },
+                            Modifier.weight(1f),
+                            if (mode == value) GoldPill else CreamSurface,
+                            InkBlack,
+                            16
                         )
                     }
-                    AlimText(
-                        "Mode : $modeLabel • Objectif : $goalKcal kcal • " +
-                            "Poids : ${fmtNum(weightKg, 1)} kg" +
-                            (health.weightSource?.let { " (via $it)" } ?: " (manuel)"),
-                        16
-                    )
-                    AlimGauge("🔥 Calories", eatenKcal, goalKcal.toDouble(), "kcal")
-                    AlimGauge("🥩 Protéines (2 g/kg)", eatenProt, targetProt, "g")
-                    AlimGauge("🍞 Glucides (le reste)", eatenGluc, targetGluc, "g")
-                    AlimGauge("🥑 Lipides (1 g/kg)", eatenLip, targetLip, "g")
-                    VaselineButton(
-                        "Relire la dépense Garmin",
-                        { refreshHealth() },
-                        Modifier.fillMaxWidth(), GoldPill, InkBlack, 17
-                    )
                 }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = CrimsonInner,
+                    border = BorderStroke(3.dp, InkBlack)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = GoldPill,
+                                border = BorderStroke(2.dp, InkBlack)
+                            ) {
+                                AlimText(
+                                    "RÉSUMÉ • " + LocalDate.now().format(
+                                        DateTimeFormatter.ofPattern("dd/MM/yyyy")
+                                    ),
+                                    14,
+                                    modifier = Modifier.padding(
+                                        horizontal = 12.dp, vertical = 4.dp
+                                    )
+                                )
+                            }
+                            AlimText(
+                                if (garminKcal != null) {
+                                    "Objectif $goalKcal kcal"
+                                } else {
+                                    "Base ${fmtNum(parseNum(manualGoal))} + Act. 0"
+                                },
+                                14, color = WhiteText
+                            )
+                        }
 
-                // ----- Les 4 repas -----
-                ALIM_MEALS.forEach { (mealKey, label, share) ->
-                    val entries = journal.filter { it.meal == mealKey }
-                    val mealKcal = entries.sumOf { it.kcal }
-                    val mealTarget = goalKcal * share
-                    AlimCard(label) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AlimText(fmtNum(eatenKcal), 27, color = WhiteText)
+                                AlimText("Mangées", 14, color = CreamSurface)
+                            }
+                            Box(
+                                modifier = Modifier.size(148.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val remaining = goalKcal - eatenKcal
+                                val ringRatio = if (goalKcal > 0) {
+                                    (eatenKcal / goalKcal).toFloat().coerceIn(0f, 1f)
+                                } else 0f
+                                Canvas(Modifier.fillMaxSize()) {
+                                    val ringStroke = size.minDimension * 0.085f
+                                    drawArc(
+                                        color = Color.White.copy(alpha = 0.24f),
+                                        startAngle = 135f,
+                                        sweepAngle = 270f,
+                                        useCenter = false,
+                                        topLeft = Offset(ringStroke, ringStroke),
+                                        size = Size(
+                                            size.width - ringStroke * 2,
+                                            size.height - ringStroke * 2
+                                        ),
+                                        style = Stroke(ringStroke, cap = StrokeCap.Round)
+                                    )
+                                    if (ringRatio > 0f) {
+                                        drawArc(
+                                            color = if (remaining < 0) ActionRed else GoldPill,
+                                            startAngle = 135f,
+                                            sweepAngle = 270f * ringRatio,
+                                            useCenter = false,
+                                            topLeft = Offset(ringStroke, ringStroke),
+                                            size = Size(
+                                                size.width - ringStroke * 2,
+                                                size.height - ringStroke * 2
+                                            ),
+                                            style = Stroke(ringStroke, cap = StrokeCap.Round)
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    AlimText(
+                                        fmtNum(remaining),
+                                        34,
+                                        color = if (remaining < 0) GoldPill else WhiteText
+                                    )
+                                    AlimText(
+                                        if (remaining < 0) "Dépassées" else "Restantes",
+                                        14, color = CreamSurface
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AlimText(
+                                    fmtNum(garminKcal ?: 0.0), 27, color = GoldPill
+                                )
+                                AlimText("Brûlées", 14, color = CreamSurface)
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            AlimMacroBar(
+                                "Glucides", eatenGluc, targetGluc,
+                                Color(0xFF38BDF8), Modifier.weight(1f)
+                            )
+                            AlimMacroBar(
+                                "Protéines", eatenProt, targetProt,
+                                Color(0xFF22C55E), Modifier.weight(1f)
+                            )
+                            AlimMacroBar(
+                                "Lipides", eatenLip, targetLip,
+                                GoldPill, Modifier.weight(1f)
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AlimText(
-                                "${fmtNum(mealKcal)} / ${fmtNum(mealTarget)} kcal " +
-                                    "(${fmtNum(share * 100)} % du jour)",
-                                17
+                                if (garminKcal != null) {
+                                    "$modeLabel • dépense Garmin" +
+                                        (health.lastLabel?.let { " lue à $it" } ?: "") +
+                                        " • ${fmtNum(weightKg, 1)} kg"
+                                } else {
+                                    "$modeLabel • objectif de secours • " +
+                                        "${fmtNum(weightKg, 1)} kg"
+                                },
+                                13, color = CreamSurface,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
                             )
-                            AlimBadge(
-                                if (mealKcal <= mealTarget) "dans la cible"
-                                else "+${fmtNum(mealKcal - mealTarget)} kcal",
-                                mealKcal <= mealTarget
+                            AlimCompactButton(
+                                "Relire Garmin",
+                                { refreshHealth() },
+                                containerColor = CreamSurface,
+                                fontSize = 13
                             )
                         }
-                        AlimText(
-                            "P ${fmtNum(entries.sumOf { it.prot }, 1)} g • " +
-                                "G ${fmtNum(entries.sumOf { it.gluc }, 1)} g • " +
-                                "L ${fmtNum(entries.sumOf { it.lip }, 1)} g",
-                            15
-                        )
-                        if (entries.isEmpty()) {
-                            AlimText("Rien pour l'instant dans ce repas.", 15)
-                        } else {
-                            entries.forEach { entry ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                    }
+                }
+
+                // ----- Les 4 repas, cartes crème compactes -----
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = CrimsonInner,
+                    border = BorderStroke(3.dp, InkBlack)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = GoldPill,
+                            border = BorderStroke(2.dp, InkBlack)
+                        ) {
+                            AlimText(
+                                "ALIMENTATION", 15,
+                                modifier = Modifier.padding(
+                                    horizontal = 14.dp, vertical = 4.dp
+                                )
+                            )
+                        }
+                        ALIM_MEALS.forEach { (mealKey, label, share) ->
+                            val entries = journal.filter { it.meal == mealKey }
+                            val mealKcal = entries.sumOf { it.kcal }
+                            val mealTarget = goalKcal * share
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = CreamSurface,
+                                border = BorderStroke(
+                                    if (targetMeal == mealKey) 3.dp else 2.dp,
+                                    InkBlack
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(
+                                        horizontal = 14.dp, vertical = 10.dp
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                        AlimText("${entry.name} • ${fmtNum(entry.grams)} g", 17)
-                                        AlimText(
-                                            "${fmtNum(entry.kcal)} kcal • P ${fmtNum(entry.prot, 1)} • " +
-                                                "G ${fmtNum(entry.gluc, 1)} • L ${fmtNum(entry.lip, 1)}",
-                                            15
-                                        )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = ActionRed,
-                                        border = BorderStroke(2.dp, InkBlack),
-                                        modifier = Modifier.clickable {
-                                            journal.remove(entry)
-                                            saveJournal()
-                                        }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            "✕",
-                                            style = TextStyle(
-                                                fontFamily = VaselineFontFamily,
-                                                fontWeight = FontWeight.Black,
-                                                fontSize = 18.sp,
-                                                color = WhiteText
-                                            ),
-                                            modifier = Modifier.padding(
-                                                horizontal = 14.dp, vertical = 6.dp
+                                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                            AlimText("$label  →", 20)
+                                            AlimText(
+                                                "${fmtNum(mealKcal)} / " +
+                                                    "${fmtNum(mealTarget)} kcal",
+                                                16,
+                                                color = if (mealKcal <= mealTarget) {
+                                                    ActionGreen
+                                                } else ActionRed
                                             )
-                                        )
+                                            if (entries.isNotEmpty()) {
+                                                AlimText(
+                                                    "P ${fmtNum(entries.sumOf { it.prot }, 1)} g • " +
+                                                        "G ${fmtNum(entries.sumOf { it.gluc }, 1)} g • " +
+                                                        "L ${fmtNum(entries.sumOf { it.lip }, 1)} g",
+                                                    13
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = GoldPill,
+                                            border = BorderStroke(2.5.dp, InkBlack),
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clickable {
+                                                    targetMeal = mealKey
+                                                    message = "Ajout pour le repas " +
+                                                        "« $label » : choisis la source " +
+                                                        "dans la carte ci-dessous."
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    "+",
+                                                    style = TextStyle(
+                                                        fontFamily = VaselineFontFamily,
+                                                        fontWeight = FontWeight.Black,
+                                                        fontSize = 30.sp,
+                                                        color = InkBlack
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    entries.forEach { entry ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                Modifier.weight(1f).padding(end = 8.dp)
+                                            ) {
+                                                AlimText(
+                                                    "${entry.name} • ${fmtNum(entry.grams)} g",
+                                                    16
+                                                )
+                                                AlimText(
+                                                    "${fmtNum(entry.kcal)} kcal • " +
+                                                        "P ${fmtNum(entry.prot, 1)} • " +
+                                                        "G ${fmtNum(entry.gluc, 1)} • " +
+                                                        "L ${fmtNum(entry.lip, 1)}",
+                                                    13
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = ActionRed,
+                                                border = BorderStroke(2.dp, InkBlack),
+                                                modifier = Modifier.clickable {
+                                                    journal.remove(entry)
+                                                    saveJournal()
+                                                }
+                                            ) {
+                                                Text(
+                                                    "✕",
+                                                    style = TextStyle(
+                                                        fontFamily = VaselineFontFamily,
+                                                        fontWeight = FontWeight.Black,
+                                                        fontSize = 16.sp,
+                                                        color = WhiteText
+                                                    ),
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 12.dp, vertical = 4.dp
+                                                    )
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                        VaselineButton(
-                            "+ Ajouter au ${label.lowercase(Locale.FRANCE)}",
-                            {
-                                targetMeal = mealKey
-                                message = "Ajout pour le repas « $label » : " +
-                                    "choisis la source dans la carte ci-dessous."
-                            },
-                            Modifier.fillMaxWidth(),
-                            if (targetMeal == mealKey) ActionGreen else GoldPill,
-                            if (targetMeal == mealKey) WhiteText else InkBlack,
-                            17
-                        )
                     }
                 }
 
@@ -2033,160 +2330,371 @@ fun AlimentsScreen(onBack: () -> Unit) {
             }
 
             // ================= HYDRATATION =================
+            // Tout tient sur un écran : total compact, Eau +
+            // Café&Expresso ensemble, Infusion + récap, sans descendre.
             "hydratation" -> {
-                AlimCard("Hydratation du jour") {
-                    AlimGauge(
-                        "💧 Boissons du jour",
-                        drinkTotal.toDouble(), drinkGoal.toDouble(), "ml"
-                    )
-                    AlimText(
-                        "Objectif $drinkGoal ml (base $drinkBase ml" +
-                            if (drinkGoal > drinkBase) {
-                                " + bonus dépense Garmin"
-                            } else "" +
-                            "). Reste ${max(0, drinkGoal - drinkTotal)} ml " +
-                            "toutes boissons confondues.",
-                        15
-                    )
-                    if (drinks.isNotEmpty()) {
+                val waterMl = drinks.filter { it.type == "Eau" }.sumOf { it.ml }
+                val waterCount = drinks.count { it.type == "Eau" }
+                val coffeeMl = drinks.filter { it.type == "Café" }.sumOf { it.ml }
+                val coffeeCount = drinks.count { it.type == "Café" }
+                val espressoMl = drinks.filter { it.type == "Expresso" }.sumOf { it.ml }
+                val espressoCount = drinks.count { it.type == "Expresso" }
+                val infusionMl = drinks.filter { it.type == "Infusion" }.sumOf { it.ml }
+                val infusionCount = drinks.count { it.type == "Infusion" }
+
+                // Total compact.
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = CreamSurface,
+                    border = BorderStroke(3.dp, InkBlack)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = GoldPill,
+                                border = BorderStroke(2.dp, InkBlack)
+                            ) {
+                                AlimText(
+                                    "HYDRATATION DU JOUR", 14,
+                                    modifier = Modifier.padding(
+                                        horizontal = 12.dp, vertical = 3.dp
+                                    )
+                                )
+                            }
+                            AlimText(
+                                "$drinkTotal / $drinkGoal ml",
+                                17,
+                                color = if (drinkTotal >= drinkGoal) {
+                                    ActionGreen
+                                } else InkBlack
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(13.dp)
+                                .background(Color.White, RoundedCornerShape(999.dp))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(
+                                        if (drinkGoal > 0) {
+                                            (drinkTotal.toFloat() / drinkGoal)
+                                                .coerceIn(0f, 1f)
+                                        } else 0f
+                                    )
+                                    .height(13.dp)
+                                    .background(
+                                        if (drinkTotal >= drinkGoal) {
+                                            ActionGreen
+                                        } else Color(0xFF2E9BD6),
+                                        RoundedCornerShape(999.dp)
+                                    )
+                            )
+                        }
                         AlimText(
-                            "Dernières prises : " + drinks.takeLast(6)
-                                .joinToString(" • ") {
-                                    "${it.type} ${it.ml} ml (${it.timeLabel})"
-                                },
-                            15
-                        )
-                        VaselineButton(
-                            "Annuler la dernière boisson",
-                            {
-                                drinks.removeAt(drinks.lastIndex)
-                                saveDrinks()
+                            if (drinkTotal >= drinkGoal) {
+                                "Objectif atteint, bravo."
+                            } else {
+                                "Reste ${drinkGoal - drinkTotal} ml toutes " +
+                                    "boissons confondues."
                             },
-                            Modifier.fillMaxWidth(), CreamMuted, InkBlack, 16
+                            13
                         )
                     }
                 }
 
-                // Une carte visuelle par boisson : contenant dessiné
-                // qui se remplit, ml du jour, prises, boutons.
-                // Échelles : eau vers l'objectif du jour ; café tasse
-                // pleine à 500 ml, expresso à 120 ml, infusion mug
-                // plein à 750 ml (repères visuels, pas des objectifs).
-                val drinkDefs = listOf(
-                    Triple("Eau", listOf(250, 500, 800, 1000), drinkGoal),
-                    Triple("Café", listOf(160, 180), 500),
-                    Triple("Expresso", listOf(30, 60), 120),
-                    Triple("Infusion", listOf(250), 750)
-                )
-                drinkDefs.chunked(2).forEach { pair ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                // Rangée principale : Eau | Café & Expresso ensemble.
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    // --- Eau ---
+                    Surface(
+                        modifier = Modifier.weight(0.92f),
+                        shape = RoundedCornerShape(20.dp),
+                        color = CreamSurface,
+                        border = BorderStroke(3.dp, InkBlack)
                     ) {
-                        pair.forEach { (type, amounts, scaleMl) ->
-                            val typeDrinks = drinks.filter { it.type == type }
-                            val typeMl = typeDrinks.sumOf { it.ml }
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Surface(
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(20.dp),
-                                color = CreamSurface,
-                                border = BorderStroke(3.dp, InkBlack)
+                                shape = RoundedCornerShape(999.dp),
+                                color = GoldPill,
+                                border = BorderStroke(2.dp, InkBlack)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = GoldPill,
-                                        border = BorderStroke(2.dp, InkBlack)
-                                    ) {
-                                        AlimText(
-                                            type.uppercase(Locale.FRANCE), 15,
-                                            modifier = Modifier.padding(
-                                                horizontal = 12.dp, vertical = 4.dp
-                                            )
-                                        )
-                                    }
-                                    DrinkShape(
-                                        type = type,
-                                        fraction = if (scaleMl > 0) {
-                                            typeMl.toFloat() / scaleMl
-                                        } else 0f,
-                                        modifier = Modifier.size(
-                                            width = 92.dp, height = 128.dp
-                                        )
+                                AlimText(
+                                    "EAU", 15,
+                                    modifier = Modifier.padding(
+                                        horizontal = 14.dp, vertical = 3.dp
                                     )
-                                    AlimText("$typeMl ml", 20)
-                                    AlimText(
-                                        when {
-                                            typeDrinks.isEmpty() -> "aucune prise"
-                                            typeDrinks.size == 1 -> "1 prise"
-                                            else -> "${typeDrinks.size} prises"
-                                        } + if (type == "Eau") {
-                                            " • objectif $drinkGoal ml"
-                                        } else "",
-                                        14
-                                    )
-                                    amounts.chunked(2).forEach { rowAmounts ->
-                                        Row(
-                                            horizontalArrangement =
-                                                Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            rowAmounts.forEach { ml ->
-                                                VaselineButton(
-                                                    "+$ml",
-                                                    { addDrink(type, ml) },
-                                                    Modifier.weight(1f),
-                                                    GoldPill, InkBlack, 15
-                                                )
-                                            }
-                                            if (rowAmounts.size == 1) {
-                                                Box(Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                    Row(
-                                        horizontalArrangement =
-                                            Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.Bottom
-                                    ) {
-                                        AlimField(
-                                            "Autre (ml)",
-                                            manualDrinkMl[type] ?: "",
-                                            { value ->
-                                                manualDrinkMl[type] =
-                                                    value.filter { it.isDigit() }
-                                            },
-                                            Modifier.weight(1.2f)
-                                        )
-                                        VaselineButton(
-                                            "OK",
-                                            {
-                                                addDrink(
-                                                    type,
-                                                    manualDrinkMl[type]
-                                                        ?.toIntOrNull() ?: 0
-                                                )
-                                                manualDrinkMl[type] = ""
-                                            },
+                                )
+                            }
+                            DrinkShape(
+                                type = "Eau",
+                                fraction = if (drinkGoal > 0) {
+                                    waterMl.toFloat() / drinkGoal
+                                } else 0f,
+                                modifier = Modifier.size(width = 74.dp, height = 122.dp)
+                            )
+                            AlimText("$waterMl ml", 19)
+                            AlimText(
+                                when (waterCount) {
+                                    0 -> "aucune prise"
+                                    1 -> "1 prise"
+                                    else -> "$waterCount prises"
+                                },
+                                13
+                            )
+                            listOf(listOf(250, 500), listOf(800, 1000)).forEach { rowMl ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    rowMl.forEach { ml ->
+                                        AlimCompactButton(
+                                            "+$ml",
+                                            { addDrink("Eau", ml) },
                                             Modifier.weight(1f),
-                                            ActionGreen, WhiteText, 15
+                                            fontSize = 15
                                         )
                                     }
                                 }
                             }
+                            AlimCompactButton(
+                                "Autre quantité",
+                                { manualDrinkType = "Eau" },
+                                Modifier.fillMaxWidth(),
+                                CreamMuted, InkBlack, 13
+                            )
+                        }
+                    }
+
+                    // --- Café & Expresso ensemble ---
+                    Surface(
+                        modifier = Modifier.weight(1.08f),
+                        shape = RoundedCornerShape(20.dp),
+                        color = CreamSurface,
+                        border = BorderStroke(3.dp, InkBlack)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = GoldPill,
+                                border = BorderStroke(2.dp, InkBlack)
+                            ) {
+                                AlimText(
+                                    "CAFÉ & EXPRESSO", 14,
+                                    modifier = Modifier.padding(
+                                        horizontal = 12.dp, vertical = 3.dp
+                                    )
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    DrinkShape(
+                                        type = "Café",
+                                        fraction = coffeeMl / 500f,
+                                        modifier = Modifier.size(
+                                            width = 82.dp, height = 96.dp
+                                        )
+                                    )
+                                    AlimText("Café", 15)
+                                    AlimText("$coffeeMl ml", 17)
+                                    AlimText(
+                                        when (coffeeCount) {
+                                            0 -> "aucune prise"
+                                            1 -> "1 prise"
+                                            else -> "$coffeeCount prises"
+                                        },
+                                        12
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    DrinkShape(
+                                        type = "Expresso",
+                                        fraction = espressoMl / 120f,
+                                        modifier = Modifier.size(
+                                            width = 64.dp, height = 78.dp
+                                        )
+                                    )
+                                    AlimText("Expresso", 15)
+                                    AlimText("$espressoMl ml", 17)
+                                    AlimText(
+                                        when (espressoCount) {
+                                            0 -> "aucune prise"
+                                            1 -> "1 prise"
+                                            else -> "$espressoCount prises"
+                                        },
+                                        12
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AlimText("Café", 13, modifier = Modifier.width(52.dp))
+                                AlimCompactButton(
+                                    "+160", { addDrink("Café", 160) },
+                                    Modifier.weight(1f), fontSize = 14
+                                )
+                                AlimCompactButton(
+                                    "+180", { addDrink("Café", 180) },
+                                    Modifier.weight(1f), fontSize = 14
+                                )
+                                AlimCompactButton(
+                                    "Autre", { manualDrinkType = "Café" },
+                                    Modifier.weight(1f), CreamMuted, InkBlack, 13
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AlimText("Expresso", 13, modifier = Modifier.width(52.dp))
+                                AlimCompactButton(
+                                    "+30", { addDrink("Expresso", 30) },
+                                    Modifier.weight(1f), fontSize = 14
+                                )
+                                AlimCompactButton(
+                                    "+60", { addDrink("Expresso", 60) },
+                                    Modifier.weight(1f), fontSize = 14
+                                )
+                                AlimCompactButton(
+                                    "Autre", { manualDrinkType = "Expresso" },
+                                    Modifier.weight(1f), CreamMuted, InkBlack, 13
+                                )
+                            }
                         }
                     }
                 }
-                AlimText(
-                    "La bouteille se remplit vers ton objectif du jour. " +
-                        "Tasse, petite tasse et mug montrent le volume bu " +
-                        "(repères : café plein à 500 ml, expresso à 120 ml, " +
-                        "infusion à 750 ml) — ce ne sont pas des objectifs.",
-                    15, color = CreamSurface
-                )
+
+                // Rangée basse : Infusion | récap + annuler.
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        modifier = Modifier.weight(1.12f),
+                        shape = RoundedCornerShape(20.dp),
+                        color = CreamSurface,
+                        border = BorderStroke(3.dp, InkBlack)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DrinkShape(
+                                type = "Infusion",
+                                fraction = infusionMl / 750f,
+                                modifier = Modifier.size(width = 68.dp, height = 96.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = GoldPill,
+                                    border = BorderStroke(2.dp, InkBlack)
+                                ) {
+                                    AlimText(
+                                        "INFUSION", 14,
+                                        modifier = Modifier.padding(
+                                            horizontal = 12.dp, vertical = 3.dp
+                                        )
+                                    )
+                                }
+                                AlimText("$infusionMl ml", 19)
+                                AlimText(
+                                    when (infusionCount) {
+                                        0 -> "aucune prise"
+                                        1 -> "1 prise"
+                                        else -> "$infusionCount prises"
+                                    },
+                                    13
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AlimCompactButton(
+                                        "+250", { addDrink("Infusion", 250) },
+                                        Modifier.weight(1f), fontSize = 15
+                                    )
+                                    AlimCompactButton(
+                                        "Autre",
+                                        { manualDrinkType = "Infusion" },
+                                        Modifier.weight(1f),
+                                        CreamMuted, InkBlack, 13
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.weight(0.88f),
+                        shape = RoundedCornerShape(20.dp),
+                        color = CreamSurface,
+                        border = BorderStroke(3.dp, InkBlack)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            AlimText("Dernières prises", 15)
+                            if (drinks.isEmpty()) {
+                                AlimText("Rien pour l'instant.", 13)
+                            } else {
+                                drinks.takeLast(3).reversed().forEach { drink ->
+                                    AlimText(
+                                        "${drink.type} ${drink.ml} ml" +
+                                            if (drink.timeLabel.isNotBlank()) {
+                                                " • ${drink.timeLabel}"
+                                            } else "",
+                                        13
+                                    )
+                                }
+                                AlimCompactButton(
+                                    "Annuler la dernière",
+                                    {
+                                        drinks.removeAt(drinks.lastIndex)
+                                        saveDrinks()
+                                    },
+                                    Modifier.fillMaxWidth(),
+                                    CreamMuted, InkBlack, 13
+                                )
+                            }
+                            AlimText(
+                                "Tasses et mug : repères visuels, pas des objectifs.",
+                                11
+                            )
+                        }
+                    }
+                }
             }
 
             // ================= PARAMÈTRES =================
@@ -2443,6 +2951,53 @@ fun AlimentsScreen(onBack: () -> Unit) {
             }
         }
 
-        VaselineButton("Retour", onBack, Modifier.fillMaxWidth(), GoldPill, InkBlack, 19)
+        // Quantité manuelle d'une boisson, en dialogue compact.
+        manualDrinkType?.let { type ->
+            Dialog(onDismissRequest = { manualDrinkType = null }) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CreamSurface,
+                    border = BorderStroke(3.dp, InkBlack),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AlimText("Autre quantité — $type", 19)
+                        AlimField(
+                            "Quantité (ml)",
+                            manualDrinkMl[type] ?: "",
+                            { value ->
+                                manualDrinkMl[type] = value.filter { it.isDigit() }
+                            }
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AlimCompactButton(
+                                "Ajouter",
+                                {
+                                    addDrink(
+                                        type,
+                                        manualDrinkMl[type]?.toIntOrNull() ?: 0
+                                    )
+                                    manualDrinkMl[type] = ""
+                                    manualDrinkType = null
+                                },
+                                Modifier.weight(1f),
+                                ActionGreen, WhiteText, 16
+                            )
+                            AlimCompactButton(
+                                "Annuler",
+                                { manualDrinkType = null },
+                                Modifier.weight(1f),
+                                CreamMuted, InkBlack, 16
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        VaselineButton("Retour", onBack, Modifier.fillMaxWidth(), GoldPill, InkBlack, 17)
     }
 }
