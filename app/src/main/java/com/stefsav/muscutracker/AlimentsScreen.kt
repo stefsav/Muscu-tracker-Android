@@ -30,6 +30,8 @@ package com.stefsav.muscutracker
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -101,6 +103,9 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.URL
@@ -114,7 +119,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -122,10 +131,16 @@ import org.json.JSONObject
 
 private const val ALIM_PREFS = "muscu_aliments"
 private const val ALIM_GARMIN_PACKAGE = "com.garmin.android.apps.connectmobile"
-// Modèle Flash gratuit actuel (vérifié 2026-12-30) ; repli sur
-// l'alias « latest » si Google renomme le modèle (erreur 404).
-private const val GEMINI_MODEL = "gemini-3.8-flash"
-private const val GEMINI_MODEL_FALLBACK = "gemini-flash-latest"
+// Photo assiette : modèle rapide vérifié dans la doc officielle
+// ai.google.dev le 2026-12-30. gemini-3.5-flash-lite est stable,
+// présenté comme le plus rapide de la gamme 3.5, vision comprise,
+// et accepte thinkingLevel "minimal" (son niveau par défaut).
+// Repli unique si le modèle est refusé (404/400 modèle) :
+// gemini-3.6-flash, stable lui aussi et compatible "minimal".
+// L'ancien gemini-3.8-flash réfléchissait au niveau medium par
+// défaut et refusait "minimal" : d'où les lenteurs/timeouts.
+private const val GEMINI_MODEL = "gemini-3.5-flash-lite"
+private const val GEMINI_MODEL_FALLBACK = "gemini-3.6-flash"
 
 // ---------- Modèle de données local ----------
 
@@ -665,11 +680,17 @@ private fun searchOpenFoodFactsByName(query: String): List<FoodDraft> {
     return out
 }
 
-private fun bitmapToJpegBase64(bitmap: Bitmap): String {
-    // Réduit à 1024 px max : suffisant pour l'estimation, envoi léger.
-    val maxSide = max(bitmap.width, bitmap.height)
-    val scaled = if (maxSide > 1024) {
-        val ratio = 1024f / maxSide
+// Réduit l'image avant envoi : 768 px max, JPEG 70. Une assiette
+// reste parfaitement reconnaissable, et l'envoi passe de plusieurs
+// centaines de Ko (1024 px, qualité 80) à quelques dizaines de Ko.
+private fun bitmapToJpegBase64(
+    bitmap: Bitmap,
+    maxSide: Int = 768,
+    quality: Int = 70
+): String {
+    val longest = max(bitmap.width, bitmap.height)
+    val scaled = if (longest > maxSide) {
+        val ratio = maxSide.toFloat() / longest
         Bitmap.createScaledBitmap(
             bitmap,
             (bitmap.width * ratio).roundToInt().coerceAtLeast(1),
@@ -678,17 +699,61 @@ private fun bitmapToJpegBase64(bitmap: Bitmap): String {
         )
     } else bitmap
     val out = ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
     return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
 }
 
+// Décodage échantillonné : on lit d'abord les dimensions, puis on
+// décode directement en taille réduite (inSampleSize). La photo
+// pleine résolution du S24 Ultra n'est jamais décodée en mémoire.
+// Orientation EXIF respectée (photo prise en portrait).
 private fun loadBitmapFromUri(context: Context, uri: Uri): Bitmap? = runCatching {
-    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, bounds)
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    var sample = 1
+    while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 768) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    val decoded = resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, options)
+    } ?: return@runCatching null
+    val orientation = runCatching {
+        resolver.openInputStream(uri)?.use { input ->
+            ExifInterface(input).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        } ?: ExifInterface.ORIENTATION_NORMAL
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        else -> return@runCatching decoded
+    }
+    Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
 }.getOrNull()
 
 // Photo de l'assiette -> liste d'aliments estimés (JSON strict).
-// Lève une exception avec un message français en cas d'échec.
-private fun analyzePlateWithGemini(apiKey: String, bitmap: Bitmap): List<FoodDraft> {
+// Modèle rapide + réflexion minimale + image allégée : quelques
+// secondes en temps normal. En cas de timeout ou d'erreur 504,
+// UNE relance automatique avec une image encore plus petite
+// (512 px). Lève une exception avec un message français en cas
+// d'échec ; onConnection permet au bouton Annuler de couper
+// l'appel réseau en cours.
+private fun analyzePlateWithGemini(
+    apiKey: String,
+    bitmap: Bitmap,
+    onConnection: (HttpURLConnection?) -> Unit = {}
+): List<FoodDraft> {
     val prompt = """
         Tu es un nutritionniste. Analyse la photo de cette assiette et estime
         chaque aliment visible. Réponds UNIQUEMENT avec un objet JSON valide,
@@ -699,7 +764,12 @@ private fun analyzePlateWithGemini(apiKey: String, bitmap: Bitmap): List<FoodDra
         (cuit). Si aucun aliment n'est identifiable, réponds {"aliments":[]}.
     """.trimIndent()
 
-    fun callModel(model: String): Pair<Int, String> {
+    // Base64 calculé une seule fois par taille d'image, réutilisé
+    // pour le repli modèle éventuel.
+    val image768 = bitmapToJpegBase64(bitmap, 768, 70)
+    val image512 by lazy { bitmapToJpegBase64(bitmap, 512, 65) }
+
+    fun callModel(model: String, imageBase64: String): Pair<Int, String> {
         val body = JSONObject()
             .put(
                 "contents", JSONArray().put(
@@ -710,7 +780,7 @@ private fun analyzePlateWithGemini(apiKey: String, bitmap: Bitmap): List<FoodDra
                                 JSONObject().put(
                                     "inline_data", JSONObject()
                                         .put("mime_type", "image/jpeg")
-                                        .put("data", bitmapToJpegBase64(bitmap))
+                                        .put("data", imageBase64)
                                 )
                             )
                     )
@@ -720,42 +790,126 @@ private fun analyzePlateWithGemini(apiKey: String, bitmap: Bitmap): List<FoodDra
                 "generationConfig", JSONObject()
                     .put("responseMimeType", "application/json")
                     .put("temperature", 0.2)
+                    .put("maxOutputTokens", 1024)
+                    // Réflexion quasi coupée : format REST officiel
+                    // generationConfig.thinkingConfig.thinkingLevel.
+                    .put(
+                        "thinkingConfig", JSONObject()
+                            .put("thinkingLevel", "minimal")
+                    )
             )
         val conn = URL(
             "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
         ).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
-        conn.connectTimeout = 20000
-        conn.readTimeout = 60000
+        conn.connectTimeout = 15000
+        conn.readTimeout = 45000
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         // Clé en en-tête uniquement, jamais dans l'URL ni les logs.
         conn.setRequestProperty("x-goog-api-key", apiKey)
+        onConnection(conn)
         try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             return code to (stream?.bufferedReader()?.readText().orEmpty())
         } finally {
+            onConnection(null)
             conn.disconnect()
         }
     }
 
-    var (code, responseBody) = callModel(GEMINI_MODEL)
-    if (code == 404) {
-        val retry = callModel(GEMINI_MODEL_FALLBACK)
+    fun callWithRetry(model: String): Pair<Int, String> {
+        val first = try {
+            callModel(model, image768)
+        } catch (e: SocketTimeoutException) {
+            // Relance unique, image plus petite.
+            try {
+                callModel(model, image512)
+            } catch (e2: SocketTimeoutException) {
+                throw IllegalStateException(
+                    "L'analyse a pris trop de temps (délai dépassé), " +
+                        "même après une relance avec une photo plus légère. " +
+                        "Vérifie ta connexion et réessaie."
+                )
+            }
+        }
+        if (first.first == 504) {
+            return try {
+                callModel(model, image512)
+            } catch (e: SocketTimeoutException) {
+                throw IllegalStateException(
+                    "L'analyse a pris trop de temps (délai dépassé), " +
+                        "même après une relance avec une photo plus légère. " +
+                        "Vérifie ta connexion et réessaie."
+                )
+            }
+        }
+        return first
+    }
+
+    var (code, responseBody) = try {
+        callWithRetry(GEMINI_MODEL)
+    } catch (e: UnknownHostException) {
+        throw IllegalStateException(
+            "Pas de connexion internet. Vérifie le Wi-Fi ou les " +
+                "données mobiles, puis réessaie."
+        )
+    } catch (e: IOException) {
+        // Inclut la coupure du bouton Annuler : l'écran vérifie
+        // l'annulation avant d'afficher ce message.
+        throw IllegalStateException(
+            "Connexion interrompue pendant l'analyse. Réessaie."
+        )
+    }
+    // Repli modèle uniquement si Google refuse le modèle rapide
+    // (introuvable ou niveau de réflexion refusé), jamais dans le
+    // cas normal : un seul appel suffit alors.
+    val modelRefused = code == 404 ||
+        (code == 400 && (responseBody.contains("thinking", true) ||
+            responseBody.contains("model", true)))
+    if (modelRefused) {
+        val retry = try {
+            callWithRetry(GEMINI_MODEL_FALLBACK)
+        } catch (e: UnknownHostException) {
+            throw IllegalStateException(
+                "Pas de connexion internet. Vérifie le Wi-Fi ou les " +
+                    "données mobiles, puis réessaie."
+            )
+        } catch (e: IOException) {
+            throw IllegalStateException(
+                "Connexion interrompue pendant l'analyse. Réessaie."
+            )
+        }
         code = retry.first
         responseBody = retry.second
     }
     when (code) {
         200 -> Unit
-        400, 401, 403 -> throw IllegalStateException(
-            "Clé Gemini refusée. Vérifie la clé collée dans les réglages de la page."
+        400 -> throw IllegalStateException(
+            if (responseBody.contains("API_KEY", true) ||
+                responseBody.contains("api key", true)
+            ) {
+                "Clé Gemini refusée. Vérifie la clé collée dans l'onglet Paramètres."
+            } else {
+                "Gemini n'a pas accepté cette photo. Réessaie avec une " +
+                    "photo de dessus, bien éclairée."
+            }
+        )
+        401, 403 -> throw IllegalStateException(
+            "Clé Gemini refusée. Vérifie la clé collée dans l'onglet Paramètres."
         )
         429 -> throw IllegalStateException(
             "Quota Gemini gratuit atteint pour le moment. Réessaie plus tard."
         )
-        else -> throw IllegalStateException("Gemini a répondu une erreur (code $code). Réessaie.")
+        503, 504 -> throw IllegalStateException(
+            "Gemini est saturé pour le moment (délai dépassé). " +
+                "Réessaie dans une minute."
+        )
+        else -> throw IllegalStateException(
+            "Gemini a répondu une erreur (code $code). Réessaie."
+        )
     }
 
     val text = runCatching {
@@ -1423,6 +1577,13 @@ fun AlimentsScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<FoodDraft?>(null) }
     var photoDrafts by remember { mutableStateOf<List<FoodDraft>>(emptyList()) }
+    // Analyse photo en cours : secondes écoulées + annulation.
+    var photoAnalyzing by remember { mutableStateOf(false) }
+    var photoElapsedSec by remember { mutableStateOf(0) }
+    var photoJob by remember { mutableStateOf<Job?>(null) }
+    var activePhotoConnection by remember {
+        mutableStateOf<HttpURLConnection?>(null)
+    }
     var manualCode by remember { mutableStateOf("") }
     val manualDrinkMl = remember {
         androidx.compose.runtime.mutableStateMapOf<String, String>()
@@ -1619,7 +1780,18 @@ fun AlimentsScreen(onBack: () -> Unit) {
     }
 
     // ----- Photo de l'assiette (Gemini) -----
-    fun analyzePhoto(bitmap: Bitmap) {
+    fun cancelPhotoAnalysis() {
+        // Coupe l'appel réseau puis la coroutine : aucun résultat
+        // fantôme ne sera appliqué.
+        activePhotoConnection?.disconnect()
+        photoJob?.cancel()
+        photoJob = null
+        photoAnalyzing = false
+        busy = false
+        message = "Analyse de la photo annulée."
+    }
+
+    fun analyzePhoto(uri: Uri) {
         val key = store.geminiKey
         if (key.isBlank()) {
             message = "Il faut d'abord coller ta clé Gemini gratuite dans " +
@@ -1627,14 +1799,26 @@ fun AlimentsScreen(onBack: () -> Unit) {
             tab = "parametres"
             return
         }
+        if (photoAnalyzing) return
         busy = true
-        message = "Analyse de la photo par Gemini…"
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { analyzePlateWithGemini(key, bitmap) }
-            }
-            busy = false
-            result.onSuccess { drafts ->
+        photoAnalyzing = true
+        photoElapsedSec = 0
+        message = null
+        photoJob = scope.launch {
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    loadBitmapFromUri(context, uri)
+                }
+                if (bitmap == null) {
+                    message = "Photo illisible, choisis-en une autre."
+                    return@launch
+                }
+                val drafts = withContext(Dispatchers.IO) {
+                    analyzePlateWithGemini(key, bitmap) { conn ->
+                        activePhotoConnection = conn
+                    }
+                }
+                if (!isActive) return@launch
                 if (drafts.isEmpty()) {
                     message = "Gemini n'a reconnu aucun aliment sur la photo. " +
                         "Réessaie avec une photo de dessus, bien éclairée."
@@ -1642,8 +1826,32 @@ fun AlimentsScreen(onBack: () -> Unit) {
                     message = null
                     photoDrafts = drafts
                 }
-            }.onFailure { e ->
-                message = e.message ?: "Analyse impossible. Réessaie."
+            } catch (e: CancellationException) {
+                // Annulé par Stephane : message déjà posé par
+                // cancelPhotoAnalysis, rien à appliquer.
+                throw e
+            } catch (e: Exception) {
+                if (isActive) {
+                    message = e.message ?: "Analyse impossible. Réessaie."
+                }
+            } finally {
+                if (isActive) {
+                    photoAnalyzing = false
+                    busy = false
+                    photoJob = null
+                    activePhotoConnection = null
+                }
+            }
+        }
+    }
+
+    // Compteur de secondes pendant l'analyse.
+    LaunchedEffect(photoAnalyzing) {
+        if (photoAnalyzing) {
+            photoElapsedSec = 0
+            while (true) {
+                delay(1000)
+                photoElapsedSec += 1
             }
         }
     }
@@ -1651,11 +1859,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
-        if (uri != null) {
-            val bitmap = loadBitmapFromUri(context, uri)
-            if (bitmap == null) message = "Photo illisible, choisis-en une autre."
-            else analyzePhoto(bitmap)
-        }
+        if (uri != null) analyzePhoto(uri)
     }
 
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
@@ -1663,11 +1867,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
         ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingPhotoUri
-        if (success && uri != null) {
-            val bitmap = loadBitmapFromUri(context, uri)
-            if (bitmap == null) message = "Photo illisible, réessaie."
-            else analyzePhoto(bitmap)
-        }
+        if (success && uri != null) analyzePhoto(uri)
     }
 
     fun takePhoto() {
@@ -1781,6 +1981,33 @@ fun AlimentsScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 AlimText(it, 16, modifier = Modifier.padding(12.dp))
+            }
+        }
+
+        if (photoAnalyzing) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = CreamSurface,
+                border = BorderStroke(2.5.dp, InkBlack),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AlimText(
+                        "Analyse de la photo… $photoElapsedSec s",
+                        16,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VaselineButton(
+                        "Annuler",
+                        { cancelPhotoAnalysis() },
+                        Modifier,
+                        CreamMuted, InkBlack, 15
+                    )
+                }
             }
         }
 
