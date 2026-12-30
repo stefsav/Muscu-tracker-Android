@@ -1358,7 +1358,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                             Text("Mode de séance", style = drawerTextStyle.copy(fontSize = 17.sp))
                             WorkoutMode.entries.forEach { mode -> NavigationDrawerItem(label = { Text(mode.label, style = drawerTextStyle) }, selected = workoutMode == mode, onClick = { playChoiceClick(view); activateProgramMode(mode); scope.launch { drawerState.close() } }) }
                             HorizontalDivider()
-                            listOf("workout" to "Séance", "records" to "Références & Records", "abs_program" to "Programme abdos maison", "profile" to "Profil", "summary" to "Compte rendu", "story_share" to "Story & Partage", "chat" to "Tchat général", "private_chat" to "Tchat privé", "health_test" to "Santé Garmin","guide" to "Mode d'emploi").forEach { (route, title) ->
+                            listOf("workout" to "Séance", "records" to "Références & Records", "abs_program" to "Programme abdos maison", "profile" to "Profil", "summary" to "Compte rendu", "story_share" to "Story & Partage", "chat" to "Tchat général", "private_chat" to "Tchat privé", "health_test" to "Santé Garmin", "aliments" to "Aliments", "guide" to "Mode d'emploi").forEach { (route, title) ->
                                 NavigationDrawerItem(label = { Text(title, style = drawerTextStyle) }, selected = currentScreen == route, onClick = { playChoiceClick(view); currentScreen = route; scope.launch { drawerState.close() } })
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1429,6 +1429,7 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
                         PrivateChatScreen(targetId, recName, profile.firstName, palette.cardSurface, CreamSurface, GoldPill, InkBlack, WhiteText, { currentScreen = "workout" }, { currentScreen = "profile" }, privateChatRepository, profile.avatarPath)
                     }
                     "health_test" -> HealthConnectTestScreen { currentScreen = "workout" }
+                    "aliments" -> AlimentsScreen { currentScreen = "workout" }
                     "guide" -> GuideScreen(palette) { currentScreen = "workout" }
                     else -> {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
