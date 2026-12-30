@@ -18,6 +18,11 @@ package com.stefsav.muscutracker
 //    seule la clé Ref_Micro de la réponse est lue, le reste est
 //    ignoré, et la base est gardée en cache local pour chercher
 //    hors-ligne.
+// Ciqual (produits bruts et courants) est embarqué dans l'APK :
+// assets/ciqual_mini.json, table ANSES 2025 complète, chargé
+// localement et indexé en mémoire pour une recherche instantanée,
+// sans aucun appel réseau. Open Food Facts reste la source des
+// produits industriels et de marque.
 // Besoin du jour : calories totales Garmin lues dans Health Connect
 // (filtre source Garmin, comme Santé Garmin). La dépense monte au
 // fil de la journée : l'objectif du matin est provisoire.
@@ -222,6 +227,25 @@ private data class RefMicroFood(
         )
     }
 }
+
+// Aliment Ciqual embarqué (produits bruts et courants).
+// Source : Anses, Table de composition nutritionnelle des
+// aliments Ciqual 2025, Licence Ouverte Etalab 2.0.
+// Valeurs pour 100 g ; null = non renseigné dans la table
+// (jamais remplacé par un zéro inventé dans le fichier).
+private data class CiqualFood(
+    val code: String,
+    val nom: String,
+    val kcal100: Double?,
+    val prot100: Double?,
+    val gluc100: Double?,
+    val lip100: Double?,
+    val sucres100: Double?,
+    val fibres100: Double?,
+    val ags100: Double?,
+    // Nom normalisé précalculé au chargement : recherche instantanée.
+    val nomNormalise: String = normalizeSearch(nom)
+)
 
 // Minuscules sans accents, pour chercher « pate » et trouver « Pâtes ».
 private fun normalizeSearch(text: String): String =
@@ -439,6 +463,65 @@ private fun httpGetJson(url: String): JSONObject {
     } finally {
         conn.disconnect()
     }
+}
+
+// Table Ciqual embarquée dans l'APK (assets/ciqual_mini.json).
+// Chargement 100 % local, aucun réseau : les 3 484 aliments de
+// la table ANSES 2025, indexés en mémoire à la première ouverture
+// de l'onglet Ciqual.
+private fun loadCiqualFoods(context: Context): List<CiqualFood> {
+    val body = try {
+        context.assets.open("ciqual_mini.json")
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+    } catch (e: Exception) {
+        throw IllegalStateException(
+            "Base Ciqual introuvable dans l'application : le fichier " +
+                "ciqual_mini.json doit être dans app/src/main/assets/ " +
+                "du dépôt, puis l'APK reconstruit."
+        )
+    }
+    val root = runCatching { JSONObject(body) }.getOrElse {
+        throw IllegalStateException(
+            "Base Ciqual illisible dans l'application. Remplace " +
+                "ciqual_mini.json dans app/src/main/assets/, puis " +
+                "reconstruis l'APK."
+        )
+    }
+    val arr = root.optJSONArray("aliments")
+        ?: throw IllegalStateException(
+            "Base Ciqual incomplète dans l'application (aucun aliment)."
+        )
+    fun num(obj: JSONObject, key: String): Double? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val value = obj.optDouble(key, Double.NaN)
+        return if (value.isNaN() || value < 0) null else value
+    }
+    val foods = mutableListOf<CiqualFood>()
+    for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val nom = obj.optString("nom", "").trim()
+        if (nom.isBlank()) continue
+        foods.add(
+            CiqualFood(
+                code = obj.optString("code", "").trim(),
+                nom = nom,
+                kcal100 = num(obj, "kcal"),
+                prot100 = num(obj, "proteines"),
+                gluc100 = num(obj, "glucides"),
+                lip100 = num(obj, "lipides"),
+                sucres100 = num(obj, "sucres"),
+                fibres100 = num(obj, "fibres"),
+                ags100 = num(obj, "ags")
+            )
+        )
+    }
+    if (foods.isEmpty()) {
+        throw IllegalStateException(
+            "Base Ciqual vide dans l'application. Remplace " +
+                "ciqual_mini.json dans app/src/main/assets/."
+        )
+    }
+    return foods
 }
 
 // Base Ref_Micro depuis l'adresse Apps Script collée par Stephane.
@@ -1325,6 +1408,12 @@ fun AlimentsScreen(onBack: () -> Unit) {
     var offQuery by remember { mutableStateOf("") }
     var offResults by remember { mutableStateOf<List<FoodDraft>>(emptyList()) }
     var offSearched by remember { mutableStateOf(false) }
+    // Ciqual embarqué : chargé localement à la première ouverture
+    // de l'onglet, puis gardé indexé en mémoire.
+    var ciqualFoods by remember { mutableStateOf<List<CiqualFood>>(emptyList()) }
+    var ciqualQuery by remember { mutableStateOf("") }
+    var ciqualLoading by remember { mutableStateOf(false) }
+    var ciqualError by remember { mutableStateOf<String?>(null) }
 
     val journal = remember { mutableStateListOf<FoodEntry>().apply { addAll(store.journalFor(dateKey)) } }
     val drinks = remember { mutableStateListOf<DrinkEntry>().apply { addAll(store.drinksFor(dateKey)) } }
@@ -1431,6 +1520,29 @@ fun AlimentsScreen(onBack: () -> Unit) {
         if (store.refMicroUrl.isNotBlank() && stale) {
             refreshRefMicro(announce = false)
         }
+    }
+
+    // ----- Ciqual embarqué : chargement local, aucun réseau -----
+    fun loadCiqual() {
+        if (ciqualLoading || ciqualFoods.isNotEmpty()) return
+        ciqualLoading = true
+        ciqualError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { loadCiqualFoods(context) }
+            }
+            ciqualLoading = false
+            result.onSuccess { foods ->
+                ciqualFoods = foods
+            }.onFailure { e ->
+                ciqualError = e.message
+                    ?: "Base Ciqual introuvable dans l'application."
+            }
+        }
+    }
+
+    LaunchedEffect(addSource) {
+        if (addSource == "ciqual") loadCiqual()
     }
 
     // ----- Open Food Facts : code-barres + recherche par nom -----
@@ -2008,8 +2120,8 @@ fun AlimentsScreen(onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
                             "base" to "Ma base",
-                            "off" to "Open Food Facts",
-                            "code" to "Code-barres"
+                            "ciqual" to "Ciqual",
+                            "off" to "Open Food Facts"
                         ).forEach { (value, label) ->
                             VaselineButton(
                                 label,
@@ -2017,12 +2129,13 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                 Modifier.weight(1f),
                                 if (addSource == value) GoldPill else CreamMuted,
                                 InkBlack,
-                                14
+                                13
                             )
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
+                            "code" to "Code-barres",
                             "photo" to "Photo",
                             "manuel" to "Manuel",
                             "recents" to "Récents"
@@ -2033,7 +2146,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                 Modifier.weight(1f),
                                 if (addSource == value) GoldPill else CreamMuted,
                                 InkBlack,
-                                14
+                                12
                             )
                         }
                     }
@@ -2145,11 +2258,178 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             }
                         }
 
+                        // --- Ciqual embarqué : produits bruts/courants ---
+                        "ciqual" -> {
+                            AlimText(
+                                "Source : Ciqual, produits bruts et " +
+                                    "courants (poulet, riz, pomme…). " +
+                                    "Table embarquée dans l'application, " +
+                                    "recherche instantanée sans réseau.",
+                                15
+                            )
+                            AlimField(
+                                "Rechercher dans Ciqual",
+                                ciqualQuery,
+                                { ciqualQuery = it },
+                                numeric = false
+                            )
+                            when {
+                                ciqualLoading -> AlimText(
+                                    "Chargement de la table Ciqual…", 15
+                                )
+                                ciqualError != null -> {
+                                    AlimText(ciqualError ?: "", 15)
+                                    VaselineButton(
+                                        "Réessayer",
+                                        { loadCiqual() },
+                                        Modifier.fillMaxWidth(),
+                                        GoldPill, InkBlack, 16
+                                    )
+                                }
+                                ciqualFoods.isNotEmpty() -> {
+                                    AlimText(
+                                        "Ciqual : ${ciqualFoods.size} aliments " +
+                                            "embarqués. Source : Anses, Table " +
+                                            "de composition nutritionnelle " +
+                                            "des aliments Ciqual 2025, " +
+                                            "Licence Ouverte Etalab 2.0.",
+                                        14
+                                    )
+                                    val normalizedQuery =
+                                        normalizeSearch(ciqualQuery)
+                                    val queryWords = normalizedQuery
+                                        .split(" ")
+                                        .filter { it.isNotBlank() }
+                                    if (normalizedQuery.length >= 2 &&
+                                        queryWords.isNotEmpty()
+                                    ) {
+                                        val results = ciqualFoods
+                                            .filter { food ->
+                                                queryWords.all { word ->
+                                                    food.nomNormalise
+                                                        .contains(word)
+                                                }
+                                            }
+                                            .sortedWith(
+                                                compareBy<CiqualFood> { food ->
+                                                    when {
+                                                        food.nomNormalise
+                                                            .startsWith(
+                                                                normalizedQuery
+                                                            ) -> 0
+                                                        queryWords.all { word ->
+                                                            food.nomNormalise
+                                                                .split(" ")
+                                                                .any {
+                                                                    it.startsWith(
+                                                                        word
+                                                                    )
+                                                                }
+                                                        } -> 1
+                                                        else -> 2
+                                                    }
+                                                }.thenBy { it.nom.length }
+                                                    .thenBy { it.nomNormalise }
+                                            )
+                                        AlimText(
+                                            if (results.isEmpty()) {
+                                                "Aucun aliment Ciqual ne " +
+                                                    "correspond à " +
+                                                    "« $ciqualQuery »."
+                                            } else {
+                                                "${results.size} sur " +
+                                                    "${ciqualFoods.size} — " +
+                                                    "touche un aliment pour " +
+                                                    "le pré-remplir :"
+                                            },
+                                            15
+                                        )
+                                        results.take(30).forEach { food ->
+                                            fun valueText(
+                                                value: Double?
+                                            ): String = value?.let {
+                                                fmtNum(it, 1)
+                                            } ?: "?"
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = CreamMuted,
+                                                border = BorderStroke(
+                                                    2.dp, InkBlack
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        fun draftValue(
+                                                            value: Double?
+                                                        ): String = value?.let {
+                                                            fmtNum(it, 1)
+                                                                .replace(
+                                                                    ',', '.'
+                                                                )
+                                                        } ?: ""
+                                                        draft = FoodDraft(
+                                                            name = food.nom,
+                                                            grams = "100",
+                                                            kcal100 = draftValue(
+                                                                food.kcal100
+                                                            ),
+                                                            prot100 = draftValue(
+                                                                food.prot100
+                                                            ),
+                                                            gluc100 = draftValue(
+                                                                food.gluc100
+                                                            ),
+                                                            lip100 = draftValue(
+                                                                food.lip100
+                                                            ),
+                                                            source = "Ciqual"
+                                                        )
+                                                        ciqualQuery = ""
+                                                        message = "${food.nom} " +
+                                                            "pré-rempli depuis " +
+                                                            "Ciqual : ajuste " +
+                                                            "les grammes " +
+                                                            "ci-dessous, puis " +
+                                                            "valide dans le " +
+                                                            mealLabel(targetMeal)
+                                                                .lowercase(
+                                                                    Locale.FRANCE
+                                                                ) + "."
+                                                    }
+                                            ) {
+                                                AlimText(
+                                                    "${food.nom} • " +
+                                                        "${valueText(food.kcal100)} kcal/100 g • " +
+                                                        "P ${valueText(food.prot100)} • " +
+                                                        "G ${valueText(food.gluc100)} • " +
+                                                        "L ${valueText(food.lip100)}",
+                                                    16,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 14.dp,
+                                                        vertical = 8.dp
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        if (results.size > 30) {
+                                            AlimText(
+                                                "… et ${results.size - 30} " +
+                                                    "autres : précise ta " +
+                                                    "recherche.",
+                                                15
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // --- Open Food Facts par nom ---
                         "off" -> {
                             AlimText(
-                                "Source : Open Food Facts, la base publique " +
-                                    "des produits. Tape le nom de l'aliment :",
+                                "Source : Open Food Facts, produits " +
+                                    "industriels et de marque. Tape le " +
+                                    "nom du produit :",
                                 15
                             )
                             Row(
@@ -2208,7 +2488,8 @@ fun AlimentsScreen(onBack: () -> Unit) {
                         // --- Code-barres ---
                         "code" -> {
                             AlimText(
-                                "Source : Open Food Facts par code-barres.",
+                                "Source : Open Food Facts par code-barres " +
+                                    "(produits industriels et de marque).",
                                 15
                             )
                             VaselineButton(
@@ -2843,6 +3124,40 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             { refreshRefMicro(announce = true) },
                             Modifier.fillMaxWidth(), GoldPill, InkBlack, 16
                         )
+                    }
+                }
+
+                // ----- Ciqual embarqué -----
+                AlimCard("Ciqual (produits bruts et courants)") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AlimText("Table embarquée", 17)
+                        AlimBadge(
+                            if (ciqualFoods.isNotEmpty()) {
+                                "${ciqualFoods.size} aliments ✔"
+                            } else "embarquée ✔",
+                            true
+                        )
+                    }
+                    AlimText(
+                        "La table complète est dans l'application " +
+                            "(assets/ciqual_mini.json) : recherche " +
+                            "instantanée, aucun téléchargement, aucun " +
+                            "réseau. Open Food Facts reste pour les " +
+                            "produits industriels et de marque.",
+                        15
+                    )
+                    AlimText(
+                        "Source : Anses, Table de composition " +
+                            "nutritionnelle des aliments Ciqual 2025, " +
+                            "Licence Ouverte Etalab 2.0.",
+                        14
+                    )
+                    if (ciqualError != null) {
+                        AlimText(ciqualError ?: "", 15)
                     }
                 }
 
