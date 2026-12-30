@@ -2,11 +2,16 @@ package com.stefsav.muscutracker
 
 // Page « Aliments » — suivi simple calories + macros, demandé le
 // 2026-12-30. Tout est local (SharedPreferences) : aucun envoi
-// Firebase. Deux appels réseau seulement, à la demande :
+// Firebase. Trois appels réseau seulement, à la demande :
 //  - Open Food Facts pour un code-barres (scan ou saisie manuelle)
 //  - Gemini (photo de l'assiette) avec la clé personnelle de
 //    Stephane, collée dans les réglages de la page et stockée
 //    uniquement sur le téléphone (jamais dans le code ni les logs).
+//  - Sa base Ref_Micro (Sheet Cockpit) via l'adresse Apps Script
+//    collée elle aussi dans les réglages, jamais dans le code :
+//    seule la clé Ref_Micro de la réponse est lue, le reste est
+//    ignoré, et la base est gardée en cache local pour chercher
+//    hors-ligne.
 // Besoin du jour : calories totales Garmin lues dans Health Connect
 // (filtre source Garmin, comme Santé Garmin). La dépense monte au
 // fil de la journée : l'objectif du matin est provisoire.
@@ -78,6 +83,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.text.Normalizer
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
@@ -157,6 +163,39 @@ private data class FoodDraft(
 private fun parseNum(text: String): Double =
     text.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
 
+// Aliment de la base Ref_Micro de Stephane (macros seulement ici).
+private data class RefMicroFood(
+    val cle: String,
+    val nom: String,
+    val kcal100: Double,
+    val prot100: Double,
+    val gluc100: Double,
+    val lip100: Double
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("cle", cle).put("nom", nom)
+        .put("kcal100", kcal100).put("prot100", prot100)
+        .put("gluc100", gluc100).put("lip100", lip100)
+
+    companion object {
+        fun fromJson(o: JSONObject): RefMicroFood = RefMicroFood(
+            cle = o.optString("cle", ""),
+            nom = o.optString("nom", "Aliment"),
+            kcal100 = o.optDouble("kcal100", 0.0),
+            prot100 = o.optDouble("prot100", 0.0),
+            gluc100 = o.optDouble("gluc100", 0.0),
+            lip100 = o.optDouble("lip100", 0.0)
+        )
+    }
+}
+
+// Minuscules sans accents, pour chercher « pate » et trouver « Pâtes ».
+private fun normalizeSearch(text: String): String =
+    Normalizer.normalize(text.lowercase(Locale.FRANCE), Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .trim()
+
 private fun fmtNum(value: Double, decimals: Int = 0): String =
     String.format(Locale.FRANCE, "%.${decimals}f", value)
 
@@ -182,6 +221,39 @@ private class AlimentsStore(context: Context) {
     var geminiKey: String
         get() = prefs.getString("gemini_key", "") ?: ""
         set(v) = prefs.edit().putString("gemini_key", v.trim()).apply()
+
+    // Adresse Apps Script de sa base Ref_Micro : collée par
+    // Stephane dans les réglages, jamais dans le code (dépôt public).
+    var refMicroUrl: String
+        get() = prefs.getString("refmicro_url", "") ?: ""
+        set(v) = prefs.edit().putString("refmicro_url", v.trim()).apply()
+
+    var refMicroUpdatedAt: Long
+        get() = prefs.getLong("refmicro_updated_at", 0L)
+        set(v) = prefs.edit().putLong("refmicro_updated_at", v).apply()
+
+    fun refMicroCache(): List<RefMicroFood> {
+        val raw = prefs.getString("refmicro_cache", null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return List(arr.length()) { RefMicroFood.fromJson(arr.getJSONObject(it)) }
+    }
+
+    fun saveRefMicroCache(foods: List<RefMicroFood>) {
+        val arr = JSONArray()
+        foods.forEach { arr.put(it.toJson()) }
+        prefs.edit()
+            .putString("refmicro_cache", arr.toString())
+            .putLong("refmicro_updated_at", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun clearRefMicro() {
+        prefs.edit()
+            .remove("refmicro_url")
+            .remove("refmicro_cache")
+            .remove("refmicro_updated_at")
+            .apply()
+    }
 
     fun journalFor(dateKey: String): MutableList<FoodEntry> {
         val raw = prefs.getString("journal_$dateKey", null) ?: return mutableListOf()
@@ -308,6 +380,66 @@ private fun httpGetJson(url: String): JSONObject {
     } finally {
         conn.disconnect()
     }
+}
+
+// Base Ref_Micro depuis l'adresse Apps Script collée par Stephane.
+// On ne lit QUE la clé Ref_Micro (repli refMicro, comme Cockpit) :
+// tout le reste de la réponse est ignoré, rien d'autre n'est
+// stocké ni affiché. L'adresse n'est jamais écrite dans les logs.
+private fun fetchRefMicroBase(url: String): List<RefMicroFood> {
+    val cleanUrl = url.trim()
+    if (!cleanUrl.startsWith("https://")) {
+        throw IllegalStateException(
+            "Adresse de base invalide : elle doit commencer par https://"
+        )
+    }
+    val root = try {
+        httpGetJson(cleanUrl)
+    } catch (e: Exception) {
+        throw IllegalStateException(
+            "Base Ref_Micro injoignable (réseau ou adresse ?). " +
+                "Vérifie l'adresse collée dans les réglages."
+        )
+    }
+    val arr = root.optJSONArray("Ref_Micro") ?: root.optJSONArray("refMicro")
+        ?: throw IllegalStateException(
+            "Réponse sans base Ref_Micro. Vérifie que l'adresse est " +
+                "bien celle du déploiement Apps Script de Cockpit."
+        )
+    fun num(obj: JSONObject, vararg keys: String): Double {
+        for (k in keys) {
+            if (!obj.has(k) || obj.isNull(k)) continue
+            val parsed = obj.opt(k)?.toString()
+                ?.replace(" ", "")?.replace(',', '.')?.trim()
+                ?.toDoubleOrNull()
+            if (parsed != null) return parsed
+        }
+        return 0.0
+    }
+    val byCle = linkedMapOf<String, RefMicroFood>()
+    for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val nom = obj.optString("Nom", obj.optString("nom", "")).trim()
+        val cle = obj.optString("Cle", obj.optString("cle", ""))
+            .trim().lowercase(Locale.FRANCE)
+            .ifBlank { normalizeSearch(nom) }
+        if (nom.isBlank() || cle.isBlank()) continue
+        byCle[cle] = RefMicroFood(
+            cle = cle,
+            nom = nom,
+            kcal100 = num(obj, "Kcal_100g", "kcal_100g", "Kcal", "kcal"),
+            prot100 = num(obj, "Proteines_100g", "proteines_100g", "Proteines", "proteines"),
+            gluc100 = num(obj, "Glucides_100g", "glucides_100g", "Glucides", "glucides"),
+            lip100 = num(obj, "Lipides_100g", "lipides_100g", "Lipides", "lipides")
+        )
+    }
+    if (byCle.isEmpty()) {
+        throw IllegalStateException(
+            "Base Ref_Micro vide pour l'instant. Ajoute des aliments " +
+                "dans Cockpit, puis rafraîchis ici."
+        )
+    }
+    return byCle.values.sortedBy { normalizeSearch(it.nom) }
 }
 
 // Produit Open Food Facts par code-barres ; null si introuvable.
@@ -642,6 +774,12 @@ fun AlimentsScreen(onBack: () -> Unit) {
     var manualWeight by remember { mutableStateOf(fmtNum(store.manualWeightKg, 1)) }
     var geminiKeyInput by remember { mutableStateOf("") }
     var hasGeminiKey by remember { mutableStateOf(store.geminiKey.isNotBlank()) }
+    var refUrlInput by remember { mutableStateOf("") }
+    var hasRefUrl by remember { mutableStateOf(store.refMicroUrl.isNotBlank()) }
+    var refFoods by remember { mutableStateOf(store.refMicroCache()) }
+    var refUpdatedAt by remember { mutableStateOf(store.refMicroUpdatedAt) }
+    var refQuery by remember { mutableStateOf("") }
+    var refRefreshing by remember { mutableStateOf(false) }
 
     val journal = remember { mutableStateListOf<FoodEntry>().apply { addAll(store.journalFor(dateKey)) } }
     val drinks = remember { mutableStateListOf<DrinkEntry>().apply { addAll(store.drinksFor(dateKey)) } }
@@ -707,7 +845,43 @@ fun AlimentsScreen(onBack: () -> Unit) {
         contract = PermissionController.createRequestPermissionResultContract()
     ) { refreshHealth() }
 
-    LaunchedEffect(Unit) { refreshHealth() }
+    // ----- Base Ref_Micro (recherche par saisie) -----
+    fun refreshRefMicro(announce: Boolean) {
+        val url = store.refMicroUrl
+        if (url.isBlank() || refRefreshing) return
+        refRefreshing = true
+        if (announce) message = "Téléchargement de ta base Ref_Micro…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { fetchRefMicroBase(url) }
+            }
+            refRefreshing = false
+            result.onSuccess { foods ->
+                store.saveRefMicroCache(foods)
+                refFoods = foods
+                refUpdatedAt = store.refMicroUpdatedAt
+                if (announce) {
+                    message = "Base Ref_Micro à jour : ${foods.size} aliments."
+                }
+            }.onFailure { e ->
+                // Cache précédent conservé : la recherche continue.
+                message = (e.message ?: "Base Ref_Micro injoignable.") +
+                    if (refFoods.isNotEmpty()) {
+                        " La copie déjà sur le téléphone reste utilisable."
+                    } else ""
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshHealth()
+        // Rafraîchissement discret si la copie locale a plus de 24 h.
+        val stale = System.currentTimeMillis() - store.refMicroUpdatedAt >
+            24L * 60 * 60 * 1000
+        if (store.refMicroUrl.isNotBlank() && stale) {
+            refreshRefMicro(announce = false)
+        }
+    }
 
     // ----- Code-barres (Google Code Scanner, sans permission caméra) -----
     fun lookupBarcode(code: String) {
@@ -979,6 +1153,105 @@ fun AlimentsScreen(onBack: () -> Unit) {
                     { if (!busy) galleryLauncher.launch("image/*") },
                     Modifier.weight(1f), GoldPill, InkBlack, 17
                 )
+            }
+            // Recherche par saisie dans sa base Ref_Micro (emplacement
+            // annoté par Stephane : sous Photo/Galerie, au-dessus du
+            // champ code-barres).
+            AlimField(
+                "Rechercher dans ma base Ref_Micro",
+                refQuery,
+                { refQuery = it },
+                numeric = false
+            )
+            if (!hasRefUrl) {
+                AlimText(
+                    "Pour chercher dans ta base Ref_Micro, colle l'adresse " +
+                        "de ton Apps Script Cockpit dans les réglages en " +
+                        "bas de la page. Elle reste sur ton téléphone.",
+                    15
+                )
+                VaselineButton(
+                    "Ouvrir les réglages",
+                    { showSettings = true },
+                    Modifier.fillMaxWidth(), CreamMuted, InkBlack, 16
+                )
+            } else {
+                val refDateLabel = if (refUpdatedAt > 0) {
+                    DateTimeFormatter.ofPattern("dd/MM à HH:mm")
+                        .withZone(ZoneId.systemDefault())
+                        .format(Instant.ofEpochMilli(refUpdatedAt))
+                } else null
+                AlimText(
+                    if (refFoods.isEmpty()) {
+                        "Base Ref_Micro pas encore téléchargée sur ce téléphone."
+                    } else {
+                        "Ma base : ${refFoods.size} aliments" +
+                            (refDateLabel?.let { " • mise à jour le $it" } ?: "") +
+                            " • recherche possible hors-ligne."
+                    },
+                    15
+                )
+                VaselineButton(
+                    if (refRefreshing) "Rafraîchissement…" else "Rafraîchir ma base",
+                    { refreshRefMicro(announce = true) },
+                    Modifier.fillMaxWidth(), CreamMuted, InkBlack, 16
+                )
+                val queryWords = normalizeSearch(refQuery)
+                    .split(" ").filter { it.isNotBlank() }
+                if (normalizeSearch(refQuery).length >= 2 && queryWords.isNotEmpty()) {
+                    val results = refFoods.filter { food ->
+                        val haystack = normalizeSearch("${food.cle} ${food.nom}")
+                        queryWords.all { word -> haystack.contains(word) }
+                    }
+                    AlimText(
+                        if (results.isEmpty()) {
+                            "Aucun aliment de ta base ne correspond à « $refQuery »."
+                        } else {
+                            "${results.size} sur ${refFoods.size} — touche un " +
+                                "aliment pour le pré-remplir :"
+                        },
+                        15
+                    )
+                    results.take(20).forEach { food ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = CreamMuted,
+                            border = BorderStroke(2.dp, InkBlack),
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                draft = FoodDraft(
+                                    name = food.nom,
+                                    grams = "100",
+                                    kcal100 = fmtNum(food.kcal100, 1).replace(',', '.'),
+                                    prot100 = fmtNum(food.prot100, 1).replace(',', '.'),
+                                    gluc100 = fmtNum(food.gluc100, 1).replace(',', '.'),
+                                    lip100 = fmtNum(food.lip100, 1).replace(',', '.'),
+                                    source = "Ref_Micro"
+                                )
+                                refQuery = ""
+                                message = "${food.nom} pré-rempli depuis ta base " +
+                                    "Ref_Micro : ajuste les grammes ci-dessous, " +
+                                    "puis valide."
+                            }
+                        ) {
+                            AlimText(
+                                "${food.nom} • ${fmtNum(food.kcal100)} kcal/100 g • " +
+                                    "P ${fmtNum(food.prot100, 1)} • " +
+                                    "G ${fmtNum(food.gluc100, 1)} • " +
+                                    "L ${fmtNum(food.lip100, 1)}",
+                                16,
+                                modifier = Modifier.padding(
+                                    horizontal = 14.dp, vertical = 8.dp
+                                )
+                            )
+                        }
+                    }
+                    if (results.size > 20) {
+                        AlimText(
+                            "… et ${results.size - 20} autres : précise ta recherche.",
+                            15
+                        )
+                    }
+                }
             }
             if (!hasGeminiKey) {
                 AlimText(
@@ -1277,6 +1550,61 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                 store.geminiKey = ""
                                 hasGeminiKey = false
                                 message = "Clé Gemini effacée."
+                            },
+                            Modifier.weight(1f), ActionRed, WhiteText, 16
+                        )
+                    }
+                }
+                HorizontalDivider(color = InkBlack.copy(alpha = 0.2f))
+                AlimText(
+                    "Adresse de ma base Ref_Micro (Apps Script) : " +
+                        if (hasRefUrl) "enregistrée sur ce téléphone ✔"
+                        else "pas encore renseignée.",
+                    16
+                )
+                AlimText(
+                    "Colle ici l'adresse du déploiement Apps Script déjà " +
+                        "utilisée par Cockpit (celle de ton Sheet). Elle " +
+                        "reste uniquement sur ton téléphone : ne l'envoie " +
+                        "jamais dans un chat, pas de capture d'écran où on " +
+                        "la voit, jamais dans le code GitHub.",
+                    15
+                )
+                AlimField(
+                    "Coller l'adresse Apps Script",
+                    refUrlInput,
+                    { refUrlInput = it },
+                    numeric = false,
+                    password = true
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VaselineButton(
+                        "Enregistrer l'adresse",
+                        {
+                            val clean = refUrlInput.trim()
+                            if (clean.startsWith("https://")) {
+                                store.refMicroUrl = clean
+                                refUrlInput = ""
+                                hasRefUrl = true
+                                refreshRefMicro(announce = true)
+                            } else if (clean.isNotBlank()) {
+                                message = "Adresse invalide : elle doit " +
+                                    "commencer par https://"
+                            }
+                        },
+                        Modifier.weight(1f), ActionGreen, WhiteText, 16
+                    )
+                    if (hasRefUrl) {
+                        VaselineButton(
+                            "Effacer l'adresse",
+                            {
+                                store.clearRefMicro()
+                                hasRefUrl = false
+                                refFoods = emptyList()
+                                refUpdatedAt = 0L
+                                refQuery = ""
+                                message = "Adresse et copie locale de la base " +
+                                    "Ref_Micro effacées de ce téléphone."
                             },
                             Modifier.weight(1f), ActionRed, WhiteText, 16
                         )
