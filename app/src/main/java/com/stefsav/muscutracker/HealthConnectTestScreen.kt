@@ -1,24 +1,42 @@
 package com.stefsav.muscutracker
 
-// TEST Health Connect (lecture seule) — écran autonome, à retirer après le test.
-// But : voir ce que Garmin Connect écrit dans Health Connect sur le téléphone
-// (source affichée pour chaque donnée : metadata.dataOrigin.packageName).
+// Santé Garmin — intégration Health Connect définitive (lecture seule).
+// Remplace l'écran de test du 2026-12-30 : même fichier, même fonction
+// HealthConnectTestScreen, donc MainActivity n'a pas à changer
+// (seul le libellé du menu peut passer de « Test Health Connect »
+// à « Santé Garmin »).
+//
+// On ne lit que les données écrites par Garmin Connect
+// (com.garmin.android.apps.connectmobile) pour éviter les doublons
+// Health Sync / Google Fit / Fitbit vus pendant le test.
+// Exception : le poids, que Garmin n'écrit pas chez Stephane, est lu
+// quelle que soit la source, avec la source indiquée en clair.
 // Aucune écriture, aucun envoi réseau / Firebase.
+// Pas de Body Battery / VFC / stress : Garmin ne les écrit pas dans
+// Health Connect. Mise à jour à la synchro montre -> Garmin Connect,
+// pas en continu.
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,7 +45,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -52,7 +73,17 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
-private val healthTestPermissions: Set<String> = setOf(
+private const val GARMIN_PACKAGE = "com.garmin.android.apps.connectmobile"
+
+// Couleurs de l'app (palette crimson/or/crème de MainActivity, recopiées
+// ici car les constantes de MainActivity sont privées à son fichier).
+private val SanteCream = Color(0xFFF6EAD1)
+private val SanteGold = Color(0xFFF7B500)
+private val SanteInk = Color(0xFF121212)
+private val SanteWhite = Color(0xFFFFFFFF)
+
+// Mêmes 8 autorisations que le test : déjà accordées, rien à redemander.
+private val healthConnectPermissions: Set<String> = setOf(
     HealthPermission.getReadPermission(StepsRecord::class),
     HealthPermission.getReadPermission(HeartRateRecord::class),
     HealthPermission.getReadPermission(SleepSessionRecord::class),
@@ -63,36 +94,128 @@ private val healthTestPermissions: Set<String> = setOf(
     HealthPermission.getReadPermission(ExerciseSessionRecord::class)
 )
 
-private fun sourceLabel(packageName: String): String =
-    if (packageName.contains("garmin", ignoreCase = true)) {
-        "$packageName  ← GARMIN"
-    } else {
-        packageName
-    }
+private data class SanteRow(val label: String, val value: String, val detail: String? = null)
 
-private fun fmtTime(instant: Instant): String =
+private data class SanteSection(val title: String, val rows: List<SanteRow>)
+
+private data class SanteSnapshot(
+    val sections: List<SanteSection> = emptyList(),
+    val lastGarminLabel: String? = null,
+    val hasAnyGarminData: Boolean = false
+)
+
+private fun santeFmtTime(instant: Instant): String =
     DateTimeFormatter.ofPattern("dd/MM HH:mm")
         .withZone(ZoneId.systemDefault())
         .format(instant)
 
-private fun fmtDuration(duration: Duration): String {
+private fun santeFmtHour(instant: Instant): String =
+    DateTimeFormatter.ofPattern("HH:mm")
+        .withZone(ZoneId.systemDefault())
+        .format(instant)
+
+private fun santeFmtDuration(duration: Duration): String {
     val h = duration.toHours()
     val m = duration.toMinutes() % 60
     return if (h > 0) "${h} h ${m} min" else "${m} min"
 }
 
-private suspend fun readHealthTestLines(
+// Nom lisible de la source du poids (jamais le nom de package).
+private fun friendlySource(packageName: String): String = when {
+    packageName == GARMIN_PACKAGE -> "Garmin"
+    packageName.contains("appyhapps", ignoreCase = true) -> "Health Sync"
+    packageName.contains("fitbit", ignoreCase = true) -> "Fitbit"
+    packageName.contains("google", ignoreCase = true) -> "Google Fit"
+    packageName.contains("samsung", ignoreCase = true) -> "Samsung Health"
+    else -> "autre application"
+}
+
+private suspend fun readSanteGarmin(
     client: HealthConnectClient,
     granted: Set<String>
-): List<String> {
-    val lines = mutableListOf<String>()
+): SanteSnapshot {
     val zone = ZoneId.systemDefault()
     val now = Instant.now()
     val startOfToday = LocalDate.now(zone).atStartOfDay(zone).toInstant()
-
     fun has(permission: String) = granted.contains(permission)
 
-    // Pas du jour, total par source (évite les doublons entre apps)
+    var lastGarmin: Instant? = null
+    fun noteGarmin(instant: Instant?) {
+        if (instant != null && (lastGarmin == null || instant.isAfter(lastGarmin))) {
+            lastGarmin = instant
+        }
+    }
+
+    val recuperation = mutableListOf<SanteRow>()
+    val aujourdHui = mutableListOf<SanteRow>()
+    val poids = mutableListOf<SanteRow>()
+
+    // Sommeil : dernière nuit Garmin sur 36 h, avec répartition des phases.
+    if (has(HealthPermission.getReadPermission(SleepSessionRecord::class))) {
+        runCatching {
+            val last = client.readRecords(
+                ReadRecordsRequest(
+                    SleepSessionRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(now.minus(Duration.ofHours(36)), now),
+                    ascendingOrder = false
+                )
+            ).records
+                .filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
+                .firstOrNull()
+            if (last == null) {
+                recuperation += SanteRow("😴 Sommeil", "aucune donnée Garmin")
+            } else {
+                // Types de phases Health Connect : 1/7 éveillé, 4 léger, 5 profond, 6 paradoxal.
+                fun phaseMinutes(vararg types: Int): Long = last.stages
+                    .filter { it.stage in types }
+                    .sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }
+                val detailParts = mutableListOf<String>()
+                val profond = phaseMinutes(5)
+                val paradoxal = phaseMinutes(6)
+                val leger = phaseMinutes(4)
+                val eveille = phaseMinutes(1, 7)
+                if (profond > 0) detailParts += "profond ${santeFmtDuration(Duration.ofMinutes(profond))}"
+                if (paradoxal > 0) detailParts += "paradoxal ${santeFmtDuration(Duration.ofMinutes(paradoxal))}"
+                if (leger > 0) detailParts += "léger ${santeFmtDuration(Duration.ofMinutes(leger))}"
+                if (eveille > 0) detailParts += "éveillé ${santeFmtDuration(Duration.ofMinutes(eveille))}"
+                recuperation += SanteRow(
+                    "😴 Sommeil",
+                    santeFmtDuration(Duration.between(last.startTime, last.endTime)),
+                    "${santeFmtHour(last.startTime)} → ${santeFmtHour(last.endTime)}" +
+                        if (detailParts.isEmpty()) "" else " • " + detailParts.joinToString(" • ")
+                )
+                noteGarmin(last.endTime)
+            }
+        }.onFailure { recuperation += SanteRow("😴 Sommeil", "lecture impossible") }
+    }
+
+    // Fréquence cardiaque du jour (Garmin uniquement) : dernier / min / max.
+    if (has(HealthPermission.getReadPermission(HeartRateRecord::class))) {
+        runCatching {
+            val samples = client.readRecords(
+                ReadRecordsRequest(
+                    HeartRateRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
+                )
+            ).records
+                .filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
+                .flatMap { it.samples }
+            if (samples.isEmpty()) {
+                recuperation += SanteRow("❤️ Fréquence cardiaque", "aucune donnée Garmin aujourd'hui")
+            } else {
+                val last = samples.maxByOrNull { it.time }
+                recuperation += SanteRow(
+                    "❤️ Fréquence cardiaque",
+                    "${last?.beatsPerMinute} bpm",
+                    "dernier à ${last?.time?.let { santeFmtHour(it) }} • " +
+                        "min ${samples.minOf { it.beatsPerMinute }} • max ${samples.maxOf { it.beatsPerMinute }}"
+                )
+                noteGarmin(last?.time)
+            }
+        }.onFailure { recuperation += SanteRow("❤️ Fréquence cardiaque", "lecture impossible") }
+    }
+
+    // Pas du jour (Garmin uniquement).
     if (has(HealthPermission.getReadPermission(StepsRecord::class))) {
         runCatching {
             val records = client.readRecords(
@@ -100,64 +223,17 @@ private suspend fun readHealthTestLines(
                     StepsRecord::class,
                     timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
                 )
-            ).records
+            ).records.filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
             if (records.isEmpty()) {
-                lines += "👟 Pas aujourd'hui : aucune donnée"
+                aujourdHui += SanteRow("👟 Pas", "aucune donnée Garmin aujourd'hui")
             } else {
-                records.groupBy { it.metadata.dataOrigin.packageName }
-                    .forEach { (source, list) ->
-                        lines += "👟 Pas aujourd'hui : ${list.sumOf { it.count }} (${list.size} enregistrements)"
-                        lines += "      source : ${sourceLabel(source)}"
-                    }
+                aujourdHui += SanteRow("👟 Pas", "${records.sumOf { it.count }}")
+                noteGarmin(records.maxOfOrNull { it.endTime })
             }
-        }.onFailure { lines += "👟 Pas : erreur ${it.message}" }
-    } else lines += "👟 Pas : autorisation non accordée"
+        }.onFailure { aujourdHui += SanteRow("👟 Pas", "lecture impossible") }
+    }
 
-    // Fréquence cardiaque du jour : dernier / min / max
-    if (has(HealthPermission.getReadPermission(HeartRateRecord::class))) {
-        runCatching {
-            val records = client.readRecords(
-                ReadRecordsRequest(
-                    HeartRateRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
-                )
-            ).records
-            val samples = records.flatMap { it.samples }
-            if (samples.isEmpty()) {
-                lines += "❤️ FC aujourd'hui : aucune donnée"
-            } else {
-                val last = samples.maxByOrNull { it.time }
-                lines += "❤️ FC aujourd'hui : dernier ${last?.beatsPerMinute} bpm à ${last?.time?.let { fmtTime(it) }}, " +
-                    "min ${samples.minOf { it.beatsPerMinute }}, max ${samples.maxOf { it.beatsPerMinute }} (${samples.size} mesures)"
-                records.map { it.metadata.dataOrigin.packageName }.distinct().forEach { source ->
-                    lines += "      source : ${sourceLabel(source)}"
-                }
-            }
-        }.onFailure { lines += "❤️ FC : erreur ${it.message}" }
-    } else lines += "❤️ FC : autorisation non accordée"
-
-    // Sommeil : dernière session sur 36 h
-    if (has(HealthPermission.getReadPermission(SleepSessionRecord::class))) {
-        runCatching {
-            val records = client.readRecords(
-                ReadRecordsRequest(
-                    SleepSessionRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(now.minus(Duration.ofHours(36)), now),
-                    ascendingOrder = false
-                )
-            ).records
-            val last = records.firstOrNull()
-            if (last == null) {
-                lines += "😴 Sommeil (36 h) : aucune donnée"
-            } else {
-                lines += "😴 Sommeil : ${fmtDuration(Duration.between(last.startTime, last.endTime))} " +
-                    "(${fmtTime(last.startTime)} → ${fmtTime(last.endTime)}, ${last.stages.size} phases)"
-                lines += "      source : ${sourceLabel(last.metadata.dataOrigin.packageName)}"
-            }
-        }.onFailure { lines += "😴 Sommeil : erreur ${it.message}" }
-    } else lines += "😴 Sommeil : autorisation non accordée"
-
-    // Calories totales du jour, par source
+    // Calories totales du jour (Garmin uniquement).
     if (has(HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class))) {
         runCatching {
             val records = client.readRecords(
@@ -165,21 +241,18 @@ private suspend fun readHealthTestLines(
                     TotalCaloriesBurnedRecord::class,
                     timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
                 )
-            ).records
+            ).records.filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
             if (records.isEmpty()) {
-                lines += "🔥 Calories totales aujourd'hui : aucune donnée"
+                aujourdHui += SanteRow("🔥 Calories totales", "aucune donnée Garmin aujourd'hui")
             } else {
-                records.groupBy { it.metadata.dataOrigin.packageName }
-                    .forEach { (source, list) ->
-                        val total = list.sumOf { it.energy.inKilocalories }
-                        lines += "🔥 Calories totales aujourd'hui : ${total.toInt()} kcal (${list.size} enregistrements)"
-                        lines += "      source : ${sourceLabel(source)}"
-                    }
+                val total = records.sumOf { it.energy.inKilocalories }
+                aujourdHui += SanteRow("🔥 Calories totales", "${total.toInt()} kcal")
+                noteGarmin(records.maxOfOrNull { it.endTime })
             }
-        }.onFailure { lines += "🔥 Calories : erreur ${it.message}" }
-    } else lines += "🔥 Calories : autorisation non accordée"
+        }.onFailure { aujourdHui += SanteRow("🔥 Calories totales", "lecture impossible") }
+    }
 
-    // Distance du jour, par source
+    // Distance du jour (Garmin uniquement), affichée seulement si présente.
     if (has(HealthPermission.getReadPermission(DistanceRecord::class))) {
         runCatching {
             val records = client.readRecords(
@@ -187,21 +260,16 @@ private suspend fun readHealthTestLines(
                     DistanceRecord::class,
                     timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
                 )
-            ).records
-            if (records.isEmpty()) {
-                lines += "📏 Distance aujourd'hui : aucune donnée"
-            } else {
-                records.groupBy { it.metadata.dataOrigin.packageName }
-                    .forEach { (source, list) ->
-                        val meters = list.sumOf { it.distance.inMeters }
-                        lines += "📏 Distance aujourd'hui : ${"%.2f".format(meters / 1000.0)} km (${list.size} enregistrements)"
-                        lines += "      source : ${sourceLabel(source)}"
-                    }
+            ).records.filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
+            val meters = records.sumOf { it.distance.inMeters }
+            if (meters > 0) {
+                aujourdHui += SanteRow("📏 Distance", "${"%.2f".format(meters / 1000.0)} km")
+                noteGarmin(records.maxOfOrNull { it.endTime })
             }
-        }.onFailure { lines += "📏 Distance : erreur ${it.message}" }
-    } else lines += "📏 Distance : autorisation non accordée"
+        }
+    }
 
-    // Dénivelé du jour, par source
+    // Dénivelé du jour (Garmin uniquement), affiché seulement si présent.
     if (has(HealthPermission.getReadPermission(ElevationGainedRecord::class))) {
         runCatching {
             val records = client.readRecords(
@@ -209,65 +277,117 @@ private suspend fun readHealthTestLines(
                     ElevationGainedRecord::class,
                     timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
                 )
-            ).records
-            if (records.isEmpty()) {
-                lines += "⛰️ Dénivelé aujourd'hui : aucune donnée"
-            } else {
-                records.groupBy { it.metadata.dataOrigin.packageName }
-                    .forEach { (source, list) ->
-                        val meters = list.sumOf { it.elevation.inMeters }
-                        lines += "⛰️ Dénivelé aujourd'hui : ${meters.toInt()} m (${list.size} enregistrements)"
-                        lines += "      source : ${sourceLabel(source)}"
-                    }
+            ).records.filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
+            val meters = records.sumOf { it.elevation.inMeters }
+            if (meters > 0) {
+                aujourdHui += SanteRow("⛰️ Dénivelé", "${meters.toInt()} m")
+                noteGarmin(records.maxOfOrNull { it.endTime })
             }
-        }.onFailure { lines += "⛰️ Dénivelé : erreur ${it.message}" }
-    } else lines += "⛰️ Dénivelé : autorisation non accordée"
+        }
+    }
 
-    // Dernier poids sur 30 jours (limite d'historique par défaut)
-    if (has(HealthPermission.getReadPermission(WeightRecord::class))) {
-        runCatching {
-            val records = client.readRecords(
-                ReadRecordsRequest(
-                    WeightRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(now.minus(Duration.ofDays(30)), now),
-                    ascendingOrder = false
-                )
-            ).records
-            val last = records.firstOrNull()
-            if (last == null) {
-                lines += "⚖️ Poids (30 j) : aucune donnée"
-            } else {
-                lines += "⚖️ Dernier poids : ${"%.1f".format(last.weight.inKilograms)} kg le ${fmtTime(last.time)}"
-                lines += "      source : ${sourceLabel(last.metadata.dataOrigin.packageName)}"
-            }
-        }.onFailure { lines += "⚖️ Poids : erreur ${it.message}" }
-    } else lines += "⚖️ Poids : autorisation non accordée"
-
-    // Séances d'exercice du jour
+    // Séances du jour (Garmin uniquement), affichées seulement si présentes.
     if (has(HealthPermission.getReadPermission(ExerciseSessionRecord::class))) {
         runCatching {
             val records = client.readRecords(
                 ReadRecordsRequest(
                     ExerciseSessionRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
+                    timeRangeFilter = TimeRangeFilter.between(startOfToday, now),
+                    ascendingOrder = true
                 )
-            ).records
-            if (records.isEmpty()) {
-                lines += "🏃 Séances aujourd'hui : aucune donnée"
-            } else {
-                lines += "🏃 Séances aujourd'hui : ${records.size}"
-                records.forEach { session ->
-                    val title = session.title?.takeIf { it.isNotBlank() } ?: "type ${session.exerciseType}"
-                    lines += "      • $title — ${fmtTime(session.startTime)}, ${fmtDuration(Duration.between(session.startTime, session.endTime))}"
-                    lines += "        source : ${sourceLabel(session.metadata.dataOrigin.packageName)}"
-                }
+            ).records.filter { it.metadata.dataOrigin.packageName == GARMIN_PACKAGE }
+            records.forEach { session ->
+                val title = session.title?.takeIf { it.isNotBlank() } ?: "Séance Garmin"
+                aujourdHui += SanteRow(
+                    "🏃 $title",
+                    santeFmtDuration(Duration.between(session.startTime, session.endTime)),
+                    "à ${santeFmtHour(session.startTime)}"
+                )
+                noteGarmin(session.endTime)
             }
-        }.onFailure { lines += "🏃 Séances : erreur ${it.message}" }
-    } else lines += "🏃 Séances : autorisation non accordée"
+        }
+    }
 
-    return lines
+    // Dernier poids sur 30 jours, quelle que soit la source (indiquée).
+    if (has(HealthPermission.getReadPermission(WeightRecord::class))) {
+        runCatching {
+            val last = client.readRecords(
+                ReadRecordsRequest(
+                    WeightRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(now.minus(Duration.ofDays(30)), now),
+                    ascendingOrder = false
+                )
+            ).records.firstOrNull()
+            if (last == null) {
+                poids += SanteRow("⚖️ Poids", "aucune donnée sur 30 jours")
+            } else {
+                poids += SanteRow(
+                    "⚖️ Poids",
+                    "${"%.1f".format(last.weight.inKilograms)} kg",
+                    "le ${santeFmtTime(last.time)} • via ${friendlySource(last.metadata.dataOrigin.packageName)}"
+                )
+                if (last.metadata.dataOrigin.packageName == GARMIN_PACKAGE) noteGarmin(last.time)
+            }
+        }.onFailure { poids += SanteRow("⚖️ Poids", "lecture impossible") }
+    }
+
+    val sections = mutableListOf<SanteSection>()
+    if (recuperation.isNotEmpty()) sections += SanteSection("Récupération", recuperation)
+    if (aujourdHui.isNotEmpty()) sections += SanteSection("Aujourd'hui", aujourdHui)
+    if (poids.isNotEmpty()) sections += SanteSection("Poids", poids)
+
+    return SanteSnapshot(
+        sections = sections,
+        lastGarminLabel = lastGarmin?.let { santeFmtTime(it) },
+        hasAnyGarminData = lastGarmin != null
+    )
 }
 
+@Composable
+private fun SanteSectionCard(section: SanteSection) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = SanteCream
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(SanteGold)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    section.title.uppercase(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = SanteInk
+                )
+            }
+            section.rows.forEachIndexed { index, row ->
+                if (index > 0) HorizontalDivider(color = SanteInk.copy(alpha = 0.15f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(row.label, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SanteInk)
+                        if (row.detail != null) {
+                            Text(row.detail, fontSize = 13.sp, color = SanteInk.copy(alpha = 0.7f))
+                        }
+                    }
+                    Text(row.value, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = SanteInk)
+                }
+            }
+        }
+    }
+}
+
+// Même nom et même signature que l'écran de test : MainActivity inchangé.
 @Composable
 fun HealthConnectTestScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -281,20 +401,28 @@ fun HealthConnectTestScreen(onBack: () -> Unit) {
         }
     }
     var granted by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
-    var status by remember { mutableStateOf("Vérification des autorisations…") }
+    var snapshot by remember { mutableStateOf(SanteSnapshot()) }
+    var status by remember { mutableStateOf<String?>("Vérification des autorisations…") }
 
     fun refresh() {
         val c = client ?: return
         scope.launch {
-            status = "Lecture en cours…"
             runCatching {
                 val current = c.permissionController.getGrantedPermissions()
                 granted = current
-                lines = readHealthTestLines(c, current)
-                status = "Autorisations accordées : ${current.intersect(healthTestPermissions).size} / ${healthTestPermissions.size}"
+                snapshot = readSanteGarmin(c, current)
+                status = when {
+                    !current.containsAll(healthConnectPermissions) ->
+                        "Certaines autorisations manquent : touche le bouton ci-dessous " +
+                            "pour les accorder et voir toutes tes données Garmin ici."
+                    !snapshot.hasAnyGarminData ->
+                        "Aucune donnée Garmin pour l'instant. Vérifie que le partage est " +
+                            "activé dans Garmin Connect (Plus > Paramètres > Health Connect), " +
+                            "synchronise ta montre, puis relis les données."
+                    else -> null
+                }
             }.onFailure {
-                status = "Erreur : ${it.message}"
+                status = "Erreur Health Connect : ${it.message}"
             }
         }
     }
@@ -310,7 +438,15 @@ fun HealthConnectTestScreen(onBack: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        if (client != null) refresh() else status = "Health Connect indisponible sur ce téléphone."
+        if (client != null) {
+            refresh()
+        } else {
+            status = when (sdkStatus) {
+                HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED ->
+                    "Health Connect doit être mis à jour sur ce téléphone."
+                else -> "Health Connect indisponible sur ce téléphone."
+            }
+        }
     }
 
     Column(
@@ -318,58 +454,73 @@ fun HealthConnectTestScreen(onBack: () -> Unit) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Test Health Connect", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("Santé Garmin", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = SanteWhite)
         Text(
-            "Lecture seule. On regarde ce que Garmin Connect a écrit dans Health Connect. " +
-                "La source de chaque donnée est affichée en dessous.",
-            fontSize = 15.sp
-        )
-        Text(
-            "Statut Health Connect : " + when (sdkStatus) {
-                HealthConnectClient.SDK_AVAILABLE -> "disponible ✅"
-                HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED ->
-                    "mise à jour de Health Connect requise ⚠️"
-                else -> "indisponible ❌"
-            },
+            "Ton sommeil, ta fréquence cardiaque et ton activité du jour, " +
+                "lus sur le téléphone depuis les données que ta montre partage. " +
+                "Lecture seule, rien n'est envoyé.",
             fontSize = 15.sp,
-            fontWeight = FontWeight.Bold
+            color = SanteCream
         )
-        Text(status, fontSize = 15.sp)
 
-        if (client != null) {
-            Button(
-                onClick = { requestPermissions.launch(healthTestPermissions) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Demander les autorisations")
-            }
-            OutlinedButton(onClick = { refresh() }, modifier = Modifier.fillMaxWidth()) {
-                Text("Relire les données")
-            }
+        status?.let {
+            Text(it, fontSize = 15.sp, color = SanteCream)
         }
 
-        lines.forEach { line ->
-            Text(line, fontSize = 16.sp)
+        snapshot.sections.forEach { section ->
+            SanteSectionCard(section)
         }
 
-        if (lines.isNotEmpty()) {
+        if (snapshot.lastGarminLabel != null) {
             Text(
-                "Si tout est « aucune donnée » : vérifie que le partage est activé dans " +
-                    "Garmin Connect (Plus > Paramètres > Health Connect), puis synchronise la montre et relis.",
-                fontSize = 14.sp
+                "Dernière donnée Garmin : ${snapshot.lastGarminLabel} " +
+                    "(mise à jour quand la montre synchronise avec Garmin Connect).",
+                fontSize = 13.sp,
+                color = SanteCream.copy(alpha = 0.85f)
             )
         }
 
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-            Text("Retour")
+        if (client != null && !granted.containsAll(healthConnectPermissions)) {
+            Button(
+                onClick = { requestPermissions.launch(healthConnectPermissions) },
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SanteGold,
+                    contentColor = SanteInk
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Demander les autorisations", fontWeight = FontWeight.Bold)
+            }
+        } else if (client != null) {
+            Button(
+                onClick = { refresh() },
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SanteGold,
+                    contentColor = SanteInk
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Relire les données", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        OutlinedButton(
+            onClick = onBack,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Retour", fontWeight = FontWeight.Bold, color = SanteCream)
         }
     }
 }
 
 // Écran « pourquoi ces autorisations » exigé par Health Connect
 // (lien politique de confidentialité de l'écran d'autorisations).
+// Même nom de classe que pendant le test : le manifest n'a pas à changer.
 class PermissionsRationaleActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -382,20 +533,29 @@ class PermissionsRationaleActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        "Test Health Connect — Muscu Tracker",
+                        "Santé Garmin — Muscu Tracker",
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Cet écran de test lit, uniquement sur ton téléphone et avec ton autorisation, " +
-                            "les données que Garmin Connect partage dans Health Connect : pas, fréquence " +
-                            "cardiaque, sommeil, calories, distance, dénivelé, poids et séances. " +
-                            "Rien n'est écrit, rien n'est envoyé sur internet. Tu peux retirer " +
-                            "l'autorisation à tout moment dans les réglages Health Connect.",
+                        "Muscu Tracker lit, uniquement sur ton téléphone et avec ton " +
+                            "autorisation, les données que Garmin Connect partage dans " +
+                            "Health Connect : sommeil, fréquence cardiaque, pas, calories, " +
+                            "distance, dénivelé, poids et séances. Rien n'est écrit, rien " +
+                            "n'est envoyé sur internet. Tu peux retirer l'autorisation à " +
+                            "tout moment dans les réglages Health Connect.",
                         fontSize = 16.sp
                     )
-                    Button(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Fermer")
+                    Button(
+                        onClick = { finish() },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SanteGold,
+                            contentColor = SanteInk
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Fermer", fontWeight = FontWeight.Bold)
                     }
                 }
             }
