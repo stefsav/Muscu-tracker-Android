@@ -2,8 +2,9 @@ package com.stefsav.muscutracker
 
 // Page « Aliments » — suivi simple calories + macros, demandé le
 // 2026-12-30, refondue le même jour en 3 onglets : Alimentation
-// (4 repas comme Cockpit), Hydratation compacte sur un écran
-// (café + expresso ensemble, contenants réalistes dessinés)
+// (4 repas comme Cockpit), Hydratation selon le croquis de
+// Stephane (pilule totale, 3 colonnes bouteille/tasse/mug,
+// grosses quantités en pilules verticales, un seul écran)
 // et Paramètres (tous les réglages regroupés, hors de la page).
 // Tout est local (SharedPreferences) : aucun envoi
 // Firebase. Trois appels réseau seulement, à la demande :
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -914,6 +916,111 @@ private fun AlimMacroBar(
     }
 }
 
+// Grande pilule verticale crème du croquis Hydratation : les
+// quantités en très gros chiffres Vaseline, tappables, et un grand
+// « + » en bas pour la quantité manuelle.
+@Composable
+private fun HydrationQuantityPill(
+    quantities: List<Pair<Int, () -> Unit>>,
+    onManual: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.height(236.dp),
+        shape = RoundedCornerShape(54.dp),
+        color = CreamSurface,
+        border = BorderStroke(3.dp, InkBlack)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            quantities.forEach { (ml, onClick) ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clickable { onClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AlimText("$ml", 31)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Surface(
+                shape = CircleShape,
+                color = GoldPill,
+                border = BorderStroke(2.5.dp, InkBlack),
+                modifier = Modifier
+                    .size(56.dp)
+                    .clickable { onManual() }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    AlimText("+", 38)
+                }
+            }
+        }
+    }
+}
+
+// Une colonne du croquis : badge, récipient réaliste qui se
+// remplit, ml du jour, puis la pilule verticale des quantités.
+@Composable
+private fun HydrationDrinkColumn(
+    title: String,
+    totalMl: Int,
+    countLabel: String,
+    shapeType: String,
+    fraction: Float,
+    shapeWidth: Int,
+    shapeHeight: Int,
+    quantities: List<Pair<Int, () -> Unit>>,
+    onManual: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = GoldPill,
+            border = BorderStroke(2.dp, InkBlack)
+        ) {
+            AlimText(
+                title, 14,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(146.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            DrinkShape(
+                type = shapeType,
+                fraction = fraction,
+                modifier = Modifier.size(
+                    width = shapeWidth.dp,
+                    height = shapeHeight.dp
+                )
+            )
+        }
+        AlimText("$totalMl ml", 20)
+        AlimText(countLabel, 12)
+        HydrationQuantityPill(
+            quantities = quantities,
+            onManual = onManual,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
 // Contenant dessiné qui se remplit, formes réalistes inspirées des
 // silhouettes fournies : bouteille élancée à col/épaules/bouchon,
 // tasse arrondie sur soucoupe, petite tasse expresso, mug cylindrique
@@ -926,13 +1033,14 @@ private fun DrinkShape(type: String, fraction: Float, modifier: Modifier = Modif
         "Eau" -> Color(0xFF2E9BD6)
         "Café" -> Color(0xFF7A4A21)
         "Expresso" -> Color(0xFF3E2412)
-        else -> Color(0xFF9A7B24)
+        // Infusion : vert, annotation du croquis de Stephane.
+        else -> Color(0xFF2E9E4F)
     }
     val liquidLight = when (type) {
         "Eau" -> Color(0xFF8FD3F2)
         "Café" -> Color(0xFFB07A45)
         "Expresso" -> Color(0xFF7A4A21)
-        else -> Color(0xFFC9A94E)
+        else -> Color(0xFF7ED491)
     }
     Canvas(modifier = modifier) {
         val w = size.width
@@ -1231,6 +1339,8 @@ fun AlimentsScreen(onBack: () -> Unit) {
         androidx.compose.runtime.mutableStateMapOf<String, String>()
     }
     var manualDrinkType by remember { mutableStateOf<String?>(null) }
+    // Dans le dialogue manuel de la colonne Café : Café ou Expresso.
+    var manualCoffeeKind by remember { mutableStateOf("Café") }
 
     fun saveJournal() = store.saveJournal(dateKey, journal.toList())
     fun saveDrinks() = store.saveDrinks(dateKey, drinks.toList())
@@ -2330,8 +2440,11 @@ fun AlimentsScreen(onBack: () -> Unit) {
             }
 
             // ================= HYDRATATION =================
-            // Tout tient sur un écran : total compact, Eau +
-            // Café&Expresso ensemble, Infusion + récap, sans descendre.
+            // Croquis de Stephane : grande pilule totale en haut,
+            // puis 3 colonnes Eau (bouteille bleue) / Café (tasse
+            // marron, café + expresso ensemble) / Infusion (mug
+            // vert), grosses quantités en pilules verticales.
+            // Tout tient sur un écran, sans descendre.
             "hydratation" -> {
                 val waterMl = drinks.filter { it.type == "Eau" }.sumOf { it.ml }
                 val waterCount = drinks.count { it.type == "Eau" }
@@ -2339,18 +2452,28 @@ fun AlimentsScreen(onBack: () -> Unit) {
                 val coffeeCount = drinks.count { it.type == "Café" }
                 val espressoMl = drinks.filter { it.type == "Expresso" }.sumOf { it.ml }
                 val espressoCount = drinks.count { it.type == "Expresso" }
+                val coffeeTotalMl = coffeeMl + espressoMl
+                val coffeeTotalCount = coffeeCount + espressoCount
                 val infusionMl = drinks.filter { it.type == "Infusion" }.sumOf { it.ml }
                 val infusionCount = drinks.count { it.type == "Infusion" }
 
-                // Total compact.
+                fun countLabel(count: Int): String = when (count) {
+                    0 -> "aucune prise"
+                    1 -> "1 prise"
+                    else -> "$count prises"
+                }
+
+                // Grande pilule horizontale « Hydratation totale ».
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(999.dp),
                     color = CreamSurface,
                     border = BorderStroke(3.dp, InkBlack)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(
+                            horizontal = 20.dp, vertical = 10.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(
@@ -2358,21 +2481,10 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = GoldPill,
-                                border = BorderStroke(2.dp, InkBlack)
-                            ) {
-                                AlimText(
-                                    "HYDRATATION DU JOUR", 14,
-                                    modifier = Modifier.padding(
-                                        horizontal = 12.dp, vertical = 3.dp
-                                    )
-                                )
-                            }
+                            AlimText("Hydratation totale", 20)
                             AlimText(
                                 "$drinkTotal / $drinkGoal ml",
-                                17,
+                                20,
                                 color = if (drinkTotal >= drinkGoal) {
                                     ActionGreen
                                 } else InkBlack
@@ -2381,7 +2493,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(13.dp)
+                                .height(12.dp)
                                 .background(Color.White, RoundedCornerShape(999.dp))
                         ) {
                             Box(
@@ -2392,7 +2504,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                                 .coerceIn(0f, 1f)
                                         } else 0f
                                     )
-                                    .height(13.dp)
+                                    .height(12.dp)
                                     .background(
                                         if (drinkTotal >= drinkGoal) {
                                             ActionGreen
@@ -2401,299 +2513,105 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                     )
                             )
                         }
-                        AlimText(
-                            if (drinkTotal >= drinkGoal) {
-                                "Objectif atteint, bravo."
-                            } else {
-                                "Reste ${drinkGoal - drinkTotal} ml toutes " +
-                                    "boissons confondues."
-                            },
-                            13
-                        )
-                    }
-                }
-
-                // Rangée principale : Eau | Café & Expresso ensemble.
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    // --- Eau ---
-                    Surface(
-                        modifier = Modifier.weight(0.92f),
-                        shape = RoundedCornerShape(20.dp),
-                        color = CreamSurface,
-                        border = BorderStroke(3.dp, InkBlack)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = GoldPill,
-                                border = BorderStroke(2.dp, InkBlack)
-                            ) {
-                                AlimText(
-                                    "EAU", 15,
-                                    modifier = Modifier.padding(
-                                        horizontal = 14.dp, vertical = 3.dp
-                                    )
-                                )
-                            }
-                            DrinkShape(
-                                type = "Eau",
-                                fraction = if (drinkGoal > 0) {
-                                    waterMl.toFloat() / drinkGoal
-                                } else 0f,
-                                modifier = Modifier.size(width = 74.dp, height = 122.dp)
-                            )
-                            AlimText("$waterMl ml", 19)
                             AlimText(
-                                when (waterCount) {
-                                    0 -> "aucune prise"
-                                    1 -> "1 prise"
-                                    else -> "$waterCount prises"
+                                if (drinkTotal >= drinkGoal) {
+                                    "Objectif atteint, bravo."
+                                } else {
+                                    "Reste ${drinkGoal - drinkTotal} ml"
                                 },
                                 13
                             )
-                            listOf(listOf(250, 500), listOf(800, 1000)).forEach { rowMl ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    rowMl.forEach { ml ->
-                                        AlimCompactButton(
-                                            "+$ml",
-                                            { addDrink("Eau", ml) },
-                                            Modifier.weight(1f),
-                                            fontSize = 15
-                                        )
-                                    }
-                                }
-                            }
-                            AlimCompactButton(
-                                "Autre quantité",
-                                { manualDrinkType = "Eau" },
-                                Modifier.fillMaxWidth(),
-                                CreamMuted, InkBlack, 13
-                            )
-                        }
-                    }
-
-                    // --- Café & Expresso ensemble ---
-                    Surface(
-                        modifier = Modifier.weight(1.08f),
-                        shape = RoundedCornerShape(20.dp),
-                        color = CreamSurface,
-                        border = BorderStroke(3.dp, InkBlack)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = GoldPill,
-                                border = BorderStroke(2.dp, InkBlack)
-                            ) {
-                                AlimText(
-                                    "CAFÉ & EXPRESSO", 14,
-                                    modifier = Modifier.padding(
-                                        horizontal = 12.dp, vertical = 3.dp
-                                    )
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    DrinkShape(
-                                        type = "Café",
-                                        fraction = coffeeMl / 500f,
-                                        modifier = Modifier.size(
-                                            width = 82.dp, height = 96.dp
-                                        )
-                                    )
-                                    AlimText("Café", 15)
-                                    AlimText("$coffeeMl ml", 17)
-                                    AlimText(
-                                        when (coffeeCount) {
-                                            0 -> "aucune prise"
-                                            1 -> "1 prise"
-                                            else -> "$coffeeCount prises"
-                                        },
-                                        12
-                                    )
-                                }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    DrinkShape(
-                                        type = "Expresso",
-                                        fraction = espressoMl / 120f,
-                                        modifier = Modifier.size(
-                                            width = 64.dp, height = 78.dp
-                                        )
-                                    )
-                                    AlimText("Expresso", 15)
-                                    AlimText("$espressoMl ml", 17)
-                                    AlimText(
-                                        when (espressoCount) {
-                                            0 -> "aucune prise"
-                                            1 -> "1 prise"
-                                            else -> "$espressoCount prises"
-                                        },
-                                        12
-                                    )
-                                }
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AlimText("Café", 13, modifier = Modifier.width(52.dp))
-                                AlimCompactButton(
-                                    "+160", { addDrink("Café", 160) },
-                                    Modifier.weight(1f), fontSize = 14
-                                )
-                                AlimCompactButton(
-                                    "+180", { addDrink("Café", 180) },
-                                    Modifier.weight(1f), fontSize = 14
-                                )
-                                AlimCompactButton(
-                                    "Autre", { manualDrinkType = "Café" },
-                                    Modifier.weight(1f), CreamMuted, InkBlack, 13
-                                )
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AlimText("Expresso", 13, modifier = Modifier.width(52.dp))
-                                AlimCompactButton(
-                                    "+30", { addDrink("Expresso", 30) },
-                                    Modifier.weight(1f), fontSize = 14
-                                )
-                                AlimCompactButton(
-                                    "+60", { addDrink("Expresso", 60) },
-                                    Modifier.weight(1f), fontSize = 14
-                                )
-                                AlimCompactButton(
-                                    "Autre", { manualDrinkType = "Expresso" },
-                                    Modifier.weight(1f), CreamMuted, InkBlack, 13
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Rangée basse : Infusion | récap + annuler.
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Surface(
-                        modifier = Modifier.weight(1.12f),
-                        shape = RoundedCornerShape(20.dp),
-                        color = CreamSurface,
-                        border = BorderStroke(3.dp, InkBlack)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            DrinkShape(
-                                type = "Infusion",
-                                fraction = infusionMl / 750f,
-                                modifier = Modifier.size(width = 68.dp, height = 96.dp)
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = GoldPill,
-                                    border = BorderStroke(2.dp, InkBlack)
-                                ) {
-                                    AlimText(
-                                        "INFUSION", 14,
-                                        modifier = Modifier.padding(
-                                            horizontal = 12.dp, vertical = 3.dp
-                                        )
-                                    )
-                                }
-                                AlimText("$infusionMl ml", 19)
-                                AlimText(
-                                    when (infusionCount) {
-                                        0 -> "aucune prise"
-                                        1 -> "1 prise"
-                                        else -> "$infusionCount prises"
-                                    },
-                                    13
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    AlimCompactButton(
-                                        "+250", { addDrink("Infusion", 250) },
-                                        Modifier.weight(1f), fontSize = 15
-                                    )
-                                    AlimCompactButton(
-                                        "Autre",
-                                        { manualDrinkType = "Infusion" },
-                                        Modifier.weight(1f),
-                                        CreamMuted, InkBlack, 13
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier.weight(0.88f),
-                        shape = RoundedCornerShape(20.dp),
-                        color = CreamSurface,
-                        border = BorderStroke(3.dp, InkBlack)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            AlimText("Dernières prises", 15)
-                            if (drinks.isEmpty()) {
-                                AlimText("Rien pour l'instant.", 13)
-                            } else {
-                                drinks.takeLast(3).reversed().forEach { drink ->
-                                    AlimText(
-                                        "${drink.type} ${drink.ml} ml" +
-                                            if (drink.timeLabel.isNotBlank()) {
-                                                " • ${drink.timeLabel}"
-                                            } else "",
-                                        13
-                                    )
-                                }
+                            if (drinks.isNotEmpty()) {
                                 AlimCompactButton(
                                     "Annuler la dernière",
                                     {
                                         drinks.removeAt(drinks.lastIndex)
                                         saveDrinks()
                                     },
-                                    Modifier.fillMaxWidth(),
-                                    CreamMuted, InkBlack, 13
+                                    containerColor = CreamMuted,
+                                    fontSize = 12
                                 )
                             }
-                            AlimText(
-                                "Tasses et mug : repères visuels, pas des objectifs.",
-                                11
-                            )
                         }
                     }
+                }
+
+                // Les 3 colonnes du croquis, côte à côte.
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    HydrationDrinkColumn(
+                        title = "EAU",
+                        totalMl = waterMl,
+                        countLabel = countLabel(waterCount),
+                        shapeType = "Eau",
+                        fraction = if (drinkGoal > 0) {
+                            waterMl.toFloat() / drinkGoal
+                        } else 0f,
+                        shapeWidth = 76,
+                        shapeHeight = 144,
+                        quantities = listOf(
+                            250 to { addDrink("Eau", 250) },
+                            500 to { addDrink("Eau", 500) },
+                            1000 to { addDrink("Eau", 1000) }
+                        ),
+                        onManual = { manualDrinkType = "Eau" },
+                        modifier = Modifier.weight(1f)
+                    )
+                    HydrationDrinkColumn(
+                        title = "CAFÉ",
+                        totalMl = coffeeTotalMl,
+                        countLabel = countLabel(coffeeTotalCount),
+                        shapeType = "Café",
+                        fraction = coffeeTotalMl / 500f,
+                        shapeWidth = 112,
+                        shapeHeight = 110,
+                        quantities = listOf(
+                            // 60 = expresso (double), 120/180 = café :
+                            // types de données existants conservés.
+                            60 to { addDrink("Expresso", 60) },
+                            120 to { addDrink("Café", 120) },
+                            180 to { addDrink("Café", 180) }
+                        ),
+                        onManual = {
+                            manualCoffeeKind = "Café"
+                            manualDrinkType = "Café"
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    HydrationDrinkColumn(
+                        title = "INFUSION",
+                        totalMl = infusionMl,
+                        countLabel = countLabel(infusionCount),
+                        shapeType = "Infusion",
+                        fraction = infusionMl / 750f,
+                        shapeWidth = 98,
+                        shapeHeight = 124,
+                        quantities = listOf(
+                            250 to { addDrink("Infusion", 250) }
+                        ),
+                        onManual = { manualDrinkType = "Infusion" },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Dernière prise, une seule ligne compacte.
+                drinks.lastOrNull()?.let { last ->
+                    AlimText(
+                        "Dernière prise : ${last.type} ${last.ml} ml" +
+                            if (last.timeLabel.isNotBlank()) {
+                                " • ${last.timeLabel}"
+                            } else "",
+                        13,
+                        color = CreamSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -2964,7 +2882,29 @@ fun AlimentsScreen(onBack: () -> Unit) {
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AlimText("Autre quantité — $type", 19)
+                        AlimText(
+                            if (type == "Café") {
+                                "Autre quantité — Café / Expresso"
+                            } else {
+                                "Autre quantité — $type"
+                            },
+                            19
+                        )
+                        if (type == "Café") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("Café", "Expresso").forEach { kind ->
+                                    AlimCompactButton(
+                                        kind,
+                                        { manualCoffeeKind = kind },
+                                        Modifier.weight(1f),
+                                        if (manualCoffeeKind == kind) {
+                                            GoldPill
+                                        } else CreamMuted,
+                                        InkBlack, 16
+                                    )
+                                }
+                            }
+                        }
                         AlimField(
                             "Quantité (ml)",
                             manualDrinkMl[type] ?: "",
@@ -2977,7 +2917,9 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                 "Ajouter",
                                 {
                                     addDrink(
-                                        type,
+                                        if (type == "Café") {
+                                            manualCoffeeKind
+                                        } else type,
                                         manualDrinkMl[type]?.toIntOrNull() ?: 0
                                     )
                                     manualDrinkMl[type] = ""
