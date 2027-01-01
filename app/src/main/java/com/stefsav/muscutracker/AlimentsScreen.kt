@@ -1055,6 +1055,15 @@ private fun AlimDraftForm(
             AlimField("Glucides / 100 g", draft.gluc100, { onChange(draft.copy(gluc100 = it)) }, Modifier.weight(1f))
             AlimField("Lipides / 100 g", draft.lip100, { onChange(draft.copy(lip100 = it)) }, Modifier.weight(1f))
         }
+        val notations = buildList {
+            if (parseNum(draft.prot100) >= 10.0) add("💚 Bonne source de protéines")
+            if (parseNum(draft.lip100) in 0.01..3.0) add("💚 Faible en matières grasses")
+            if (parseNum(draft.kcal100) >= 400.0) add("❗ Très riche en calories")
+            if (parseNum(draft.gluc100) >= 50.0) add("❗ Très riche en glucides")
+        }
+        if (notations.isNotEmpty()) {
+            AlimText("Notation (pour 100 g) : " + notations.joinToString("  "), 14)
+        }
         AlimText(
             "Pour ${fmtNum(grams)} g : ${fmtNum(kcal)} kcal • " +
                 "P ${fmtNum(parseNum(draft.prot100) * grams / 100.0, 1)} g • " +
@@ -1544,7 +1553,9 @@ fun AlimentsScreen(onBack: () -> Unit) {
     // changeant d'onglet.
     var tab by remember { mutableStateOf("alimentation") }
     var targetMeal by remember { mutableStateOf(currentMeal()) }
-    var addSource by remember { mutableStateOf("base") }
+    var addSource by remember { mutableStateOf("recherche") }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchFilter by remember { mutableStateOf("aliments") }
 
     var health by remember { mutableStateOf(AlimHealth()) }
     var mode by remember { mutableStateOf(store.mode) }
@@ -1703,7 +1714,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
     }
 
     LaunchedEffect(addSource) {
-        if (addSource == "ciqual") loadCiqual()
+        if (addSource == "ciqual" || addSource == "recherche") loadCiqual()
     }
 
     // ----- Open Food Facts : code-barres + recherche par nom -----
@@ -1731,21 +1742,21 @@ fun AlimentsScreen(onBack: () -> Unit) {
         }
     }
 
-    fun searchOffByName() {
-        if (busy || offQuery.trim().length < 3) return
+    fun searchOffByName(query: String = offQuery) {
+        if (busy || query.trim().length < 3) return
         busy = true
         offSearched = false
-        message = "Recherche « ${offQuery.trim()} » dans Open Food Facts…"
+        message = "Recherche « ${query.trim()} » dans Open Food Facts…"
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { searchOpenFoodFactsByName(offQuery) }
+                runCatching { searchOpenFoodFactsByName(query) }
             }
             busy = false
             offSearched = true
             result.onSuccess { found ->
                 offResults = found
                 message = if (found.isEmpty()) {
-                    "Aucun produit Open Food Facts pour « ${offQuery.trim()} ». " +
+                    "Aucun produit Open Food Facts pour « ${query.trim()} ». " +
                         "Essaie un nom plus simple, ou cherche dans ta base."
                 } else null
             }.onFailure { e ->
@@ -2343,29 +2354,14 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    AlimText("Source de l'aliment :", 15)
+                    // Tuiles comme Cockpit : Recherche / Favoris /
+                    // Code-barres / Photo, + Nouvel aliment en dessous.
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
-                            "base" to "Ma base",
-                            "ciqual" to "Ciqual",
-                            "off" to "Open Food Facts"
-                        ).forEach { (value, label) ->
-                            VaselineButton(
-                                label,
-                                { addSource = value },
-                                Modifier.weight(1f),
-                                if (addSource == value) GoldPill else CreamMuted,
-                                InkBlack,
-                                13
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            "code" to "Code-barres",
-                            "photo" to "Photo",
-                            "manuel" to "Manuel",
-                            "recents" to "Récents"
+                            "recherche" to "🔍 Recherche",
+                            "favoris" to "⭐ Favoris",
+                            "code" to "📷 Code-barres",
+                            "photo" to "🍽️ Photo"
                         ).forEach { (value, label) ->
                             VaselineButton(
                                 label,
@@ -2377,337 +2373,273 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             )
                         }
                     }
+                    VaselineButton(
+                        "＋ Nouvel aliment (saisie manuelle)",
+                        { addSource = "manuel" },
+                        Modifier.fillMaxWidth(),
+                        if (addSource == "manuel") GoldPill else CreamMuted,
+                        InkBlack, 14
+                    )
 
                     when (addSource) {
-                        // --- Ma base Ref_Micro ---
-                        "base" -> {
-                            AlimText("Source : ta base Ref_Micro (Sheet Cockpit).", 15)
+                        // --- Recherche unifiee : Ma base + Ciqual, OFF en renfort ---
+                        "recherche" -> {
                             AlimField(
-                                "Rechercher dans ma base Ref_Micro",
-                                refQuery,
-                                { refQuery = it },
+                                when (targetMeal) {
+                                    "petit_dejeuner" -> "Qu'as-tu mangé ce matin ?"
+                                    "dejeuner" -> "Qu'as-tu mangé ce midi ?"
+                                    "diner" -> "Qu'as-tu mangé ce soir ?"
+                                    else -> "Qu'as-tu grignoté ?"
+                                },
+                                searchQuery,
+                                { searchQuery = it },
                                 numeric = false
                             )
-                            if (!hasRefUrl) {
-                                AlimText(
-                                    "Pour chercher dans ta base, colle l'adresse " +
-                                        "de ton Apps Script Cockpit dans l'onglet " +
-                                        "Paramètres. Elle reste sur ton téléphone.",
-                                    15
-                                )
-                                VaselineButton(
-                                    "Ouvrir les Paramètres",
-                                    { tab = "parametres" },
-                                    Modifier.fillMaxWidth(), CreamMuted, InkBlack, 16
-                                )
-                            } else {
-                                val refDateLabel = if (refUpdatedAt > 0) {
-                                    DateTimeFormatter.ofPattern("dd/MM à HH:mm")
-                                        .withZone(ZoneId.systemDefault())
-                                        .format(Instant.ofEpochMilli(refUpdatedAt))
-                                } else null
-                                AlimText(
-                                    if (refFoods.isEmpty()) {
-                                        "Base Ref_Micro pas encore téléchargée sur ce téléphone."
-                                    } else {
-                                        "Ma base : ${refFoods.size} aliments" +
-                                            (refDateLabel?.let { " • mise à jour le $it" } ?: "") +
-                                            " • recherche possible hors-ligne."
-                                    },
-                                    15
-                                )
-                                val queryWords = normalizeSearch(refQuery)
-                                    .split(" ").filter { it.isNotBlank() }
-                                if (normalizeSearch(refQuery).length >= 2 &&
-                                    queryWords.isNotEmpty()
-                                ) {
-                                    val results = refFoods.filter { food ->
-                                        val haystack =
-                                            normalizeSearch("${food.cle} ${food.nom}")
-                                        queryWords.all { word -> haystack.contains(word) }
-                                    }
-                                    AlimText(
-                                        if (results.isEmpty()) {
-                                            "Aucun aliment de ta base ne correspond " +
-                                                "à « $refQuery »."
-                                        } else {
-                                            "${results.size} sur ${refFoods.size} — " +
-                                                "touche un aliment pour le pré-remplir :"
-                                        },
-                                        15
-                                    )
-                                    results.take(20).forEach { food ->
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = CreamMuted,
-                                            border = BorderStroke(2.dp, InkBlack),
-                                            modifier = Modifier.fillMaxWidth().clickable {
-                                                draft = FoodDraft(
-                                                    name = food.nom,
-                                                    grams = "100",
-                                                    kcal100 = fmtNum(food.kcal100, 1)
-                                                        .replace(',', '.'),
-                                                    prot100 = fmtNum(food.prot100, 1)
-                                                        .replace(',', '.'),
-                                                    gluc100 = fmtNum(food.gluc100, 1)
-                                                        .replace(',', '.'),
-                                                    lip100 = fmtNum(food.lip100, 1)
-                                                        .replace(',', '.'),
-                                                    source = "Ref_Micro"
-                                                )
-                                                refQuery = ""
-                                                message = "${food.nom} pré-rempli depuis " +
-                                                    "ta base Ref_Micro : ajuste les " +
-                                                    "grammes ci-dessous, puis valide " +
-                                                    "dans le ${mealLabel(targetMeal).lowercase(Locale.FRANCE)}."
-                                            }
-                                        ) {
-                                            AlimText(
-                                                "${food.nom} • ${fmtNum(food.kcal100)} kcal/100 g • " +
-                                                    "P ${fmtNum(food.prot100, 1)} • " +
-                                                    "G ${fmtNum(food.gluc100, 1)} • " +
-                                                    "L ${fmtNum(food.lip100, 1)}",
-                                                16,
-                                                modifier = Modifier.padding(
-                                                    horizontal = 14.dp, vertical = 8.dp
-                                                )
-                                            )
-                                        }
-                                    }
-                                    if (results.size > 20) {
-                                        AlimText(
-                                            "… et ${results.size - 20} autres : " +
-                                                "précise ta recherche.",
-                                            15
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // --- Ciqual embarqué : produits bruts/courants ---
-                        "ciqual" -> {
-                            AlimText(
-                                "Source : Ciqual, produits bruts et " +
-                                    "courants (poulet, riz, pomme…). " +
-                                    "Table embarquée dans l'application, " +
-                                    "recherche instantanée sans réseau.",
-                                15
-                            )
-                            AlimField(
-                                "Rechercher dans Ciqual",
-                                ciqualQuery,
-                                { ciqualQuery = it },
-                                numeric = false
-                            )
-                            when {
-                                ciqualLoading -> AlimText(
-                                    "Chargement de la table Ciqual…", 15
-                                )
-                                ciqualError != null -> {
-                                    AlimText(ciqualError ?: "", 15)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    "aliments" to "Aliments",
+                                    "frequents" to "Fréquents"
+                                ).forEach { (value, label) ->
                                     VaselineButton(
-                                        "Réessayer",
-                                        { loadCiqual() },
-                                        Modifier.fillMaxWidth(),
-                                        GoldPill, InkBlack, 16
-                                    )
-                                }
-                                ciqualFoods.isNotEmpty() -> {
-                                    AlimText(
-                                        "Ciqual : ${ciqualFoods.size} aliments " +
-                                            "embarqués. Source : Anses, Table " +
-                                            "de composition nutritionnelle " +
-                                            "des aliments Ciqual 2025, " +
-                                            "Licence Ouverte Etalab 2.0.",
+                                        label,
+                                        { searchFilter = value },
+                                        Modifier.weight(1f),
+                                        if (searchFilter == value) ActionGreen else CreamMuted,
+                                        if (searchFilter == value) WhiteText else InkBlack,
                                         14
                                     )
-                                    val normalizedQuery =
-                                        normalizeSearch(ciqualQuery)
-                                    val queryWords = normalizedQuery
-                                        .split(" ")
-                                        .filter { it.isNotBlank() }
-                                    if (normalizedQuery.length >= 2 &&
-                                        queryWords.isNotEmpty()
-                                    ) {
-                                        val results = ciqualFoods
-                                            .filter { food ->
-                                                queryWords.all { word ->
-                                                    food.nomNormalise
-                                                        .contains(word)
-                                                }
-                                            }
-                                            .sortedWith(
-                                                compareBy<CiqualFood> { food ->
-                                                    when {
-                                                        food.nomNormalise
-                                                            .startsWith(
-                                                                normalizedQuery
-                                                            ) -> 0
-                                                        queryWords.all { word ->
-                                                            food.nomNormalise
-                                                                .split(" ")
-                                                                .any {
-                                                                    it.startsWith(
-                                                                        word
-                                                                    )
-                                                                }
-                                                        } -> 1
-                                                        else -> 2
-                                                    }
-                                                }.thenBy { it.nom.length }
-                                                    .thenBy { it.nomNormalise }
-                                            )
-                                        AlimText(
-                                            if (results.isEmpty()) {
-                                                "Aucun aliment Ciqual ne " +
-                                                    "correspond à " +
-                                                    "« $ciqualQuery »."
-                                            } else {
-                                                "${results.size} sur " +
-                                                    "${ciqualFoods.size} — " +
-                                                    "touche un aliment pour " +
-                                                    "le pré-remplir :"
-                                            },
-                                            15
-                                        )
-                                        results.take(30).forEach { food ->
-                                            fun valueText(
-                                                value: Double?
-                                            ): String = value?.let {
-                                                fmtNum(it, 1)
-                                            } ?: "?"
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = CreamMuted,
-                                                border = BorderStroke(
-                                                    2.dp, InkBlack
-                                                ),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable {
-                                                        fun draftValue(
-                                                            value: Double?
-                                                        ): String = value?.let {
-                                                            fmtNum(it, 1)
-                                                                .replace(
-                                                                    ',', '.'
-                                                                )
-                                                        } ?: ""
-                                                        draft = FoodDraft(
-                                                            name = food.nom,
-                                                            grams = "100",
-                                                            kcal100 = draftValue(
-                                                                food.kcal100
-                                                            ),
-                                                            prot100 = draftValue(
-                                                                food.prot100
-                                                            ),
-                                                            gluc100 = draftValue(
-                                                                food.gluc100
-                                                            ),
-                                                            lip100 = draftValue(
-                                                                food.lip100
-                                                            ),
-                                                            source = "Ciqual"
-                                                        )
-                                                        ciqualQuery = ""
-                                                        message = "${food.nom} " +
-                                                            "pré-rempli depuis " +
-                                                            "Ciqual : ajuste " +
-                                                            "les grammes " +
-                                                            "ci-dessous, puis " +
-                                                            "valide dans le " +
-                                                            mealLabel(targetMeal)
-                                                                .lowercase(
-                                                                    Locale.FRANCE
-                                                                ) + "."
-                                                    }
-                                            ) {
-                                                AlimText(
-                                                    "${food.nom} • " +
-                                                        "${valueText(food.kcal100)} kcal/100 g • " +
-                                                        "P ${valueText(food.prot100)} • " +
-                                                        "G ${valueText(food.gluc100)} • " +
-                                                        "L ${valueText(food.lip100)}",
-                                                    16,
-                                                    modifier = Modifier.padding(
-                                                        horizontal = 14.dp,
-                                                        vertical = 8.dp
-                                                    )
-                                                )
-                                            }
-                                        }
-                                        if (results.size > 30) {
-                                            AlimText(
-                                                "… et ${results.size - 30} " +
-                                                    "autres : précise ta " +
-                                                    "recherche.",
-                                                15
-                                            )
-                                        }
-                                    }
                                 }
                             }
-                        }
-
-                        // --- Open Food Facts par nom ---
-                        "off" -> {
-                            AlimText(
-                                "Source : Open Food Facts, produits " +
-                                    "industriels et de marque. Tape le " +
-                                    "nom du produit :",
-                                15
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                AlimField(
-                                    "Nom de l'aliment (3 lettres min.)",
-                                    offQuery,
-                                    { offQuery = it },
-                                    Modifier.weight(1.6f),
-                                    numeric = false
-                                )
-                                VaselineButton(
-                                    if (busy) "…" else "Chercher",
-                                    { searchOffByName() },
-                                    Modifier.weight(1f), GoldPill, InkBlack, 17
-                                )
-                            }
-                            if (offSearched && offResults.isEmpty()) {
-                                AlimText(
-                                    "Aucun résultat. Essaie un nom plus simple " +
-                                        "(ex. « yaourt nature »), ou passe par " +
-                                        "ta base Ref_Micro.",
-                                    15
-                                )
-                            }
-                            offResults.forEach { result ->
+                            // Ligne aliment : touche = fiche (portion modifiable),
+                            // bouton vert + = ajout rapide de la portion affichee.
+                            fun foodRow(
+                                name: String, sourceLabel: String,
+                                grams: Double, kcal100: Double,
+                                prot100: Double, gluc100: Double, lip100: Double
+                            ): @Composable () -> Unit = {
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     color = CreamMuted,
                                     border = BorderStroke(2.dp, InkBlack),
                                     modifier = Modifier.fillMaxWidth().clickable {
-                                        draft = result
-                                        message = "${result.name} pré-rempli depuis " +
-                                            "Open Food Facts : vérifie les valeurs, " +
-                                            "ajuste les grammes, puis valide dans " +
-                                            "le ${mealLabel(targetMeal).lowercase(Locale.FRANCE)}."
+                                        draft = FoodDraft(
+                                            name = name,
+                                            grams = fmtNum(grams).replace(',', '.'),
+                                            kcal100 = fmtNum(kcal100, 1).replace(',', '.'),
+                                            prot100 = fmtNum(prot100, 1).replace(',', '.'),
+                                            gluc100 = fmtNum(gluc100, 1).replace(',', '.'),
+                                            lip100 = fmtNum(lip100, 1).replace(',', '.'),
+                                            source = sourceLabel
+                                        )
                                     }
                                 ) {
-                                    AlimText(
-                                        "${result.name} • " +
-                                            "${result.kcal100.ifBlank { "?" }} kcal/100 g • " +
-                                            "P ${result.prot100.ifBlank { "?" }} • " +
-                                            "G ${result.gluc100.ifBlank { "?" }} • " +
-                                            "L ${result.lip100.ifBlank { "?" }}",
-                                        16,
-                                        modifier = Modifier.padding(
-                                            horizontal = 14.dp, vertical = 8.dp
-                                        )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            AlimText(name, 16)
+                                            AlimText(
+                                                "${fmtNum(grams)} g • ${fmtNum(kcal100 * grams / 100.0)} kcal • " +
+                                                    "P ${fmtNum(prot100, 1)} • G ${fmtNum(gluc100, 1)} • " +
+                                                    "L ${fmtNum(lip100, 1)} /100 g • $sourceLabel",
+                                                13
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = ActionGreen,
+                                            border = BorderStroke(2.dp, InkBlack),
+                                            modifier = Modifier.clickable {
+                                                addEntry(
+                                                    FoodEntry(
+                                                        id = System.currentTimeMillis() + (0..999).random(),
+                                                        name = name, grams = grams,
+                                                        kcal100 = kcal100, prot100 = prot100,
+                                                        gluc100 = gluc100, lip100 = lip100,
+                                                        source = sourceLabel, meal = targetMeal
+                                                    )
+                                                )
+                                                message = "$name ajouté au " +
+                                                    mealLabel(targetMeal).lowercase(Locale.FRANCE) + "."
+                                            }
+                                        ) {
+                                            Text(
+                                                "＋",
+                                                style = TextStyle(
+                                                    fontFamily = VaselineFontFamily,
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 18.sp, color = WhiteText
+                                                ),
+                                                modifier = Modifier.padding(
+                                                    horizontal = 14.dp, vertical = 4.dp
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            val queryNorm = normalizeSearch(searchQuery)
+                            val queryWords = queryNorm.split(" ").filter { it.isNotBlank() }
+                            if (searchFilter == "frequents" && queryNorm.length < 2) {
+                                // Frequents du type de repas : 30 derniers jours,
+                                // portion habituelle, tries par frequence.
+                                val history = (0..30).flatMap { offset ->
+                                    if (offset == 0) journal.toList()
+                                    else store.journalFor(
+                                        LocalDate.now().minusDays(offset.toLong()).toString()
                                     )
+                                }.filter { it.meal == targetMeal }
+                                val frequents = history.groupBy { it.name.lowercase(Locale.FRANCE) }
+                                    .map { (_, entries) -> entries.first() to entries.size }
+                                    .sortedByDescending { it.second }
+                                    .take(15)
+                                if (frequents.isEmpty()) {
+                                    AlimText(
+                                        "Aucun fréquent pour ce repas pour l'instant : " +
+                                            "cherche un aliment ci-dessus, il deviendra fréquent tout seul.",
+                                        15
+                                    )
+                                } else {
+                                    AlimText(
+                                        "Fréquents du ${mealLabel(targetMeal).lowercase(Locale.FRANCE)} — " +
+                                            "＋ pour ajouter ta portion habituelle, touche la ligne pour ajuster",
+                                        15
+                                    )
+                                    frequents.forEach { (entry, _) ->
+                                        foodRow(
+                                            entry.name, entry.source, entry.grams,
+                                            entry.kcal100, entry.prot100, entry.gluc100, entry.lip100
+                                        )()
+                                    }
+                                }
+                            } else if (queryNorm.length >= 2 && queryWords.isNotEmpty()) {
+                                val baseResults = refFoods.filter { food ->
+                                    val haystack = normalizeSearch("${food.cle} ${food.nom}")
+                                    queryWords.all { haystack.contains(it) }
+                                }.take(10)
+                                val ciqualResults = ciqualFoods.filter { food ->
+                                    queryWords.all { food.nomNormalise.contains(it) }
+                                }.sortedWith(
+                                    compareBy<CiqualFood> {
+                                        if (it.nomNormalise.startsWith(queryNorm)) 0 else 1
+                                    }.thenBy { it.nom.length }
+                                ).take(15)
+                                if (baseResults.isEmpty() && ciqualResults.isEmpty()) {
+                                    AlimText(
+                                        "Rien dans ta base ni dans Ciqual pour « $searchQuery ». " +
+                                            "Essaie Open Food Facts ci-dessous.",
+                                        15
+                                    )
+                                }
+                                baseResults.forEach { food ->
+                                    foodRow(
+                                        food.nom, "Ma base", 100.0,
+                                        food.kcal100, food.prot100, food.gluc100, food.lip100
+                                    )()
+                                }
+                                ciqualResults.forEach { food ->
+                                    foodRow(
+                                        food.nom, "Ciqual", 100.0,
+                                        food.kcal100 ?: 0.0, food.prot100 ?: 0.0,
+                                        food.gluc100 ?: 0.0, food.lip100 ?: 0.0
+                                    )()
+                                }
+                                VaselineButton(
+                                    if (busy) "Recherche Open Food Facts…" else
+                                        "Chercher aussi sur Open Food Facts",
+                                    { searchOffByName(searchQuery) },
+                                    Modifier.fillMaxWidth(), CreamMuted, InkBlack, 15
+                                )
+                                offResults.forEach { result ->
+                                    foodRow(
+                                        result.name, "Open Food Facts", 100.0,
+                                        parseNum(result.kcal100), parseNum(result.prot100),
+                                        parseNum(result.gluc100), parseNum(result.lip100)
+                                    )()
+                                }
+                            } else {
+                                AlimText(
+                                    "Tape au moins 2 lettres : ta base Ref_Micro et " +
+                                        "Ciqual (${ciqualFoods.size} aliments) répondent ensemble, " +
+                                        "Open Food Facts en renfort. Ou passe sur « Fréquents ».",
+                                    15
+                                )
+                                if (!hasRefUrl) {
+                                    AlimText(
+                                        "Ta base Ref_Micro n'est pas branchée : colle l'adresse " +
+                                            "de ton Apps Script dans l'onglet Paramètres (elle reste " +
+                                            "sur ton téléphone). Ciqual marche sans elle.",
+                                        14
+                                    )
+                                }
+                            }
+                        }
+
+                        // --- Favoris : repas types automatiques ---
+                        "favoris" -> {
+                            AlimText(
+                                "Repas types — tes repas déjà enregistrés, touche pour " +
+                                    "tout ajouter au ${mealLabel(targetMeal).lowercase(Locale.FRANCE)}",
+                                15
+                            )
+                            val repasTypes = (1..14).flatMap { offset ->
+                                val date = LocalDate.now().minusDays(offset.toLong())
+                                store.journalFor(date.toString())
+                                    .groupBy { it.meal }
+                                    .map { (meal, entries) -> Triple(date, meal, entries) }
+                            }.filter { it.third.isNotEmpty() }
+                                .distinctBy { (_, _, entries) ->
+                                    entries.map { it.name to it.grams }.toSet()
+                                }
+                                .sortedWith(
+                                    compareByDescending<Triple<LocalDate, String, List<FoodEntry>>> {
+                                        it.second == targetMeal
+                                    }.thenByDescending { it.first }
+                                )
+                                .take(12)
+                            if (repasTypes.isEmpty()) {
+                                AlimText(
+                                    "Aucun repas type pour l'instant : tes repas enregistrés " +
+                                        "apparaîtront ici automatiquement.",
+                                    15
+                                )
+                            }
+                            val dateFmt = DateTimeFormatter.ofPattern("dd/MM", Locale.FRANCE)
+                            repasTypes.forEach { (date, meal, entries) ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = CreamMuted,
+                                    border = BorderStroke(2.dp, InkBlack),
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        entries.forEach { entry ->
+                                            addEntry(
+                                                entry.copy(
+                                                    id = System.currentTimeMillis() +
+                                                        (0..999).random(),
+                                                    meal = targetMeal
+                                                )
+                                            )
+                                        }
+                                        message = "${mealLabel(meal)} du ${date.format(dateFmt)} " +
+                                            "ajouté au ${mealLabel(targetMeal).lowercase(Locale.FRANCE)}."
+                                    }
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        AlimText(
+                                            "${mealLabel(meal)} du ${date.format(dateFmt)} • " +
+                                                "${fmtNum(entries.sumOf { it.kcal })} kcal",
+                                            16
+                                        )
+                                        AlimText(
+                                            entries.joinToString(", ") { it.name },
+                                            13
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2845,48 +2777,8 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             )
                         }
 
-                        // --- Récents ---
                         else -> {
-                            AlimText(
-                                "Source : tes aliments récents, touche " +
-                                    "pour réutiliser.",
-                                15
-                            )
-                            if (recents.isEmpty()) {
-                                AlimText("Aucun aliment récent pour l'instant.", 15)
-                            }
-                            recents.take(8).forEach { recent ->
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = CreamMuted,
-                                    border = BorderStroke(2.dp, InkBlack),
-                                    modifier = Modifier.fillMaxWidth().clickable {
-                                        draft = FoodDraft(
-                                            name = recent.name,
-                                            grams = fmtNum(recent.grams)
-                                                .replace(',', '.'),
-                                            kcal100 = fmtNum(recent.kcal100, 1)
-                                                .replace(',', '.'),
-                                            prot100 = fmtNum(recent.prot100, 1)
-                                                .replace(',', '.'),
-                                            gluc100 = fmtNum(recent.gluc100, 1)
-                                                .replace(',', '.'),
-                                            lip100 = fmtNum(recent.lip100, 1)
-                                                .replace(',', '.'),
-                                            source = recent.source
-                                        )
-                                    }
-                                ) {
-                                    AlimText(
-                                        "${recent.name} • ${fmtNum(recent.grams)} g • " +
-                                            "${fmtNum(recent.kcal)} kcal",
-                                        16,
-                                        modifier = Modifier.padding(
-                                            horizontal = 14.dp, vertical = 8.dp
-                                        )
-                                    )
-                                }
-                            }
+                            AlimText("Choisis une tuile ci-dessus.", 15)
                         }
                     }
 
