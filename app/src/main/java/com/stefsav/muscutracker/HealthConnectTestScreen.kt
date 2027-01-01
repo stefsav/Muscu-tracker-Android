@@ -31,6 +31,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -419,8 +420,8 @@ private fun FormeDuJourCard(snapshot: SanteSnapshot) {
                 Image(
                     bitmap = customBitmap.asImageBitmap(),
                     contentDescription = "Forme du jour",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(340.dp)
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(0.75f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(SanteWhite)
                 )
@@ -428,8 +429,8 @@ private fun FormeDuJourCard(snapshot: SanteSnapshot) {
                 Image(
                     painter = painterResource(imageRes),
                     contentDescription = "Forme du jour",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(340.dp)
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(0.75f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(SanteWhite)
                 )
