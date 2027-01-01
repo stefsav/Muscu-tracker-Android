@@ -16,11 +16,14 @@ package com.stefsav.muscutracker
 // Health Connect. Mise à jour à la synchro montre -> Garmin Connect,
 // pas en continu.
 
+import android.graphics.BitmapFactory
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -49,6 +53,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +76,7 @@ import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -107,8 +116,230 @@ private data class SanteSection(val title: String, val rows: List<SanteRow>)
 private data class SanteSnapshot(
     val sections: List<SanteSection> = emptyList(),
     val lastGarminLabel: String? = null,
-    val hasAnyGarminData: Boolean = false
+    val hasAnyGarminData: Boolean = false,
+    // Forme du jour (meme esprit que Cockpit, donnees Health Connect) :
+    val sleepMinutes: Long? = null,
+    val deepRemMinutes: Long? = null,
+    val restingHr: Long? = null
 )
+
+// Points progressifs entre ancres (valeur -> points), comme Cockpit.
+private fun formePoints(value: Double, anchors: List<Pair<Double, Double>>): Double {
+    if (value <= anchors.first().first) return anchors.first().second
+    if (value >= anchors.last().first) return anchors.last().second
+    for (i in 1 until anchors.size) {
+        val (x1, y1) = anchors[i - 1]
+        val (x2, y2) = anchors[i]
+        if (value <= x2) return y1 + (y2 - y1) * (value - x1) / (x2 - x1)
+    }
+    return anchors.last().second
+}
+
+// Score /100 : sommeil 55 %, phases profond+paradoxal 20 %, FC repos 25 %.
+// Pas de Body Battery / VFC / stress dans Health Connect : score plus
+// simple que Cockpit, renormalise si un indicateur manque.
+private fun formeScore(snapshot: SanteSnapshot): Int? {
+    var total = 0.0
+    var weight = 0.0
+    snapshot.sleepMinutes?.let { minutes ->
+        total += 0.55 * formePoints(
+            minutes / 60.0,
+            listOf(3.0 to 5.0, 4.0 to 20.0, 5.0 to 40.0, 6.0 to 60.0, 7.0 to 80.0, 8.0 to 95.0, 9.0 to 100.0)
+        )
+        weight += 0.55
+    }
+    val sleep = snapshot.sleepMinutes
+    val deepRem = snapshot.deepRemMinutes
+    if (sleep != null && sleep > 0 && deepRem != null) {
+        total += 0.20 * formePoints(
+            deepRem * 100.0 / sleep,
+            listOf(10.0 to 20.0, 20.0 to 50.0, 30.0 to 75.0, 40.0 to 95.0, 50.0 to 100.0)
+        )
+        weight += 0.20
+    }
+    snapshot.restingHr?.let { hr ->
+        total += 0.25 * formePoints(
+            hr.toDouble(),
+            listOf(38.0 to 100.0, 43.0 to 90.0, 48.0 to 70.0, 53.0 to 50.0, 58.0 to 30.0, 65.0 to 10.0)
+        )
+        weight += 0.25
+    }
+    if (weight == 0.0) return null
+    return (total / weight).toInt().coerceIn(0, 100)
+}
+
+@Composable
+private fun FormeDuJourCard(snapshot: SanteSnapshot) {
+    val score = formeScore(snapshot) ?: return
+    val context = LocalContext.current
+    val levels = listOf(
+        Triple("pleine", R.drawable.forme_pleine, "Pleine"),
+        Triple("moyenne", R.drawable.forme_moyenne, "Moyenne"),
+        Triple("legere", R.drawable.forme_legere, "Légère"),
+        Triple("repos", R.drawable.forme_repos, "Repos")
+    )
+    val levelKey = when {
+        score >= 75 -> "pleine"
+        score >= 60 -> "moyenne"
+        score >= 45 -> "legere"
+        else -> "repos"
+    }
+    val verdict = when (levelKey) {
+        "pleine" -> "Prêt pour l'intensité"
+        "moyenne" -> "Séance normale, écoute-toi"
+        "legere" -> "Que du léger aujourd'hui"
+        else -> "Récupération conseillée"
+    }
+    val imageRes = levels.first { it.first == levelKey }.second
+    // Images personnalisees importees depuis la galerie (une par niveau),
+    // stockees sur le telephone ; sinon les dessins par defaut.
+    var imagesVersion by remember { mutableStateOf(0) }
+    fun customFile(key: String) =
+        File(File(context.filesDir, "forme").apply { mkdirs() }, "forme_$key.png")
+    val customBitmap = remember(levelKey, imagesVersion) {
+        val file = customFile(levelKey)
+        if (file.exists()) runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        else null
+    }
+    val hasCustom = remember(imagesVersion) { levels.any { customFile(it.first).exists() } }
+    var importKey by remember { mutableStateOf<String?>(null) }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val key = importKey
+        if (uri != null && key != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    customFile(key).outputStream().use { input.copyTo(it) }
+                }
+            }
+            imagesVersion++
+        }
+        importKey = null
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = SanteCream,
+        border = BorderStroke(3.dp, SanteInk)
+    ) {
+        Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (customBitmap != null) {
+                Image(
+                    bitmap = customBitmap.asImageBitmap(),
+                    contentDescription = "Forme du jour",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(96.dp).height(124.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SanteWhite)
+                )
+            } else {
+                Image(
+                    painter = painterResource(imageRes),
+                    contentDescription = "Forme du jour",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(96.dp).height(124.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SanteWhite)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "FORME DU JOUR",
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp,
+                        color = SanteInk
+                    )
+                )
+                Text(
+                    "$score/100",
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 40.sp,
+                        color = SanteInk
+                    )
+                )
+                Text(
+                    verdict,
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = SanteInk.copy(alpha = 0.85f)
+                    )
+                )
+                val details = mutableListOf<String>()
+                snapshot.sleepMinutes?.let {
+                    details += "😴 ${santeFmtDuration(Duration.ofMinutes(it))}"
+                }
+                snapshot.restingHr?.let { details += "❤️ repos ~$it bpm" }
+                if (details.isNotEmpty()) {
+                    Text(
+                        details.joinToString(" • "),
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = SanteInk.copy(alpha = 0.7f)
+                        )
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                "🖼️ Tes images du personnage (galerie) :",
+                style = TextStyle(
+                    fontFamily = VaselineFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = SanteInk.copy(alpha = 0.8f)
+                )
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                levels.forEach { (key, _, label) ->
+                    VaselineButton(
+                        label,
+                        {
+                            importKey = key
+                            importLauncher.launch("image/*")
+                        },
+                        Modifier.weight(1f),
+                        if (key == levelKey) SanteGold else SanteCream,
+                        SanteInk,
+                        13
+                    )
+                }
+            }
+            if (hasCustom) {
+                VaselineButton(
+                    "Revenir aux dessins par défaut",
+                    {
+                        levels.forEach { runCatching { customFile(it.first).delete() } }
+                        imagesVersion++
+                    },
+                    Modifier.fillMaxWidth(),
+                    SanteCream,
+                    SanteInk,
+                    14
+                )
+            }
+        }
+        }
+    }
+}
 
 private fun santeFmtTime(instant: Instant): String =
     DateTimeFormatter.ofPattern("dd/MM HH:mm")
@@ -158,6 +389,9 @@ private suspend fun readSanteGarmin(
         }
     }
 
+    var sleepMinutes: Long? = null
+    var deepRemMinutes: Long? = null
+    var restingHr: Long? = null
     val recuperation = mutableListOf<SanteRow>()
     val aujourdHui = mutableListOf<SanteRow>()
     val poids = mutableListOf<SanteRow>()
@@ -196,6 +430,8 @@ private suspend fun readSanteGarmin(
                     "${santeFmtHour(last.startTime)} → ${santeFmtHour(last.endTime)}" +
                         if (detailParts.isEmpty()) "" else " • " + detailParts.joinToString(" • ")
                 )
+                sleepMinutes = Duration.between(last.startTime, last.endTime).toMinutes()
+                deepRemMinutes = profond + paradoxal
                 noteGarmin(last.endTime)
             }
         }.onFailure { recuperation += SanteRow("😴 Sommeil", "lecture impossible") }
@@ -231,6 +467,8 @@ private suspend fun readSanteGarmin(
                     "dernier à ${last?.time?.let { santeFmtHour(it) }} • " +
                         "min ${samples.minOf { it.beatsPerMinute }} • max ${samples.maxOf { it.beatsPerMinute }}"
                 )
+                val sortedHr = samples.map { it.beatsPerMinute }.sorted()
+                restingHr = sortedHr[(sortedHr.size * 0.05).toInt().coerceIn(0, sortedHr.lastIndex)]
                 noteGarmin(last?.time)
             }
         }.onFailure { recuperation += SanteRow("❤️ Fréquence cardiaque", "lecture impossible") }
@@ -356,7 +594,10 @@ private suspend fun readSanteGarmin(
     return SanteSnapshot(
         sections = sections,
         lastGarminLabel = lastGarmin?.let { santeFmtTime(it) },
-        hasAnyGarminData = lastGarmin != null
+        hasAnyGarminData = lastGarmin != null,
+        sleepMinutes = sleepMinutes,
+        deepRemMinutes = deepRemMinutes,
+        restingHr = restingHr
     )
 }
 
@@ -555,6 +796,8 @@ fun HealthConnectTestScreen(onBack: () -> Unit) {
                 )
             }
         }
+
+        FormeDuJourCard(snapshot)
 
         snapshot.sections.forEach { section ->
             SanteSectionCard(section)
