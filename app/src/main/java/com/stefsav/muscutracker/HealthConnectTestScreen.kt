@@ -16,7 +16,12 @@ package com.stefsav.muscutracker
 // Health Connect. Mise à jour à la synchro montre -> Garmin Connect,
 // pas en continu.
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import android.util.Base64
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
@@ -36,6 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
@@ -76,14 +83,27 @@ import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.coroutines.coroutineContext
 
 private const val GARMIN_PACKAGE = "com.garmin.android.apps.connectmobile"
 
@@ -217,6 +237,58 @@ private fun FormeDuJourCard(snapshot: SanteSnapshot) {
         }
         importKey = null
     }
+    // Creation du personnage par Gemini (comme Tchin-Tchin) : photo du
+    // visage -> 4 niveaux muscu/halteres, ecrits dans les memes fichiers
+    // que l'import galerie. Cle reutilisee depuis Alimentation > Parametres.
+    val scope = rememberCoroutineScope()
+    var generating by remember { mutableStateOf(false) }
+    // Genre du personnage : celui deja selectionne dans le profil de
+    // l'app (muscu_tracker_prefs / profile_is_male). Tenue du prompt :
+    // homme = debardeur rouge + short noir ; femme = brassiere rouge
+    // + leggings noirs.
+    val personnageFemme = remember {
+        !context.getSharedPreferences("muscu_tracker_prefs", Context.MODE_PRIVATE)
+            .getBoolean("profile_is_male", true)
+    }
+    var genMessage by remember { mutableStateOf<String?>(null) }
+    var genError by remember { mutableStateOf(false) }
+    val photoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null && !generating) {
+            val apiKey = context.getSharedPreferences("muscu_aliments", Context.MODE_PRIVATE)
+                .getString("gemini_key", "")?.trim().orEmpty()
+            if (apiKey.isBlank()) {
+                genError = true
+                genMessage = "Pas de clé Gemini : colle-la d'abord dans Alimentation > Paramètres, puis reviens ici."
+            } else {
+                generating = true
+                genError = false
+                genMessage = "Préparation de la photo…"
+                scope.launch {
+                    try {
+                        val photoBase64 = withContext(Dispatchers.IO) {
+                            prepareFormePhotoBase64(context, uri)
+                        }
+                        generateFormeCharacters(context, apiKey, photoBase64, personnageFemme) { msg ->
+                            genMessage = msg
+                        }
+                        imagesVersion++
+                        genError = false
+                        genMessage = "✅ Ton personnage muscu est créé ! Il s'affiche selon ta forme du jour."
+                    } catch (e: CancellationException) {
+                        genError = true
+                        genMessage = "Génération annulée."
+                    } catch (e: Exception) {
+                        genError = true
+                        genMessage = e.message ?: "Génération impossible. Réessaie."
+                    } finally {
+                        generating = false
+                    }
+                }
+            }
+        }
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -224,37 +296,36 @@ private fun FormeDuJourCard(snapshot: SanteSnapshot) {
         border = BorderStroke(3.dp, SanteInk)
     ) {
         Column {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (customBitmap != null) {
-                Image(
-                    bitmap = customBitmap.asImageBitmap(),
-                    contentDescription = "Forme du jour",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(96.dp).height(124.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SanteWhite)
-                )
-            } else {
-                Image(
-                    painter = painterResource(imageRes),
-                    contentDescription = "Forme du jour",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(96.dp).height(124.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SanteWhite)
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Style Cockpit : pastille jaune, verdict + score, lignes
+            // d'indicateurs avec point colore, grand personnage.
+            Surface(shape = RoundedCornerShape(999.dp), color = SanteGold) {
                 Text(
-                    "FORME DU JOUR",
+                    "♥  FORME DU JOUR",
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     style = TextStyle(
                         fontFamily = VaselineFontFamily,
                         fontWeight = FontWeight.Black,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
+                        color = SanteInk
+                    )
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    verdict,
+                    modifier = Modifier.weight(1f),
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 24.sp,
                         color = SanteInk
                     )
                 )
@@ -263,36 +334,117 @@ private fun FormeDuJourCard(snapshot: SanteSnapshot) {
                     style = TextStyle(
                         fontFamily = VaselineFontFamily,
                         fontWeight = FontWeight.Black,
-                        fontSize = 40.sp,
-                        color = SanteInk
+                        fontSize = 34.sp,
+                        color = when {
+                            score >= 75 -> SanteGreen
+                            score >= 60 -> Color(0xFFF59E0B)
+                            score >= 45 -> Color(0xFFEA580C)
+                            else -> Color(0xFFDC2626)
+                        }
                     )
                 )
-                Text(
-                    verdict,
-                    style = TextStyle(
-                        fontFamily = VaselineFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        color = SanteInk.copy(alpha = 0.85f)
+            }
+            val indicators = mutableListOf<Triple<String, String, Double>>()
+            snapshot.sleepMinutes?.let { minutes ->
+                indicators += Triple(
+                    "Sommeil",
+                    santeFmtDuration(Duration.ofMinutes(minutes)),
+                    formePoints(
+                        minutes / 60.0,
+                        listOf(3.0 to 5.0, 4.0 to 20.0, 5.0 to 40.0, 6.0 to 60.0, 7.0 to 80.0, 8.0 to 95.0, 9.0 to 100.0)
                     )
                 )
-                val details = mutableListOf<String>()
-                snapshot.sleepMinutes?.let {
-                    details += "😴 ${santeFmtDuration(Duration.ofMinutes(it))}"
+            }
+            val sleepMin = snapshot.sleepMinutes
+            val deepRemMin = snapshot.deepRemMinutes
+            if (sleepMin != null && sleepMin > 0 && deepRemMin != null) {
+                val share = deepRemMin * 100.0 / sleepMin
+                indicators += Triple(
+                    "Profond + paradoxal",
+                    "${santeFmtDuration(Duration.ofMinutes(deepRemMin))} • ${share.toInt()} %",
+                    formePoints(
+                        share,
+                        listOf(10.0 to 20.0, 20.0 to 50.0, 30.0 to 75.0, 40.0 to 95.0, 50.0 to 100.0)
+                    )
+                )
+            }
+            snapshot.restingHr?.let { hr ->
+                indicators += Triple(
+                    "FC repos",
+                    "~$hr bpm",
+                    formePoints(
+                        hr.toDouble(),
+                        listOf(38.0 to 100.0, 43.0 to 90.0, 48.0 to 70.0, 53.0 to 50.0, 58.0 to 30.0, 65.0 to 10.0)
+                    )
+                )
+            }
+            indicators.forEach { (label, value, points) ->
+                val dotColor = when {
+                    points >= 70 -> SanteGreen
+                    points >= 45 -> Color(0xFFF59E0B)
+                    else -> Color(0xFFDC2626)
                 }
-                snapshot.restingHr?.let { details += "❤️ repos ~$it bpm" }
-                if (details.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.size(14.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(dotColor)
+                    )
                     Text(
-                        details.joinToString(" • "),
+                        label,
+                        modifier = Modifier.weight(1f),
                         style = TextStyle(
                             fontFamily = VaselineFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = SanteInk.copy(alpha = 0.7f)
+                            fontSize = 18.sp,
+                            color = dotColor
+                        )
+                    )
+                    Text(
+                        value,
+                        style = TextStyle(
+                            fontFamily = VaselineFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = SanteInk
                         )
                     )
                 }
             }
+            if (customBitmap != null) {
+                Image(
+                    bitmap = customBitmap.asImageBitmap(),
+                    contentDescription = "Forme du jour",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(340.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SanteWhite)
+                )
+            } else {
+                Image(
+                    painter = painterResource(imageRes),
+                    contentDescription = "Forme du jour",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(340.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SanteWhite)
+                )
+            }
+            Text(
+                "Score simplifié Health Connect (sommeil + phases + FC repos) : " +
+                    "Garmin n'y écrit ni Body Battery, ni VFC, ni stress. " +
+                    "Cockpit reste la référence complète.",
+                style = TextStyle(
+                    fontFamily = VaselineFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = SanteInk.copy(alpha = 0.65f)
+                )
+            )
         }
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
@@ -336,9 +488,312 @@ private fun FormeDuJourCard(snapshot: SanteSnapshot) {
                     14
                 )
             }
+            Text(
+                "🎨 Créer mon personnage (Gemini) :",
+                style = TextStyle(
+                    fontFamily = VaselineFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = SanteInk.copy(alpha = 0.8f)
+                )
+            )
+            Text(
+                "À partir d'une photo de ton visage, Gemini dessine ton personnage " +
+                    "muscu aux haltères pour les 4 niveaux de forme. La photo transite " +
+                    "par Google pour la génération. Utilise ta clé Gemini d'Alimentation > " +
+                    "Paramètres. Attention : les clés gratuites ont un quota image à 0 " +
+                    "(facturation à activer sur le projet de la clé dans Google AI Studio) ; " +
+                    "sinon, génère les images gratuitement dans l'app Gemini et importe-les " +
+                    "avec les boutons galerie ci-dessus.",
+                style = TextStyle(
+                    fontFamily = VaselineFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = SanteInk.copy(alpha = 0.65f)
+                )
+            )
+            Text(
+                if (personnageFemme)
+                    "Genre du profil : Femme — tenue brassière rouge et leggings noirs."
+                else
+                    "Genre du profil : Homme — tenue débardeur rouge et short noir.",
+                style = TextStyle(
+                    fontFamily = VaselineFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = SanteInk.copy(alpha = 0.65f)
+                )
+            )
+            VaselineButton(
+                if (generating) "⏳ Génération en cours…" else "📷 Photo de mon visage",
+                { if (!generating) photoLauncher.launch("image/*") },
+                Modifier.fillMaxWidth(),
+                SanteGold,
+                SanteInk,
+                15
+            )
+            genMessage?.let { msg ->
+                Text(
+                    msg,
+                    style = TextStyle(
+                        fontFamily = VaselineFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (genError) Color(0xFFDC2626) else SanteInk
+                    )
+                )
+            }
         }
         }
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Creation du personnage Forme du jour par Gemini (comme Tchin-Tchin).
+// Modele gemini-2.5-flash-image, repli gemini-3.1-flash-image sur 404,
+// en-tete x-goog-api-key, parts texte + inlineData, responseModalities
+// ["TEXT","IMAGE"], aspectRatio 3:4, image base64 dans la reponse.
+// Cle : celle d'Alimentation > Parametres (muscu_aliments / gemini_key),
+// jamais dans le code. La photo transite par Google (4 appels).
+// Les 4 images ne sont ecrites que si tout reussit.
+// ─────────────────────────────────────────────────────────────────────────
+
+private class FormeGenerationException(message: String) : Exception(message)
+
+private fun formeCharacterPrompt(levelKey: String, femme: Boolean): String {
+    val subject = if (femme) "She" else "He"
+    val outfit = if (femme)
+        "She wears a red sports bra (brassière de sport), black leggings and running " +
+            "shoes, like a women's gym outfit, athletic feminine build, hair tied up " +
+            "in a ponytail if she has long hair. "
+    else
+        "He wears a red tank top, black shorts and running shoes, like a gym outfit. "
+    val scene = when (levelKey) {
+        "pleine" ->
+            "$subject is lifting two BIG heavy dumbbells overhead with both arms fully extended, " +
+                "huge proud smile, bursting with energy. " +
+                "Speech bubble with the exact French text: « EN PLEINE FORME ! ». " +
+                "Next to ${if (femme) "her" else "him"}, a green battery icon showing exactly: 100%"
+        "moyenne" ->
+            "$subject is lifting two medium dumbbells halfway up, elbows bent, tired but motivated " +
+                "smile, one small sweat drop on the forehead. " +
+                "Speech bubble with the exact French text: « EN FORME… MAIS PAS TROP ! ». " +
+                "Next to ${if (femme) "her" else "him"}, a yellow battery icon showing exactly: 60%"
+        "legere" ->
+            "$subject is lifting two tiny light pink dumbbells with great effort, exhausted face, " +
+                "heavy eyelids, a big sweat drop on the forehead. " +
+                "Speech bubble with the exact French text: « ÇA VA… QUE DU LÉGER ! ». " +
+                "Next to ${if (femme) "her" else "him"}, an orange battery icon showing exactly: 25%"
+        else ->
+            "$subject is slumped asleep on a gym weight bench, head tilted back, mouth open, " +
+                "dumbbells dropped on the floor beside the bench, floating Zzz letters. " +
+                "Speech bubble with the exact French text: « REPOS CONSEILLÉ - BATTERIE VIDE ! ». " +
+                "Next to ${if (femme) "her" else "him"}, a red empty battery icon showing exactly: 0%"
+    }
+    return "Turn the person in this photo into a full-body Franco-Belgian comic book " +
+        "caricature, clean black ink outlines, warm watercolor colors. Keep exactly the " +
+        "same person: same recognizable face, same hair or baldness, same glasses if worn, " +
+        "same skin and eye color. " + outfit + "Plain white background, full body visible, portrait orientation. " +
+        "The speech bubble text must be written exactly as given, in French, clearly readable. " +
+        scene
+}
+
+// Decode la photo, corrige l'orientation EXIF, reduit a 1024 px max,
+// renvoie un JPEG base64. decodeStream renvoie null en mode
+// inJustDecodeBounds : on teste l'ouverture du flux, pas le resultat.
+private fun prepareFormePhotoBase64(context: Context, uri: Uri): String {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    val boundsStream = resolver.openInputStream(uri)
+        ?: throw FormeGenerationException("Impossible de lire la photo choisie.")
+    boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        throw FormeGenerationException("Impossible de lire la photo choisie.")
+    }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1024) sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    var bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        ?: throw FormeGenerationException("Impossible de lire la photo choisie.")
+    val rotation = runCatching {
+        resolver.openInputStream(uri)?.use { input ->
+            when (ExifInterface(input).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+            )) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } ?: 0f
+    }.getOrDefault(0f)
+    if (rotation != 0f) {
+        val matrix = Matrix().apply { postRotate(rotation) }
+        bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+    val maxSide = maxOf(bitmap.width, bitmap.height)
+    if (maxSide > 1024) {
+        val ratio = 1024f / maxSide
+        bitmap = Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * ratio).toInt().coerceAtLeast(1),
+            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+    return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+}
+
+private suspend fun generateFormeCharacters(
+    context: Context,
+    apiKey: String,
+    photoBase64: String,
+    femme: Boolean,
+    onProgress: (String) -> Unit
+) {
+    val levels = listOf(
+        "pleine" to "pleine forme",
+        "moyenne" to "forme moyenne",
+        "legere" to "forme légère",
+        "repos" to "repos"
+    )
+    val generated = mutableMapOf<String, ByteArray>()
+    for ((index, level) in levels.withIndex()) {
+        coroutineContext.ensureActive()
+        onProgress("Génération ${index + 1}/4 : ${level.second}…")
+        generated[level.first] = callFormeGeminiImage(
+            apiKey, photoBase64, formeCharacterPrompt(level.first, femme)
+        )
+    }
+    withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "forme").apply { mkdirs() }
+        generated.forEach { (key, bytes) ->
+            val target = File(dir, "forme_$key.png")
+            val tmp = File(dir, target.name + ".tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                target.writeBytes(bytes)
+                tmp.delete()
+            }
+        }
+    }
+}
+
+private class FormeModelNotFoundException : Exception()
+
+private suspend fun callFormeGeminiImage(
+    apiKey: String,
+    photoBase64: String,
+    prompt: String
+): ByteArray {
+    var lastError: FormeGenerationException? = null
+    for (model in listOf("gemini-2.5-flash-image", "gemini-3.1-flash-image")) {
+        try {
+            return callFormeGeminiModel(model, apiKey, photoBase64, prompt)
+        } catch (e: FormeModelNotFoundException) {
+            lastError = FormeGenerationException(
+                "Modèle image Gemini introuvable pour cette clé. Vérifie que la clé vient bien de Google AI Studio."
+            )
+        }
+    }
+    throw lastError ?: FormeGenerationException("Génération impossible.")
+}
+
+private suspend fun callFormeGeminiModel(
+    model: String,
+    apiKey: String,
+    photoBase64: String,
+    prompt: String
+): ByteArray = withContext(Dispatchers.IO) {
+    val body = JSONObject().apply {
+        put("contents", JSONArray().put(JSONObject().apply {
+            put("parts", JSONArray().apply {
+                put(JSONObject().put("text", prompt))
+                put(JSONObject().put("inlineData", JSONObject().apply {
+                    put("mimeType", "image/jpeg")
+                    put("data", photoBase64)
+                }))
+            })
+        }))
+        put("generationConfig", JSONObject().apply {
+            put("responseModalities", JSONArray().put("TEXT").put("IMAGE"))
+            put("imageConfig", JSONObject().put("aspectRatio", "3:4"))
+        })
+    }.toString()
+    val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+    var connection: HttpURLConnection? = null
+    try {
+        connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 120_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        val conn = connection
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
+        when (code) {
+            in 200..299 -> extractFormeImage(text)
+            404 -> throw FormeModelNotFoundException()
+            400 -> throw FormeGenerationException(
+                "Gemini a refusé la demande (photo ou prompt). Essaie une photo de face, bien éclairée."
+            )
+            401, 403 -> throw FormeGenerationException(
+                "Clé Gemini refusée. Vérifie la clé collée dans Alimentation > Paramètres."
+            )
+            429 -> throw FormeGenerationException(
+                "Google refuse la génération d'images avec cette clé (quota image à 0 sur les clés gratuites). Active la facturation sur le projet de ta clé dans Google AI Studio, ou génère tes images dans l'app Gemini et importe-les avec les boutons galerie ci-dessus."
+            )
+            in 500..599 -> throw FormeGenerationException(
+                "Gemini est saturé pour le moment. Réessaie dans quelques minutes."
+            )
+            else -> throw FormeGenerationException("Erreur Gemini (code $code). Réessaie.")
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: FormeGenerationException) {
+        throw e
+    } catch (e: FormeModelNotFoundException) {
+        throw e
+    } catch (e: SocketTimeoutException) {
+        throw FormeGenerationException("Gemini met trop de temps à répondre. Vérifie ta connexion et réessaie.")
+    } catch (e: UnknownHostException) {
+        throw FormeGenerationException("Pas de connexion internet. La génération du personnage en a besoin.")
+    } catch (e: Exception) {
+        throw FormeGenerationException("Connexion à Gemini interrompue. Réessaie.")
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+private fun extractFormeImage(responseJson: String): ByteArray {
+    val root = runCatching { JSONObject(responseJson) }.getOrNull()
+        ?: throw FormeGenerationException("Réponse Gemini illisible. Réessaie.")
+    val candidates = root.optJSONArray("candidates")
+    if (candidates != null) {
+        for (i in 0 until candidates.length()) {
+            val parts = candidates.optJSONObject(i)
+                ?.optJSONObject("content")?.optJSONArray("parts") ?: continue
+            for (j in 0 until parts.length()) {
+                val part = parts.optJSONObject(j) ?: continue
+                val inline = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data")
+                val data = inline?.optString("data").orEmpty()
+                if (data.isNotEmpty()) {
+                    return runCatching { Base64.decode(data, Base64.DEFAULT) }
+                        .getOrElse { throw FormeGenerationException("Image reçue illisible. Réessaie.") }
+                }
+            }
+        }
+    }
+    throw FormeGenerationException(
+        "Gemini n'a pas renvoyé d'image (refus possible). Essaie une autre photo, de face et bien éclairée."
+    )
 }
 
 private fun santeFmtTime(instant: Instant): String =
