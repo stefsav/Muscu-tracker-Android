@@ -90,6 +90,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
@@ -1554,6 +1555,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
     var tab by remember { mutableStateOf("alimentation") }
     var targetMeal by remember { mutableStateOf(currentMeal()) }
     var addSource by remember { mutableStateOf("recherche") }
+    var showAddPage by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchFilter by remember { mutableStateOf("aliments") }
 
@@ -1914,12 +1916,14 @@ fun AlimentsScreen(onBack: () -> Unit) {
         "prise" -> "Prise +250"
         else -> "Maintien"
     }
+    // Garmin n'écrit dans Health Connect que les calories des
+    // périodes d'activité (218 kcal à 16 h 51 le 01/01/2027),
+    // pas la dépense totale de la journée. Même formule que
+    // Cockpit : base fixe (2 148 par défaut, réglable dans
+    // Paramètres) + calories d'activité Garmin + mode.
     val garminKcal = health.garminKcalToday
-    val goalKcal = if (garminKcal != null) {
-        (garminKcal + modeDelta).roundToInt().coerceAtLeast(0)
-    } else {
-        (parseNum(manualGoal).roundToInt() + modeDelta).coerceAtLeast(0)
-    }
+    val goalKcal = (parseNum(manualGoal) + (garminKcal ?: 0.0) + modeDelta)
+        .roundToInt().coerceAtLeast(0)
     val weightKg = health.weightKg ?: parseNum(manualWeight).takeIf { it > 0 } ?: 63.0
     val targetProt = 2.0 * weightKg
     val targetLip = 1.0 * weightKg
@@ -2073,11 +2077,9 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                 )
                             }
                             AlimText(
-                                if (garminKcal != null) {
-                                    "Objectif $goalKcal kcal"
-                                } else {
-                                    "Base ${fmtNum(parseNum(manualGoal))} + Act. 0"
-                                },
+                                "Objectif $goalKcal kcal = base " +
+                                    "${fmtNum(parseNum(manualGoal))} + act. " +
+                                    fmtNum(garminKcal ?: 0.0),
                                 14, color = WhiteText
                             )
                         }
@@ -2150,7 +2152,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                 AlimText(
                                     fmtNum(garminKcal ?: 0.0), 27, color = GoldPill
                                 )
-                                AlimText("Brûlées", 14, color = CreamSurface)
+                                AlimText("Act. Garmin", 14, color = CreamSurface)
                             }
                         }
 
@@ -2270,9 +2272,8 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                                 .size(52.dp)
                                                 .clickable {
                                                     targetMeal = mealKey
-                                                    message = "Ajout pour le repas " +
-                                                        "« $label » : choisis la source " +
-                                                        "dans la carte ci-dessous."
+                                                    addSource = "recherche"
+                                                    showAddPage = true
                                                 }
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
@@ -2339,6 +2340,70 @@ fun AlimentsScreen(onBack: () -> Unit) {
                     }
                 }
 
+                // ----- Page dédiée de saisie, comme Cockpit -----
+                if (showAddPage) {
+                    Dialog(
+                        onDismissRequest = { showAddPage = false },
+                        properties = DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = CreamSurface
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = WhiteText,
+                                        border = BorderStroke(2.dp, InkBlack),
+                                        modifier = Modifier.size(48.dp)
+                                            .clickable { showAddPage = false }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                "✕",
+                                                style = TextStyle(
+                                                    fontFamily = VaselineFontFamily,
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 22.sp,
+                                                    color = InkBlack
+                                                )
+                                            )
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        AlimText(mealLabel(targetMeal), 26)
+                                        AlimText("Aujourd'hui", 14)
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = ActionGreen,
+                                        border = BorderStroke(2.dp, InkBlack)
+                                    ) {
+                                        AlimText(
+                                            fmtNum(
+                                                journal.filter { it.meal == targetMeal }
+                                                    .sumOf { it.kcal }
+                                            ) + " kcal",
+                                            17, color = WhiteText,
+                                            modifier = Modifier.padding(
+                                                horizontal = 14.dp, vertical = 6.dp
+                                            )
+                                        )
+                                    }
+                                }
                 // ----- Ajouter un aliment au repas choisi -----
                 AlimCard("Ajouter au ${mealLabel(targetMeal).lowercase(Locale.FRANCE)}") {
                     AlimText("Repas de destination :", 15)
@@ -2806,6 +2871,11 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             validateLabel = "Ajouter au " +
                                 mealLabel(targetMeal).lowercase(Locale.FRANCE)
                         )
+                    }
+                }
+
+                            }
+                        }
                     }
                 }
 
