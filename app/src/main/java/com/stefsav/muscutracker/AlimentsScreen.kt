@@ -471,7 +471,9 @@ private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
                     timeRangeFilter = TimeRangeFilter.between(now.minus(Duration.ofDays(30)), now),
                     ascendingOrder = false
                 )
-            ).records.firstOrNull()
+            ).records.filter {
+                it.metadata.dataOrigin.packageName == ALIM_GARMIN_PACKAGE
+            }.firstOrNull()
             if (last != null) {
                 weight = last.weight.inKilograms
                 weightSource = when {
@@ -1952,8 +1954,6 @@ fun AlimentsScreen(onBack: () -> Unit) {
     // Cockpit : base fixe (2 148 par défaut, réglable dans
     // Paramètres) + calories d'activité Garmin + mode.
     val garminKcal = health.garminKcalToday
-    val goalKcal = (parseNum(manualGoal) + (garminKcal ?: 0.0) + modeDelta)
-        .roundToInt().coerceAtLeast(0)
     // Poids du PROFIL de l'utilisateur de l'appli en priorite :
     // Health Connect peut contenir la pesee d'une autre personne
     // (54,7 kg le 01/01/2027), ce qui faussait proteines/lipides.
@@ -1963,7 +1963,40 @@ fun AlimentsScreen(onBack: () -> Unit) {
                 .getFloat("profile_weight_kg", 0f).toDouble().takeIf { it > 0 }
         }.getOrNull()
     }
-    val weightKg = profileWeightKg ?: parseNum(manualWeight).takeIf { it > 0 } ?: health.weightKg ?: 63.0
+    // Profil : âge, taille, sexe (muscu_tracker_prefs).
+    val profileAge = remember {
+        runCatching {
+            context.getSharedPreferences("muscu_tracker_prefs", android.content.Context.MODE_PRIVATE)
+                .getInt("profile_age_years", 0)
+        }.getOrDefault(0)
+    }
+    val profileHeightCm = remember {
+        runCatching {
+            context.getSharedPreferences("muscu_tracker_prefs", android.content.Context.MODE_PRIVATE)
+                .getInt("profile_height_cm", 0)
+        }.getOrDefault(0)
+    }
+    val profileIsMale = remember {
+        runCatching {
+            context.getSharedPreferences("muscu_tracker_prefs", android.content.Context.MODE_PRIVATE)
+                .getBoolean("profile_is_male", true)
+        }.getOrDefault(true)
+    }
+    // Poids pris en compte : dernier poids GARMIN d'abord, sinon
+    // poids du profil, sinon poids secours des Paramètres.
+    val weightKg = health.weightKg ?: profileWeightKg
+        ?: parseNum(manualWeight).takeIf { it > 0 } ?: 63.0
+    // Besoin de base personnalisé (Mifflin-St Jeor) : métabolisme
+    // de base x 1,2 (vie quotidienne hors sport), puis + calories
+    // d'activité Garmin du jour + mode sèche/maintien/prise.
+    // Profil incomplet (âge/taille absents) : base secours réglable.
+    val baseKcal = if (profileAge > 0 && profileHeightCm > 0) {
+        val bmr = 10.0 * weightKg + 6.25 * profileHeightCm -
+            5.0 * profileAge + if (profileIsMale) 5.0 else -161.0
+        bmr * 1.2
+    } else parseNum(manualGoal)
+    val goalKcal = (baseKcal + (garminKcal ?: 0.0) + modeDelta)
+        .roundToInt().coerceAtLeast(0)
     val targetProt = 2.0 * weightKg
     val targetLip = 1.0 * weightKg
     val targetGluc = max(
@@ -2117,7 +2150,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             }
                             AlimText(
                                 "Objectif $goalKcal kcal = base " +
-                                    "${fmtNum(parseNum(manualGoal))} + act. " +
+                                    ${fmtNum(baseKcal)} + act. " +
                                     fmtNum(garminKcal ?: 0.0),
                                 14, color = WhiteText
                             )
@@ -3142,10 +3175,11 @@ fun AlimentsScreen(onBack: () -> Unit) {
                         )
                     }
                     AlimText(
-                        "Besoin du jour = dépense Garmin totale (Health " +
-                            "Connect, source Garmin) + mode ci-dessous. " +
-                            "Protéines 2 g/kg, lipides 1 g/kg, glucides = " +
-                            "le reste des calories.",
+                        "Besoin du jour = base personnalisée (âge, " +
+                            "taille, sexe du profil + dernier poids " +
+                            "Garmin) + calories d'activité Garmin + " +
+                            "mode ci-dessous. Protéines 2 g/kg, " +
+                            "lipides 1 g/kg, glucides = le reste.",
                         15
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3199,8 +3233,9 @@ fun AlimentsScreen(onBack: () -> Unit) {
                         )
                     }
                     AlimText(
-                        "Secours utilisés seulement si Garmin / Health " +
-                            "Connect ne donne pas la dépense ou le poids. " +
+                        "Base actuelle : ${fmtNum(baseKcal)} kcal. " +
+                            "Secours utilisés seulement si le profil " +
+                            "est incomplet ou sans poids Garmin. " +
                             "Poids actuel pris en compte : " +
                             "${fmtNum(weightKg, 1)} kg" +
                             (health.weightSource?.let { " (via $it)" }
