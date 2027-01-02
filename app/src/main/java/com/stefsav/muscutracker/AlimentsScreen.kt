@@ -2150,7 +2150,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             }
                             AlimText(
                                 "Objectif $goalKcal kcal = base " +
-                                    ${fmtNum(baseKcal)} + act. " +
+                                    "${fmtNum(baseKcal)} + act. " +
                                     fmtNum(garminKcal ?: 0.0),
                                 14, color = WhiteText
                             )
