@@ -401,6 +401,7 @@ private class AlimentsStore(context: Context) {
 
 private data class AlimHealth(
     val garminKcalToday: Double? = null,
+    val kcalSource: String? = null,
     val weightKg: Double? = null,
     val weightSource: String? = null,
     val lastLabel: String? = null,
@@ -420,6 +421,7 @@ private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
     val now = Instant.now()
     val startOfToday = LocalDate.now(zone).atStartOfDay(zone).toInstant()
     var kcal: Double? = null
+    var kcalSource: String? = null
     var weight: Double? = null
     var weightSource: String? = null
 
@@ -435,6 +437,7 @@ private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
             ).records.filter { it.metadata.dataOrigin.packageName == ALIM_GARMIN_PACKAGE }
             if (records.isNotEmpty()) {
                 kcal = records.sumOf { it.energy.inKilocalories }
+                kcalSource = "actives, ${records.size} enreg."
             }
         }
     }
@@ -447,7 +450,16 @@ private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
                 )
             ).records.filter { it.metadata.dataOrigin.packageName == ALIM_GARMIN_PACKAGE }
             if (records.isNotEmpty()) {
-                kcal = records.sumOf { it.energy.inKilocalories }
+                // Garmin n'ecrit pas toujours les calories actives :
+                // on retire la part de metabolisme de base contenue
+                // dans le total (base 2148 kcal / 24 h, au prorata de
+                // la duree de chaque enregistrement).
+                val basalPerHour = 2148.0 / 24.0
+                kcal = records.sumOf { rec ->
+                    val hours = Duration.between(rec.startTime, rec.endTime).toMinutes() / 60.0
+                    (rec.energy.inKilocalories - basalPerHour * hours).coerceAtLeast(0.0)
+                }
+                kcalSource = "totales corrigées, brut ${records.sumOf { it.energy.inKilocalories }.roundToInt()} kcal, ${records.size} enreg."
             }
         }
     }
@@ -472,6 +484,7 @@ private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
     }
     return AlimHealth(
         garminKcalToday = kcal,
+        kcalSource = kcalSource,
         weightKg = weight,
         weightSource = weightSource,
         lastLabel = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(now),
@@ -2204,7 +2217,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
                         ) {
                             AlimText(
                                 if (garminKcal != null) {
-                                    "$modeLabel • dépense Garmin" +
+                                    "$modeLabel • act. Garmin (${health.kcalSource ?: "?"})" +
                                         (health.lastLabel?.let { " lue à $it" } ?: "") +
                                         " • ${fmtNum(weightKg, 1)} kg"
                                 } else {
