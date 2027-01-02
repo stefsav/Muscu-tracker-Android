@@ -72,6 +72,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -284,6 +285,27 @@ private val ALIM_MEALS = listOf(
     Triple("en_cas", "En-cas", 0.10)
 )
 
+
+// ----- Consommation alcool, même principe que Cockpit -----
+private data class AlcoolDrink(
+    val label: String, val emoji: String,
+    val kcal: Int, val grammes: Double
+)
+
+private val ALCOOL_DRINKS = listOf(
+    AlcoolDrink("Vin rouge", "🍷", 100, 12.3),
+    AlcoolDrink("Vin blanc", "🥂", 95, 11.8),
+    AlcoolDrink("Vin rosé", "🍷", 100, 12.3),
+    AlcoolDrink("Demi-bière", "🍺", 110, 9.9),
+    AlcoolDrink("Desperados", "🍺", 190, 15.4),
+    AlcoolDrink("Spritz", "🍹", 160, 13.0),
+    AlcoolDrink("Champagne", "🍾", 90, 11.8),
+    AlcoolDrink("Gin tonic", "🍸", 140, 12.6),
+    AlcoolDrink("Digestif", "🥃", 100, 12.6)
+)
+
+private data class AlcoolEntry(val drinkIndex: Int, val epochMs: Long)
+
 private fun mealLabel(meal: String): String =
     ALIM_MEALS.firstOrNull { it.first == meal }?.second ?: "En-cas"
 
@@ -317,6 +339,25 @@ private class AlimentsStore(context: Context) {
     var hydrationBaseMl: Int
         get() = prefs.getInt("hydration_base_ml", 2500)
         set(v) = prefs.edit().putInt("hydration_base_ml", v).apply()
+
+    var alcoolEntries: List<AlcoolEntry>
+        get() {
+            val raw = prefs.getString("alcool_entries", "[]") ?: "[]"
+            return runCatching {
+                val arr = JSONArray(raw)
+                List(arr.length()) {
+                    val o = arr.getJSONObject(it)
+                    AlcoolEntry(o.optInt("d"), o.optLong("t"))
+                }
+            }.getOrDefault(emptyList())
+        }
+        set(v) {
+            val arr = JSONArray()
+            v.forEach {
+                arr.put(JSONObject().put("d", it.drinkIndex).put("t", it.epochMs))
+            }
+            prefs.edit().putString("alcool_entries", arr.toString()).apply()
+        }
 
     var geminiKey: String
         get() = prefs.getString("gemini_key", "") ?: ""
@@ -2004,7 +2045,36 @@ fun AlimentsScreen(onBack: () -> Unit) {
         0.0,
         (goalKcal - targetProt * 4 - targetLip * 9) / 4.0
     )
-    val eatenKcal = journal.sumOf { it.kcal }
+    var alcoolEntries by remember { mutableStateOf(store.alcoolEntries) }
+    var alcoolNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            alcoolNowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
+    // Jauge Widmark comme Cockpit : absorption ~15 min,
+    // élimination 0,15 g/L/h, coefficient selon le sexe du profil.
+    val alcoolCoef = if (profileIsMale) 0.68 else 0.55
+    val alcoolGrammes = alcoolEntries.sumOf { e ->
+        val ageMin = (alcoolNowMs - e.epochMs) / 60000.0
+        if (ageMin < 0 || ageMin > 48 * 60) 0.0
+        else ALCOOL_DRINKS[e.drinkIndex].grammes *
+            (1.0 - kotlin.math.exp(-ageMin / 15.0))
+    }
+    val alcoolElimination = alcoolEntries.sumOf { e ->
+        val ageH = (alcoolNowMs - e.epochMs) / 3600000.0
+        if (ageH < 0 || ageH > 48) 0.0 else 0.15 * ageH *
+            (alcoolCoef * weightKg)
+    }
+    val alcoolGL = ((alcoolGrammes - alcoolElimination) /
+        (alcoolCoef * weightKg)).coerceAtLeast(0.0)
+    val alcoolKcalToday = alcoolEntries.filter { e ->
+        java.time.Instant.ofEpochMilli(e.epochMs)
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDate() ==
+            LocalDate.now()
+    }.sumOf { ALCOOL_DRINKS[it.drinkIndex].kcal }
+    val eatenKcal = journal.sumOf { it.kcal } + alcoolKcalToday
     val eatenProt = journal.sumOf { it.prot }
     val eatenGluc = journal.sumOf { it.gluc }
     val eatenLip = journal.sumOf { it.lip }
@@ -2267,6 +2337,123 @@ fun AlimentsScreen(onBack: () -> Unit) {
                                 containerColor = CreamSurface,
                                 fontSize = 13
                             )
+                        }
+                    }
+                }
+
+                // ----- Consommation alcool, comme Cockpit -----
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = CrimsonInner,
+                    border = BorderStroke(3.dp, InkBlack)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = GoldPill,
+                                border = BorderStroke(2.dp, InkBlack)
+                            ) {
+                                AlimText(
+                                    "🍷 CONSO ALCOOL", 15,
+                                    modifier = Modifier.padding(
+                                        horizontal = 14.dp, vertical = 4.dp
+                                    )
+                                )
+                            }
+                            AlimText(
+                                when {
+                                    alcoolGL < 0.2 -> "🙂 Tout va bien"
+                                    alcoolGL < 0.5 -> "🥴 Ça commence à piquer"
+                                    else -> "😵 Limite atteinte — on arrête"
+                                },
+                                14, color = WhiteText
+                            )
+                        }
+                        val gaugeColor = when {
+                            alcoolGL < 0.2 -> Color(0xFF22C55E)
+                            alcoolGL < 0.5 -> Color(0xFFF59E0B)
+                            else -> ActionRed
+                        }
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(26.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .border(2.dp, InkBlack, RoundedCornerShape(999.dp))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(
+                                        (alcoolGL / 1.0).toFloat().coerceIn(0f, 1f)
+                                    )
+                                    .height(26.dp)
+                                    .background(gaugeColor)
+                            )
+                            AlimText(
+                                String.format(
+                                    java.util.Locale.FRANCE,
+                                    "%.3f g/L • %d kcal aujourd'hui",
+                                    alcoolGL, alcoolKcalToday
+                                ),
+                                14, color = WhiteText,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                        ALCOOL_DRINKS.chunked(3).forEach { rowDrinks ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowDrinks.forEach { drink ->
+                                    val idx = ALCOOL_DRINKS.indexOf(drink)
+                                    val count = alcoolEntries.count { e ->
+                                        e.drinkIndex == idx &&
+                                            java.time.Instant.ofEpochMilli(e.epochMs)
+                                                .atZone(java.time.ZoneId.systemDefault())
+                                                .toLocalDate() == LocalDate.now()
+                                    }
+                                    AlimCompactButton(
+                                        "${drink.emoji} ${drink.label}" +
+                                            if (count > 0) " ×$count" else "",
+                                        {
+                                            alcoolEntries = alcoolEntries +
+                                                AlcoolEntry(
+                                                    idx,
+                                                    System.currentTimeMillis()
+                                                )
+                                            store.alcoolEntries = alcoolEntries
+                                        },
+                                        Modifier.weight(1f),
+                                        CreamSurface, InkBlack, 13
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AlimText(
+                                "Estimation, ne pas conduire.",
+                                12, color = CreamSurface
+                            )
+                            if (alcoolEntries.isNotEmpty()) {
+                                AlimCompactButton(
+                                    "↩️ Annuler le dernier",
+                                    {
+                                        alcoolEntries = alcoolEntries.dropLast(1)
+                                        store.alcoolEntries = alcoolEntries
+                                    },
+                                    containerColor = CreamSurface,
+                                    fontSize = 13
+                                )
+                            }
                         }
                     }
                 }
