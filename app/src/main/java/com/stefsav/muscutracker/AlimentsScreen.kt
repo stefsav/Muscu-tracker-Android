@@ -95,6 +95,7 @@ import androidx.core.content.FileProvider
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -408,6 +409,7 @@ private data class AlimHealth(
 )
 
 private val alimHealthPermissions: Set<String> = setOf(
+    HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
     HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
     HealthPermission.getReadPermission(WeightRecord::class)
 )
@@ -421,7 +423,22 @@ private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
     var weight: Double? = null
     var weightSource: String? = null
 
-    if (granted.contains(HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class))) {
+    // Calories d'ACTIVITE uniquement (sans le metabolisme de base,
+    // deja compte dans la base 2148) : ActiveCaloriesBurned d'abord.
+    if (granted.contains(HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class))) {
+        runCatching {
+            val records = client.readRecords(
+                ReadRecordsRequest(
+                    ActiveCaloriesBurnedRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
+                )
+            ).records.filter { it.metadata.dataOrigin.packageName == ALIM_GARMIN_PACKAGE }
+            if (records.isNotEmpty()) {
+                kcal = records.sumOf { it.energy.inKilocalories }
+            }
+        }
+    }
+    if (kcal == null && granted.contains(HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class))) {
         runCatching {
             val records = client.readRecords(
                 ReadRecordsRequest(
@@ -1924,7 +1941,16 @@ fun AlimentsScreen(onBack: () -> Unit) {
     val garminKcal = health.garminKcalToday
     val goalKcal = (parseNum(manualGoal) + (garminKcal ?: 0.0) + modeDelta)
         .roundToInt().coerceAtLeast(0)
-    val weightKg = health.weightKg ?: parseNum(manualWeight).takeIf { it > 0 } ?: 63.0
+    // Poids du PROFIL de l'utilisateur de l'appli en priorite :
+    // Health Connect peut contenir la pesee d'une autre personne
+    // (54,7 kg le 01/01/2027), ce qui faussait proteines/lipides.
+    val profileWeightKg = remember {
+        runCatching {
+            context.getSharedPreferences("muscu_tracker_prefs", android.content.Context.MODE_PRIVATE)
+                .getFloat("profile_weight_kg", 0f).toDouble().takeIf { it > 0 }
+        }.getOrNull()
+    }
+    val weightKg = profileWeightKg ?: parseNum(manualWeight).takeIf { it > 0 } ?: health.weightKg ?: 63.0
     val targetProt = 2.0 * weightKg
     val targetLip = 1.0 * weightKg
     val targetGluc = max(
