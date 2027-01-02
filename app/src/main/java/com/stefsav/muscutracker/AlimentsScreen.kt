@@ -455,10 +455,11 @@ private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
                 // dans le total (base 2148 kcal / 24 h, au prorata de
                 // la duree de chaque enregistrement).
                 val basalPerHour = 2148.0 / 24.0
-                kcal = records.sumOf { rec ->
-                    val hours = Duration.between(rec.startTime, rec.endTime).toMinutes() / 60.0
-                    (rec.energy.inKilocalories - basalPerHour * hours).coerceAtLeast(0.0)
-                }
+                val brut = records.sumOf { it.energy.inKilocalories }
+                val heuresDepuisMinuit =
+                    Duration.between(startOfToday, now).toMinutes() / 60.0
+                kcal = (brut - basalPerHour * heuresDepuisMinuit)
+                    .coerceAtLeast(0.0)
                 kcalSource = "totales corrigées, brut ${records.sumOf { it.energy.inKilocalories }.roundToInt()} kcal, ${records.size} enreg."
             }
         }
@@ -1973,7 +1974,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
     val profileHeightCm = remember {
         runCatching {
             context.getSharedPreferences("muscu_tracker_prefs", android.content.Context.MODE_PRIVATE)
-                .getInt("profile_height_cm", 0)
+                .getFloat("profile_height_cm", 0f).toInt()
         }.getOrDefault(0)
     }
     val profileIsMale = remember {
