@@ -329,6 +329,10 @@ private class AlimentsStore(context: Context) {
         get() = prefs.getString("mode", "maintien") ?: "maintien"
         set(v) = prefs.edit().putString("mode", v).apply()
 
+    var activityLevel: String
+        get() = prefs.getString("activity_level", "sportif") ?: "sportif"
+        set(v) = prefs.edit().putString("activity_level", v).apply()
+
     var manualGoalKcal: Int
         get() = prefs.getInt("manual_goal", 2148)
         set(v) = prefs.edit().putInt("manual_goal", v).apply()
@@ -457,7 +461,10 @@ private val alimHealthPermissions: Set<String> = setOf(
     HealthPermission.getReadPermission(WeightRecord::class)
 )
 
-private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
+private suspend fun readAlimHealth(
+    client: HealthConnectClient,
+    context: Context
+): AlimHealth {
     val granted = client.permissionController.getGrantedPermissions()
     val zone = ZoneId.systemDefault()
     val now = Instant.now()
@@ -496,7 +503,22 @@ private suspend fun readAlimHealth(client: HealthConnectClient): AlimHealth {
                 // on retire la part de metabolisme de base contenue
                 // dans le total (base 2148 kcal / 24 h, au prorata de
                 // la duree de chaque enregistrement).
-                val basalPerHour = 2148.0 / 24.0
+                // Métabolisme de base PERSONNEL (Mifflin-St Jeor
+                // depuis le profil), pas la base fixe 2148 : avec
+                // 2148/24 on retirait ~90 kcal/h et un run de
+                // 530 kcal disparaissait entièrement.
+                val sp = context.getSharedPreferences(
+                    "muscu_tracker_prefs", Context.MODE_PRIVATE
+                )
+                val pAge = sp.getInt("profile_age_years", 0)
+                val pHeight = sp.getFloat("profile_height_cm", 0f).toInt()
+                val pWeight = sp.getFloat("profile_weight_kg", 63f).toDouble()
+                val pMale = sp.getBoolean("profile_is_male", true)
+                val bmr = if (pAge > 0 && pHeight > 0) {
+                    10.0 * pWeight + 6.25 * pHeight - 5.0 * pAge +
+                        if (pMale) 5.0 else -161.0
+                } else 1400.0
+                val basalPerHour = bmr / 24.0
                 val brut = records.sumOf { it.energy.inKilocalories }
                 val heuresDepuisMinuit =
                     Duration.between(startOfToday, now).toMinutes() / 60.0
@@ -1724,7 +1746,7 @@ fun AlimentsScreen(onBack: () -> Unit) {
             return
         }
         scope.launch {
-            health = runCatching { readAlimHealth(client) }
+            health = runCatching { readAlimHealth(client, context) }
                 .getOrElse { AlimHealth(unavailable = true) }
         }
     }
@@ -2030,13 +2052,23 @@ fun AlimentsScreen(onBack: () -> Unit) {
     val weightKg = health.weightKg ?: profileWeightKg
         ?: parseNum(manualWeight).takeIf { it > 0 } ?: 63.0
     // Besoin de base personnalisé (Mifflin-St Jeor) : métabolisme
-    // de base x 1,2 (vie quotidienne hors sport), puis + calories
+    // de base x 1,55 (sportif : 4 sorties course, 2 aller-retour
+    // vélo, renforcement et yoga par semaine), puis + calories
     // d'activité Garmin du jour + mode sèche/maintien/prise.
     // Profil incomplet (âge/taille absents) : base secours réglable.
+    var activityLevel by remember { mutableStateOf(store.activityLevel) }
+    val activityFactor = when (activityLevel) {
+        "sedentaire" -> 1.2
+        "leger" -> 1.375
+        "modere" -> 1.55
+        "sportif" -> 1.725
+        "athlete" -> 1.9
+        else -> 1.55
+    }
     val baseKcal = if (profileAge > 0 && profileHeightCm > 0) {
         val bmr = 10.0 * weightKg + 6.25 * profileHeightCm -
             5.0 * profileAge + if (profileIsMale) 5.0 else -161.0
-        bmr * 1.2
+        bmr * activityFactor
     } else parseNum(manualGoal)
     val goalKcal = (baseKcal + (garminKcal ?: 0.0) + modeDelta)
         .roundToInt().coerceAtLeast(0)
@@ -3370,6 +3402,40 @@ fun AlimentsScreen(onBack: () -> Unit) {
                             "mode ci-dessous. Protéines 2 g/kg, " +
                             "lipides 1 g/kg, glucides = le reste.",
                         15
+                    )
+                    AlimText("Niveau d'activité", 17)
+                    listOf(
+                        "sedentaire" to "Sédentaire ×1,2",
+                        "leger" to "Léger ×1,375",
+                        "modere" to "Modéré ×1,55",
+                        "sportif" to "Sportif ×1,725",
+                        "athlete" to "Athlète ×1,9"
+                    ).chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { (value, label) ->
+                                VaselineButton(
+                                    label,
+                                    {
+                                        activityLevel = value
+                                        store.activityLevel = value
+                                    },
+                                    Modifier.weight(1f),
+                                    if (activityLevel == value) ActionGreen
+                                    else CreamMuted,
+                                    if (activityLevel == value) WhiteText
+                                    else InkBlack,
+                                    15
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                    AlimText(
+                        "Sportif = 4 sorties course, vélo, " +
+                            "renforcement et yoga par semaine. " +
+                            "La base = métabolisme × niveau, puis " +
+                            "+ calories d'activité Garmin du jour.",
+                        14
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(

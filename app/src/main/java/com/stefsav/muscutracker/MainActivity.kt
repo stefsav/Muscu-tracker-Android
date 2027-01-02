@@ -1330,7 +1330,13 @@ fun MuscuTrackerApp(requestedScreen: String? = null, onConsumeRequestedScreen: (
             val recipientId = activePrivateRecipientId.ifBlank { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRIVATE_CHAT_RECIPIENT_ID, "").orEmpty().trim() }
             if (recipientId.isNotBlank()) {
                 val summaryText = "Bilan $finalName\n${sets.size} séries • ${sets.sumOf { it.reps }} rép. • ${totalVolume.roundToInt()} kg • $estimatedCalories kcal\nTotal ${formatDurationHms(totalSec)} (travail ${formatDurationHms(liveSessionSec)}, repos ${formatDurationHms(summaryPauseSec)})"
-                val fitBase64 = fitBytes?.let { b -> Base64.encodeToString(b, Base64.NO_WRAP).takeIf { it.length <= 700_000 } }
+                // Limite relevée : à 700 000 caractères base64, le
+                // fichier FIT des grosses séances n'était plus
+                // joint au message du tchat privé.
+                val fitBase64 = fitBytes?.let { b ->
+                    Base64.encodeToString(b, Base64.NO_WRAP)
+                        .takeIf { it.length <= 2_500_000 }
+                }
                 scope.launch { runCatching { privateChatRepository.sendPrivateMessage(myChatSenderId, recipientId, ChatMessage(java.util.UUID.randomUUID().toString(), myChatSenderId, profile.firstName.ifBlank { "Athlète" }, summaryText, now, encodeAvatarBase64FromPath(profile.avatarPath), if (fitBase64 != null) fitFileName else null, fitBase64)) } }
             }
         }
